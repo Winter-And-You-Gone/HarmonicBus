@@ -1,113 +1,138 @@
-//! 网络 I/O 层：TCP 控制 / UDP 音频 / mDNS / 重连。
-//! 契约：docs/protocol.md；实质实现由第 1 期 Agent B 完成（不含引擎逻辑）。
+//! Network I/O layer: TCP control, UDP audio, mDNS discovery, reconnection.
+//! Contract: docs/protocol.md; engine state machines live in hb_core and are
+//! only *fed* from here.
+//!
+//! # Roles
+//!
+//! * Receiver = server: [`ControlServer`] listens on TCP 46000
+//!   ([`CTRL_PORT`]), [`AudioSocket`] binds UDP 46001 ([`AUDIO_PORT`]),
+//!   [`MdnsDiscovery::advertise`] announces `_harmonicbus._tcp`.
+//! * Sender = client: [`ControlClient`] connects (found via
+//!   [`MdnsDiscovery::browse`] or typed in), then streams UDP audio packets
+//!   produced by `SenderEngine::push_pcm` with [`AudioSocket::send_to`].
+//!
+//! # Threading model
+//!
+//! All threads are spawned inside this crate; the host only creates the
+//! objects and polls events.
+//!
+//! * [`ControlServer::bind`] spawns an accept thread, a housekeeping thread,
+//!   and one reader + one writer thread per connection. Outbound frames of a
+//!   connection are serialized through the writer thread (`frame::spawn_writer`)
+//!   so host calls never interleave with keepalive/pong traffic.
+//! * [`ControlClient::start`] spawns one connector thread (connect →
+//!   handshake → I/O loop → reconnect with backoff) plus a per-connection
+//!   writer thread.
+//! * [`AudioSocket`] is unthreaded: the host calls `recv_filtered` from its
+//!   receive thread and `send_to` from its send thread.
+//! * `mdns-sd` runs its own daemon thread behind [`MdnsDiscovery`].
+//!
+//! Everything here may block; nothing here may be called from an audio RT
+//! callback (hb_audio_win discipline).
+//!
+//! # Event interfaces (host contract, phase1-B design)
+//!
+//! Both handles expose a non-blocking drain-style event queue; exactly one
+//! consumer per object, polled at the host's cadence (e.g. UI 1 Hz or a
+//! dedicated loop):
+//!
+//! * [`ControlServer::poll_events`] → [`ServerEvent`]: admission
+//!   ([`ServerEvent::SourceJoined`], with `resumed = true` when a
+//!   disconnected source's slot was re-granted to the same display name and
+//!   the same `session_id`), loss ([`ServerEvent::SourceLeft`] + reason),
+//!   true release after grace ([`ServerEvent::SourceExpired`]), refusals
+//!   ([`ServerEvent::Rejected`]) and per-source client stats
+//!   ([`ServerEvent::StatsReported`]).
+//! * [`ControlClient::poll_events`] → [`ClientEvent`]: session lifecycle
+//!   ([`ClientEvent::Connected`] / [`ClientEvent::Disconnected`] /
+//!   [`ClientEvent::ConnectFailed`] / [`ClientEvent::Rejected`]), RTT samples
+//!   and server-pushed meta.
+//!
+//! ## Grace-period semantics (protocol.md §1)
+//!
+//! When a source's TCP connection ends — for *any* reason, including `bye`
+//! and keepalive timeout — its slot is kept reserved for [`GRACE_SECS`] (5s)
+//! and its `session_id` is not re-assignable. A `hello` with the same display
+//! name inside the window resumes the same `session_id`
+//! (`SourceJoined { resumed: true }`), so the receiver's engine slot and
+//! jitter buffer survive a sender hiccup. Host-side engine guidance: mute the
+//! engine source on `SourceLeft`, unmute on resumed `SourceJoined`, free it
+//! on `SourceExpired`. A different name during the grace window is refused if
+//! no other slot is free.
+//!
+//! # Clock injection
+//!
+//! [`ServerConfig`] and [`ClientConfig`] take an `Arc<dyn Clock>`. The real
+//! clock is [`SystemClock`]; tests inject [`FakeClock`] and advance it
+//! manually, which makes keepalive (idle [`KEEPALIVE_SECS`] → ping,
+//! silence [`TIMEOUT_SECS`] → kick), handshake timeouts, 5s grace and the
+//! 0.5s→8s reconnect backoff deterministic without sleeping.
+//!
+//! # Keepalive direction note
+//!
+//! protocol.md §1 lists `ping` as C→S (the sender's 1 Hz liveness/RTT
+//! probe) and `pong` as S→C. This crate additionally uses the same pair
+//! symmetrically for the *server-side* keepalive required by the task
+//! (idle 10s → server sends `Ping`, client replies `Pong`); the receiving
+//! side of either direction refreshes the peer's liveness deadline. Any
+//! inbound frame counts as a sign of life, not just pongs.
+//!
+//! # Control-plane / audio-plane wiring
+//!
+//! The server does not own the UDP socket. The host binds its own
+//! [`AudioSocket`] and passes the port to [`ControlServer::bind`]; clients
+//! learn it from `welcome.udp_port` and stream there. On the receiver, the
+//! host mirrors control events into an [`StreamFilter`] (allow on
+//! `SourceJoined`, remove on `SourceExpired`) so
+//! [`AudioSocket::recv_filtered`] only forwards packets of live sessions.
+//!
+//! # Error handling
+//!
+//! Transport errors surface as events (`SourceLeft`/`Disconnected` with a
+//! reason) rather than panics. Host-initiated sends return
+//! [`ServerSendError`] / [`ClientSendError`]. Malformed frames and oversized
+//! declared lengths are protocol errors that close the offending connection.
 
-use std::io;
+#![deny(missing_docs)]
 
-use hb_core::control::ControlMsg;
+pub mod audio_socket;
+pub mod clock;
+pub mod control_client;
+pub mod control_server;
+pub mod frame;
+pub mod keepalive;
+pub mod mdns;
 
+pub use hb_core::types::MAX_SOURCES;
+
+pub use audio_socket::{AudioSocket, RecvAudio, StreamFilter};
+pub use clock::{Clock, FakeClock, SystemClock};
+pub use control_client::{
+    ClientConfig, ClientEvent, ClientLossReason, ClientSendError, ControlClient,
+};
+pub use control_server::{ControlServer, LeaveReason, ServerConfig, ServerEvent, ServerSendError};
+pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
+pub use keepalive::{KeepaliveTracker, TickAction};
+pub use mdns::{
+    Discovery, DiscoveryEvent, FakeDiscovery, MDNS_SERVICE_TYPE, MdnsDiscovery, ReceiverEndpoint,
+    TXT_KEY_NAME, TXT_KEY_VERSION, next_receiver,
+};
+
+/// TCP control port (receiver listens).
 pub const CTRL_PORT: u16 = 46000;
+/// UDP audio port (receiver binds; sent to clients in `welcome`).
 pub const AUDIO_PORT: u16 = 46001;
+/// mDNS service type in short form (docs/protocol.md §0).
 pub const MDNS_SERVICE: &str = "_harmonicbus._tcp";
-pub const KEEPALIVE_SECS: u32 = 10;
-pub const TIMEOUT_SECS: u32 = 30;
-
-/// TCP 控制服务端（接收端角色）。TODO(phase1-B)
-pub struct ControlServer {
-    _private: (),
-}
-
-impl ControlServer {
-    pub fn bind(_addr: (std::net::IpAddr, u16)) -> io::Result<Self> {
-        Err(not_impl("ControlServer::bind"))
-    }
-}
-
-/// TCP 控制客户端（采集端角色），含指数退避重连。TODO(phase1-B)
-pub struct ControlClient {
-    _private: (),
-}
-
-impl ControlClient {
-    pub fn connect(_peer: (std::net::IpAddr, u16)) -> io::Result<Self> {
-        Err(not_impl("ControlClient::connect"))
-    }
-}
-
-/// UDP 音频 socket。TODO(phase1-B)
-pub struct AudioSocket {
-    _private: (),
-}
-
-impl AudioSocket {
-    pub fn open(_port: u16) -> io::Result<Self> {
-        Err(not_impl("AudioSocket::open"))
-    }
-}
-
-fn not_impl(what: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!("{what}: phase1-B 未实现"),
-    )
-}
-
-/// 控制帧编码：`u32 LE 长度 + JSON`（契约已定稿，可直接使用）。
-pub fn frame_control_msg(msg: &ControlMsg) -> Result<Vec<u8>, serde_json::Error> {
-    let json = serde_json::to_vec(msg)?;
-    let mut out = Vec::with_capacity(4 + json.len());
-    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
-    out.extend_from_slice(&json);
-    Ok(out)
-}
-
-/// 从缓冲区解析一条控制帧。返回消息与剩余字节；数据不足返回 None。
-pub fn parse_control_frame(buf: &[u8]) -> Option<Result<(ControlMsg, &[u8]), FrameError>> {
-    if buf.len() < 4 {
-        return None;
-    }
-    let len = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
-    if buf.len() < 4 + len {
-        return None;
-    }
-    let (json, rest) = buf[4..].split_at(len);
-    Some(match serde_json::from_slice(json) {
-        Ok(msg) => Ok((msg, rest)),
-        Err(e) => Err(FrameError::BadJson(e.to_string())),
-    })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FrameError {
-    BadJson(String),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frame_roundtrip_and_partial() {
-        let msg = ControlMsg::Hello {
-            name: "desk-a".into(),
-            proto: 1,
-        };
-        let framed = frame_control_msg(&msg).unwrap();
-        let json_len = serde_json::to_vec(&msg).unwrap().len();
-        assert_eq!(framed[..4], (json_len as u32).to_le_bytes());
-        let parsed = parse_control_frame(&framed).unwrap().unwrap();
-        assert_eq!(parsed.0, msg);
-        assert!(parsed.1.is_empty());
-        // 半包不解析
-        assert!(parse_control_frame(&framed[..framed.len() - 1]).is_none());
-        assert!(parse_control_frame(&framed[..3]).is_none());
-    }
-
-    #[test]
-    fn extra_bytes_are_returned() {
-        let framed = frame_control_msg(&ControlMsg::Ping { t1_ns: 5 }).unwrap();
-        let mut with_extra = framed.clone();
-        with_extra.extend_from_slice(&framed); // 两帧粘包
-        let (_, rest) = parse_control_frame(&with_extra).unwrap().unwrap();
-        assert_eq!(rest, framed.as_slice());
-    }
-}
+/// Idle seconds before a side sends a keepalive ping.
+pub const KEEPALIVE_SECS: u64 = 10;
+/// Seconds without any inbound message before the peer is declared dead.
+pub const TIMEOUT_SECS: u64 = 30;
+/// Seconds a departed source's slot stays reserved for its owner's reconnect.
+pub const GRACE_SECS: u64 = 5;
+/// Sender keepalive ping period (1 Hz).
+pub const PING_PERIOD_MS: u64 = 1000;
+/// First reconnect delay; doubles up to [`BACKOFF_MAX_SECS`].
+pub const BACKOFF_INITIAL_MS: u64 = 500;
+/// Reconnect backoff cap.
+pub const BACKOFF_MAX_SECS: u64 = 8;

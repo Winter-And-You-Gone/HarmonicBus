@@ -7,3 +7,7 @@ license.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# 流式重采样（PI 漂移补偿）。契约：docs/architecture.md 指定 rubato。
+rubato = "0.16"
+# SPSC 环：RT 线程分区契约（docs/ffi.md）指定的无锁通道。
+rtrb = "0.3"

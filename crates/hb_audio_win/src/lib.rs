@@ -1,49 +1,324 @@
-//! WASAPI 采集/播放（Windows）。
-//! 契约：docs/architecture.md §关键设计决策 3；实质实现由第 1 期 Agent A 完成。
-//! 回调纪律：on_pcm / pull 在 WASAPI 回调线程执行，内部禁止分配/加锁/syscall。
+//! WASAPI loopback capture and shared-mode playback (Windows).
+//! 契约：docs/architecture.md §关键设计决策 3；docs/ffi.md 线程分区。
+//!
+//! Audio format is fixed at [`hb_core::HB_FORMAT`] (48 kHz / stereo /
+//! f32le interleaved) end to end. Capture converts the device mix format
+//! in-crate (see `convert.rs`); playback relies on WASAPI autoconvert for
+//! devices whose mix format is not 48 kHz.
+//!
+//! Thread / RT discipline:
+//! - each stream runs on its own dedicated worker thread;
+//! - the steady-state path performs only the syscalls inherent to
+//!   event-driven WASAPI (event wait, GetBuffer/ReleaseBuffer) plus a
+//!   monotonic clock read on capture-silence timeouts — no allocations, no
+//!   locks, no logging per wakeup; every buffer is preallocated at setup;
+//! - `on_pcm` / `pull` run on that worker thread and are the RT boundary:
+//!   they must be allocation-, lock- and panic-free (the capture path may
+//!   pass WASAPI QPC-based timestamps, the playback path pre-zeroes the
+//!   output slice per the `mix_into` pre-clear contract);
+//! - dropping the handle sets a stop flag and joins the worker, blocking at
+//!   most a couple of engine periods.
+//!
+//! Non-goals for this layer (v1): no automatic device-switch/invalidation
+//! recovery (a removed default device ends the stream; callers re-open), no
+//! exclusive mode, no resampler quality above linear interpolation.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+mod capture;
+mod convert;
+mod playback;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
+
+/// Errors surfaced by this crate.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioError {
-    NotImplemented,
+    /// Default device missing or named device not found.
+    NoDevice(String),
+    /// WASAPI/backend failure during setup or streaming (error text included).
+    Backend(String),
+    /// Device mix format outside this layer's conversion range. Only f32-32
+    /// and s16-16 input samples are supported, 8..=192 kHz, 1..=64 channels.
+    UnsupportedFormat {
+        channels: u16,
+        sample_rate: u32,
+        bits: u16,
+    },
 }
 
 impl std::fmt::Display for AudioError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AudioError::NotImplemented => write!(f, "phase1-A 未实现"),
+            AudioError::NoDevice(d) => write!(f, "audio device unavailable: {d}"),
+            AudioError::Backend(e) => write!(f, "WASAPI backend error: {e}"),
+            AudioError::UnsupportedFormat {
+                channels,
+                sample_rate,
+                bits,
+            } => write!(
+                f,
+                "unsupported device mix format: {channels}ch {sample_rate} Hz {bits}-bit \
+                 (supported: f32-32 or s16-16, 8..=192 kHz, 1..=64 ch)"
+            ),
         }
     }
 }
 
 impl std::error::Error for AudioError {}
 
-/// 采集句柄，drop 即停止采集。
+/// Handle for a running loopback capture. Dropping stops the stream and joins
+/// the worker thread (blocks at most ~`WAIT_TIMEOUT_MS` + one engine period).
+#[derive(Debug)]
 pub struct CaptureHandle {
-    _private: (),
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
 }
 
-/// 播放句柄，drop 即停止播放。
+impl Drop for CaptureHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// Handle for a running playback stream. Dropping stops the stream and joins
+/// the worker thread (blocks at most ~50 ms).
+#[derive(Debug)]
 pub struct OutputHandle {
-    _private: (),
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
 }
 
-/// 打开默认输出设备的 loopback 采集（整机系统声音）。
-/// on_pcm(interleaved f32 48k 立体声, 单调钟 ns)。TODO(phase1-A)
+impl Drop for OutputHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// Duration of `frames` at the HB sample rate, rounded to ns. A single frame
+/// (20833.33… ns) is not an integral ns count; the rounding is absorbed by
+/// the capture silence pacing, which tracks the real clock.
+pub(crate) fn frame_dur_ns(frames: usize) -> u64 {
+    (frames as f64 * 1e9 / f64::from(hb_core::types::HB_FORMAT.sample_rate)).round() as u64
+}
+
+/// Start loopback capture of a render device (the whole system mix).
+///
+/// `device = None` uses the default render device; `Some(name)` matches a
+/// friendly name exactly (as returned by [`list_capture_devices`]). Audio is
+/// delivered as interleaved 48 kHz stereo f32 regardless of the device mix
+/// format; non-matching mix formats pass through an in-crate converter
+/// (linear-interpolation resampling for non-48 kHz rates).
+///
+/// `on_pcm(samples, ts_ns)` runs on the dedicated capture thread:
+/// `samples` is valid only for the call, `ts_ns` is a monotonic QPC-derived
+/// timestamp (ns) of the chunk's capture time. While the device plays
+/// silence, the loopback stream produces no data; this layer then synthesizes
+/// silence chunks with extrapolated timestamps so the stream stays continuous.
 pub fn start_loopback_capture(
-    _device: Option<&str>,
-    _on_pcm: impl FnMut(&[f32], u64) + Send + 'static,
+    device: Option<&str>,
+    on_pcm: impl FnMut(&[f32], u64) + Send + 'static,
 ) -> Result<CaptureHandle, AudioError> {
-    Err(AudioError::NotImplemented)
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let job = capture::CaptureJob {
+        device: device.map(str::to_owned),
+        on_pcm: Box::new(on_pcm),
+        stop: Arc::clone(&stop),
+        ready: ready_tx,
+    };
+    let join = std::thread::Builder::new()
+        .name("hb-audio-capture".to_owned())
+        .spawn(move || capture::run(job))
+        .map_err(|e| AudioError::Backend(format!("spawn capture thread: {e}")))?;
+    let outcome = ready_rx.recv().unwrap_or_else(|_| {
+        Err(AudioError::Backend(
+            "capture worker died during setup".to_owned(),
+        ))
+    });
+    match outcome {
+        Ok(()) => Ok(CaptureHandle {
+            stop,
+            join: Some(join),
+        }),
+        Err(e) => {
+            let _ = join.join();
+            Err(e)
+        }
+    }
 }
 
-/// 打开默认输出（共享模式、IAudioClient3 小周期），每周期调用 pull 填充缓冲。TODO(phase1-A)
+/// Open the default output device for shared-mode playback at HB_FORMAT.
+///
+/// Prefers an `IAudioClient3` shared stream at the engine's minimum period
+/// (lowest latency); falls back to the engine's default period with automatic
+/// format conversion when the small-period init is rejected (e.g. non-48 kHz
+/// mix format devices).
+///
+/// `pull(out)` runs on the dedicated playback thread once per engine period
+/// with the free space (in interleaved f32 samples, `frames * 2`). It takes
+/// `FnMut` so the host can call `ReceiverEngine::mix_into(&mut self, …)`
+/// lock-free per docs/ffi.md's thread-partition contract. The slice is
+/// pre-zeroed; whatever `pull` does not overwrite plays as silence, so a
+/// non-filling pull degrades to silence rather than garbage.
 pub fn open_default_output(
-    _pull: impl Fn(&mut [f32]) + Send + 'static,
+    pull: impl FnMut(&mut [f32]) + Send + 'static,
 ) -> Result<OutputHandle, AudioError> {
-    Err(AudioError::NotImplemented)
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let job = playback::PlaybackJob {
+        pull: Box::new(pull),
+        stop: Arc::clone(&stop),
+        ready: ready_tx,
+    };
+    let join = std::thread::Builder::new()
+        .name("hb-audio-playback".to_owned())
+        .spawn(move || playback::run(job))
+        .map_err(|e| AudioError::Backend(format!("spawn playback thread: {e}")))?;
+    let outcome = ready_rx.recv().unwrap_or_else(|_| {
+        Err(AudioError::Backend(
+            "playback worker died during setup".to_owned(),
+        ))
+    });
+    match outcome {
+        Ok(()) => Ok(OutputHandle {
+            stop,
+            join: Some(join),
+        }),
+        Err(e) => {
+            let _ = join.join();
+            Err(e)
+        }
+    }
 }
 
-/// 枚举可采集的渲染设备名。TODO(phase1-A)
+/// List friendly names of active render devices (loopback-capturable sinks).
+///
+/// Enumeration runs on a short-lived thread so the caller's COM apartment
+/// state (STA UI threads) is never touched. Returns names in endpoint order;
+/// duplicates are possible and passed through as-is.
 pub fn list_capture_devices() -> Result<Vec<String>, AudioError> {
-    Err(AudioError::NotImplemented)
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("hb-audio-enum".to_owned())
+        .spawn(move || {
+            let res = enumerate_render_names();
+            let _ = tx.send(res);
+        })
+        .map_err(|e| AudioError::Backend(format!("spawn enum thread: {e}")))?;
+    rx.recv()
+        .unwrap_or_else(|_| Err(AudioError::Backend("enum worker died".to_owned())))
+}
+
+fn enumerate_render_names() -> Result<Vec<String>, AudioError> {
+    let hr = wasapi::initialize_mta();
+    if hr.is_err() {
+        return Err(AudioError::Backend(format!(
+            "CoInitializeEx(MTA) failed: {hr}"
+        )));
+    }
+    let enumerator = wasapi::DeviceEnumerator::new()
+        .map_err(|e| AudioError::Backend(format!("device enumerator: {e}")))?;
+    let collection = enumerator
+        .get_device_collection(&wasapi::Direction::Render)
+        .map_err(|e| AudioError::Backend(format!("render device collection: {e}")))?;
+    let count = collection
+        .get_nbr_devices()
+        .map_err(|e| AudioError::Backend(format!("device count: {e}")))?;
+    let mut names = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let device = collection
+            .get_device_at_index(i)
+            .map_err(|e| AudioError::Backend(format!("device {i}: {e}")))?;
+        let name = device
+            .get_friendlyname()
+            .map_err(|e| AudioError::Backend(format!("device {i} name: {e}")))?;
+        names.push(name);
+    }
+    Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_dur_ns_matches_reference_values() {
+        // 10 ms engine period and the single-frame quantum.
+        assert_eq!(frame_dur_ns(480), 10_000_000);
+        assert_eq!(frame_dur_ns(1), 20_833);
+        assert_eq!(frame_dur_ns(0), 0);
+    }
+
+    #[test]
+    fn list_capture_devices_returns_without_panic() {
+        // Live-device enumeration: result depends on the machine, so only the
+        // error channel and shape are asserted. Full audio behavior is covered
+        // by docs/manual-test-checklist.md.
+        match list_capture_devices() {
+            Ok(names) => names.iter().for_each(|n| assert!(!n.is_empty())),
+            Err(e) => panic!("device enumeration failed on a Windows box with audio: {e}"),
+        }
+    }
+
+    /// Opt-in smoke on a live machine: open the default output with a sine
+    /// generator and loopback-capture it. Asserts callbacks fire, chunks are
+    /// well-formed, timestamps never go backwards and drop() stops cleanly.
+    /// Run: `cargo test -p hb_audio_win -- --ignored --nocapture live_loopback_smoke`
+    #[test]
+    #[ignore = "needs a live default render device; run with --ignored"]
+    fn live_loopback_smoke() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let chunks = Arc::new(AtomicUsize::new(0));
+        let samples = Arc::new(AtomicUsize::new(0));
+        let last_ts = Arc::new(AtomicU64::new(0));
+        let bad = Arc::new(AtomicBool::new(false));
+        let (c, s, l, b) = (
+            Arc::clone(&chunks),
+            Arc::clone(&samples),
+            Arc::clone(&last_ts),
+            Arc::clone(&bad),
+        );
+        let capture = start_loopback_capture(None, move |pcm, ts| {
+            c.fetch_add(1, Ordering::Relaxed);
+            s.fetch_add(pcm.len(), Ordering::Relaxed);
+            if pcm.is_empty() || pcm.len() % 2 != 0 {
+                b.store(true, Ordering::Relaxed);
+            }
+            if ts < l.swap(ts, Ordering::Relaxed) {
+                b.store(true, Ordering::Relaxed);
+            }
+        })
+        .expect("loopback capture on a machine with a default render device");
+        // Stateless square wave — any non-silent stream keeps the loopback
+        // delivering packets.
+        let output = open_default_output(|out| {
+            for (i, v) in out.iter_mut().enumerate() {
+                *v = if i % 2 == 0 { 0.2 } else { -0.2 };
+            }
+        })
+        .expect("default output playback");
+        std::thread::sleep(Duration::from_millis(1_500));
+        drop(output);
+        drop(capture);
+        let n_chunks = chunks.load(Ordering::Relaxed);
+        println!(
+            "live_loopback_smoke: {n_chunks} chunks, {} samples, bad={}",
+            samples.load(Ordering::Relaxed),
+            bad.load(Ordering::Relaxed)
+        );
+        assert!(n_chunks > 0, "no capture callbacks within 1.5 s");
+        assert!(
+            !bad.load(Ordering::Relaxed),
+            "malformed chunk or ts regression"
+        );
+    }
 }

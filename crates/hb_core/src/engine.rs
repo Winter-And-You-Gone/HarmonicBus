@@ -1,65 +1,1837 @@
-//! 会话引擎骨架。行为契约：docs/ffi.md——签名改动需总指挥批准。
-//! 实质逻辑由第 1 期 Agent C 实现；骨架保证装配层可编译，且默认行为安全（静音、无发包）。
+//! 会话引擎（ReceiverEngine / SenderEngine）。行为契约：docs/ffi.md、docs/protocol.md §2/§3。
+//!
+//! # 公开形态（hb_host 接线说明，总指挥批准范围：docs/ffi.md 授权实现者决定）
+//!
+//! `mix_into` 跑在播放回调（RT）线程，`on_udp_packet`/控制/统计跑在其他线程——
+//! 同一个 `&mut self` 无法同时被两个线程持有，故构造函数返回两个句柄：
+//!
+//! ```text
+//! let (mut engine, mut rt) = ReceiverEngine::new(cfg);
+//! // 网络线程独占 engine（Send，非 Sync；TCP/UDP/统计须在同一线程串行调用）：
+//! engine.on_udp_packet(&buf);
+//! engine.set_source_gain(id, db);
+//! engine.stats();  engine.events();
+//! // 播放回调线程独占 rt（Send）：
+//! rt.mix_into(&mut out);
+//! ```
+//!
+//! 线程分区实现（无任何 Mutex/锁）：
+//! - 数据面：rtrb SPSC 环（构造时预分配 256 包），非 RT 端推解码后的样本，RT 端排空。
+//! - 控制面：每槽 Arc<SlotShared> 原子量（gain/mute 非 RT 写、RT 读；水位/underrun 等
+//!   RT 写、非 RT 读），全部 Relaxed 序，统计值允许瞬时偏差。
+//! - RT 路径（`mix_into`）无锁、无分配、无 syscall：所有缓冲构造时预分配，
+//!   欠载保持/淡出只做乘加；`mix_into` 只做 `out[i] += 贡献`，绝不写 0（调用方预清零）。
+//!
+//! 源生命周期：首个 UDP 包触发 SourceJoined；RT 侧检测到连续
+//! [`GRACE_FRAMES`]（5s，协议 §1 宽限期）播放不出数据 → 置 dormant，
+//! 非 RT 端在下一次 `events()` 时发 SourceLeft 并释放槽位。宿主须周期调用
+//! `events()`（协议约定 UI 1Hz 轮询），否则槽位永不释放。
+//!
+//! 丢包/乱序（协议 §2：seq 缺口即丢包）：非 RT 侧带 4 包乱序窗——窗内乱序包按序
+//! 补齐交付、不计丢包；越过窗口的缺口按丢包计数（此时已收到但无法回放的包计 late，
+//! 不计丢包，保证 loss 统计不多算）。首包 seq 定基准；重复/迟到包计 late 丢弃。
+//! 窗宽 4 是权衡：窗越大单洞造成的交付停滞越久（(窗+1)×2.5ms），越易欠载。
+//!
+//! PROBE 脉冲（协议 §2 flags bit0）：`SenderEngine::set_probe_interval(n)` 后每 n 个
+//! 音频包追加插入一个**额外**探测包（frames=1、载荷 [1.0, 1.0]、占用一个 seq、不消耗
+//! 采集时间轴）——契约未规定 probe 是否额外占用 seq，此处选择插入而非替换，避免破坏音频。
+//!
+//! 抖动统计（jitter_ms）：ffi.md 的 `on_udp_packet(buf)` 不携带到达时间戳，
+//! 无法直接测网络抖动，故用「缓冲水位对均值的平均绝对偏差」（RT 侧 EWMA）作为
+//! 抖动估计——这正是抖动缓冲实际吸收的量。`capture_ts_ns` 按协议不用于混音对齐，
+//! 引擎当前仅透传不使用（统计显示可用性留给宿主）。
+//!
+//! PI 漂移补偿（协议 §3）：误差 = 目标水位 − 实际水位，ratio = 1 + clamp(Kp·err +
+//! Ki·∫err, ±2000ppm)，rubato `SincFixedIn`（120 帧块、2ch）按该比率逐块重采样。
+//! 注意 pull 型拓扑里比率语义（ratio = 输出/输入，固定输出需求下输入消耗 = D/ratio）
+//! 与直觉相反，已实测 rubato 0.16 确认。积分器带 ±2ms 门限：大误差（预缓冲过冲、
+//! 突发丢包）只允许 P 项响应，否则积分器在暂态期绕满会把恢复拖向错误方向；
+//! 欠载时重置积分器与比率。比率钳位下水位回填速度上限 ~1ms/s（48000×2000ppm），
+//! 持续损伤下水位在目标下方锯齿属预期行为。
 
-use crate::types::{EngineConfig, SenderStats, SourceStats};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use rtrb::RingBuffer;
+use rubato::{
+    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
+
+use crate::packet::{FLAG_PROBE, HEADER_LEN, MAX_FRAMES_PER_PACKET, PacketHeader};
+use crate::types::{
+    EngineConfig, EngineEvent, HB_FORMAT, MAX_SOURCES, SenderStats, SourceId, SourceStats,
+};
+
+const SR: f64 = HB_FORMAT.sample_rate as f64;
+/// 重采样器输入块 = 最大分包（2.5ms）。
+const CHUNK_FRAMES: usize = MAX_FRAMES_PER_PACKET as usize;
+/// 单包样本数上限（立体声交错）。
+const SAMPLES_PER_PKT: usize = CHUNK_FRAMES * 2;
+/// 混音分段（10ms）：限制重采样输出暂存的上限，使 `mix_into` 支持任意长度 out。
+const SEG_FRAMES: usize = 480;
+/// 欠载保持→淡出的时长上限（10ms，契约"≤10ms 线性淡出"）。
+const FADE_FRAMES: usize = 480;
+const ENV_STEP: f32 = 1.0 / FADE_FRAMES as f32;
+/// 乱序窗（包数）：覆盖 LAN 常见 ±1..3 交错；洞未补齐时交付最多停滞 (窗+1)×2.5ms
+/// （窗 4 → 12.5ms），更深的乱序按丢包+late 结算。窗越大单洞停滞越久，越易欠载。
+const REORDER_WINDOW: usize = 4;
+/// 环容量（包）：8 源 × ~80ms 突发余量。
+const RING_PKTS: usize = 256;
+/// 源静默宽限期（协议 §1：保留槽位 5s 再释放），以播放帧计。
+const GRACE_FRAMES: u64 = SR as u64 * 5;
+/// 重采样比率钳位 ±2000ppm（协议 §3）。
+const MAX_DEV: f64 = 0.002;
+/// PI 比例增益（每 ms 水位误差的 ppm 贡献）；±5ms 误差打满 ±2000ppm。
+const KP: f64 = 4.0e-4;
+/// PI 积分增益（每 ms·s 的 ppm 贡献）；持续 1ms 误差 ~10s 收敛掉 1000ppm 漂移。
+const KI: f64 = 1.0e-4;
+const INTEG_LIMIT: f64 = MAX_DEV / KI;
+/// 积分门限：误差超过 ±2ms 时冻结积分——预缓冲过冲/突发丢包的大误差只允许
+/// P 项响应，否则积分器在暂态期间绕上 ±20ms·s，恢复后会把比率拖向错误方向
+/// （实测会陷入 欠载↔重缓冲 死循环）。
+const INTEG_GATE_MS: f64 = 2.0;
+/// 增益一阶平滑（每帧系数 @48k，时间常数 ~10ms），防调增益爆音。
+const GAIN_SMOOTH: f32 = 0.002;
+const GAIN_MIN_DB: f32 = -120.0;
+const GAIN_MAX_DB: f32 = 40.0;
+const TARGET_MIN_MS: f32 = 2.0;
+const TARGET_MAX_MS: f32 = 250.0;
+/// 重采样输出暂存上限（帧）：分段填充 ≤ SEG+单块最大输出，构造上界，不动态扩容。
+const READY_CAP_FRAMES: usize = SEG_FRAMES + 160;
+
+fn clamp_target_ms(ms: f32) -> f32 {
+    ms.clamp(TARGET_MIN_MS, TARGET_MAX_MS)
+}
+
+fn frames_from_ms(ms: f32) -> usize {
+    (ms as f64 * SR / 1000.0) as usize
+}
+
+/// 环上消息：已解码、已清洗（非有限值→0）、已定槽的音频负载。
+/// seq 仅供非 RT 端乱序结算使用，RT 端按到达序混音（协议 §2）。
+#[derive(Clone)]
+struct PktMsg {
+    slot: u8,
+    seq: u32,
+    frames: u16,
+    samples: [f32; SAMPLES_PER_PKT],
+}
+
+/// 槽位共享状态：非 RT 写 gain/mute/epoch，RT 写水位/计数/漂移；全 Relaxed。
+#[derive(Default)]
+struct SlotShared {
+    /// 0=从未分配；非 RT 每次（重）加入时自增，RT 检测变化即重置本地状态。
+    epoch: AtomicU32,
+    /// 线性增益目标（f32 bits）。
+    gain_lin_bits: AtomicU32,
+    muted: AtomicBool,
+    /// RT：fifo+ready 水位（帧）。
+    level_frames: AtomicU32,
+    /// RT：水位 MAD 的 EWMA（ms，f32 bits）≈ 抖动估计。
+    jitter_mad_bits: AtomicU32,
+    /// RT：(ratio-1)*1e6（f32 bits）。
+    drift_ppm_bits: AtomicU32,
+    /// RT：重采样输出电平 EWMA（dBFS，f32 bits）。
+    level_dbfs_bits: AtomicU32,
+    underruns: AtomicU64,
+    overruns: AtomicU64,
+    /// RT：静默超宽限时写入"声明 dormant 时的 epoch"（每次发布重申）；
+    /// 非 RT 仅当该值等于当前槽位 epoch 才回收——新流复用槽位后陈旧声明自动失效。
+    dormant_epoch: AtomicU32,
+}
+
+/// PI 控制器：输出重采样比率（1.0±2000ppm 钳位）。
+struct DriftCtrl {
+    integ: f64,
+}
+
+impl DriftCtrl {
+    fn new() -> Self {
+        Self { integ: 0.0 }
+    }
+
+    /// err_ms：目标水位−实际水位（契约 §3 的误差方向，ms）。
+    /// 水位低于目标 → 正误差 → ratio > 1 → 固定输出需求下每回调消耗的输入帧
+    /// 变少（D/r）→ 水位回升。注意 pull 型拓扑里比率符号与"输出端速率可变"的
+    /// 推型拓扑相反。
+    fn update(&mut self, err_ms: f32, dt_s: f32) -> f64 {
+        let err = err_ms as f64;
+        if err.abs() <= INTEG_GATE_MS {
+            self.integ = (self.integ + err * dt_s as f64).clamp(-INTEG_LIMIT, INTEG_LIMIT);
+        }
+        let u = KP * err + KI * self.integ;
+        1.0 + u.clamp(-MAX_DEV, MAX_DEV)
+    }
+
+    fn reset(&mut self) {
+        self.integ = 0.0;
+    }
+}
+
+fn build_resampler() -> SincFixedIn<f32> {
+    let params = SincInterpolationParameters {
+        sinc_len: 64,
+        f_cutoff: rubato::calculate_cutoff(64, WindowFunction::BlackmanHarris2),
+        interpolation: SincInterpolationType::Cubic,
+        oversampling_factor: 128,
+        window: WindowFunction::BlackmanHarris2,
+    };
+    // max_relative 1.004 → 允许比率 [0.996, 1.004]，覆盖 ±2000ppm 钳位域。
+    SincFixedIn::<f32>::new(1.0, 1.004, params, CHUNK_FRAMES, 2)
+        .expect("resampler params are constant-valid")
+}
+
+/// RT 侧每源状态：抖动缓冲（fifo）→ rubato → ready → 播放。
+/// 全部容量构造时预留，稳态运行零分配。
+struct SourceRt {
+    epoch_seen: u32,
+    target_frames: usize,
+    target_ms: f32,
+    fifo: VecDeque<f32>,
+    fifo_cap_samples: usize,
+    ready: VecDeque<f32>,
+    resampler: SincFixedIn<f32>,
+    res_out: [Vec<f32>; 2],
+    chunk_in: [Vec<f32>; 2],
+    drift: DriftCtrl,
+    ratio: f64,
+    /// 重采样器固有时延（sinc_len/2），计入水位：总缓冲 = fifo + ready + 内部滞留。
+    delay_frames: usize,
+    /// PI 测量点（update 时）的水位快照；统计发布用同一点，避免周期内相位偏差。
+    measured_frames: usize,
+    env: f32,
+    env_target: f32,
+    hold: [f32; 2],
+    gain_smooth: f32,
+    active: bool,
+    silent_frames: u64,
+    underruns: u64,
+    overruns: u64,
+    sq_acc: f64,
+    sq_cnt: u64,
+    sq_ewma: f64,
+    sq_seen: bool,
+    mean_ms: f64,
+    mad_ms: f64,
+}
+
+impl SourceRt {
+    fn new(target_ms: f32) -> Self {
+        let target_frames = frames_from_ms(target_ms);
+        // 缓冲容量 = 2×目标 + 60ms（钳位 [60, 250]ms），留足漂移/抖动余量。
+        let cap_ms = (target_ms * 2.0 + 60.0).clamp(60.0, 250.0);
+        let fifo_cap_samples = frames_from_ms(cap_ms) * 2;
+        let resampler = build_resampler();
+        let out_max = resampler.output_frames_max();
+        let delay_frames = resampler.output_delay();
+        let mut rt = Self {
+            epoch_seen: 0,
+            target_frames,
+            target_ms,
+            fifo: VecDeque::with_capacity(fifo_cap_samples),
+            fifo_cap_samples,
+            ready: VecDeque::with_capacity(READY_CAP_FRAMES * 2),
+            resampler,
+            res_out: [vec![0.0; out_max], vec![0.0; out_max]],
+            chunk_in: [
+                Vec::with_capacity(CHUNK_FRAMES),
+                Vec::with_capacity(CHUNK_FRAMES),
+            ],
+            drift: DriftCtrl::new(),
+            ratio: 1.0,
+            delay_frames,
+            measured_frames: 0,
+            env: 0.0,
+            env_target: 0.0,
+            hold: [0.0; 2],
+            gain_smooth: 0.0,
+            active: false,
+            silent_frames: 0,
+            underruns: 0,
+            overruns: 0,
+            sq_acc: 0.0,
+            sq_cnt: 0,
+            sq_ewma: 0.0,
+            sq_seen: false,
+            mean_ms: target_ms as f64,
+            mad_ms: 0.0,
+        };
+        // 容量必须 ≥ 写入上限（fifo 满时先丢最老再 push、ready 上界 = 段 + 单块输出），
+        // 否则 RT 路径会触发 VecDeque 扩容分配。
+        rt.fifo.reserve_exact(rt.fifo_cap_samples);
+        rt.ready.reserve_exact(READY_CAP_FRAMES * 2);
+        rt
+    }
+
+    /// 槽位被新流复用（epoch 变化）：清缓冲、复位 PI/包络/统计。容量保留，不 realloc。
+    fn reset(&mut self, epoch: u32) {
+        self.epoch_seen = epoch;
+        self.fifo.clear();
+        self.ready.clear();
+        self.resampler.reset();
+        self.ratio = 1.0;
+        self.drift.reset();
+        self.measured_frames = 0;
+        self.env = 0.0;
+        self.env_target = 0.0;
+        self.hold = [0.0; 2];
+        self.gain_smooth = 0.0;
+        self.active = false;
+        self.silent_frames = 0;
+        self.underruns = 0;
+        self.overruns = 0;
+        self.sq_acc = 0.0;
+        self.sq_cnt = 0;
+        self.sq_ewma = 0.0;
+        self.sq_seen = false;
+        self.mean_ms = self.target_ms as f64;
+        self.mad_ms = 0.0;
+    }
+
+    /// 管线总缓冲（帧）= fifo + ready + 重采样器内部滞留。
+    /// 各处（激活判据、PI、统计）统一用这个口径。
+    fn level_frames(&self) -> usize {
+        (self.fifo.len() + self.ready.len()) / 2 + self.delay_frames
+    }
+
+    /// 从 fifo 取 120 帧喂重采样器，产出进 ready；凑不满一段输出或输入不足即停。
+    fn fill_ready(&mut self, need_frames: usize) {
+        while self.ready.len() / 2 < need_frames && self.fifo.len() / 2 >= CHUNK_FRAMES {
+            self.chunk_in[0].clear();
+            self.chunk_in[1].clear();
+            for _ in 0..CHUNK_FRAMES {
+                let l = self.fifo.pop_front().unwrap();
+                let r = self.fifo.pop_front().unwrap();
+                self.chunk_in[0].push(l);
+                self.chunk_in[1].push(r);
+            }
+            let (out0, out1) = self.res_out.split_at_mut(1);
+            let res = self.resampler.process_into_buffer(
+                &[&self.chunk_in[0], &self.chunk_in[1]],
+                &mut [&mut out0[0], &mut out1[0]],
+                None,
+            );
+            let (_, out_used) = match res {
+                Ok(v) => v,
+                // 常量参数下不会发生；发生则丢本块保继续（不 panic 拖垮 RT 线程）。
+                Err(_) => continue,
+            };
+            for j in 0..out_used.min(self.res_out[0].len()) {
+                self.ready.push_back(self.res_out[0][j]);
+                self.ready.push_back(self.res_out[1][j]);
+            }
+        }
+    }
+
+    fn step_env(&mut self) {
+        if self.env < self.env_target {
+            self.env = (self.env + ENV_STEP).min(self.env_target);
+        } else if self.env > self.env_target {
+            self.env = (self.env - ENV_STEP).max(self.env_target);
+        }
+    }
+
+    /// 播放一段：激活（预缓冲到位）→ 消费 ready（env/gain 平滑）→
+    /// 欠载时保持上一帧电平线性淡出并计一次 underrun。
+    fn play_segment(&mut self, seg: &mut [f32], sh: &SlotShared, target_frames: usize) {
+        let gain_target = if sh.muted.load(Ordering::Relaxed) {
+            0.0
+        } else {
+            f32::from_bits(sh.gain_lin_bits.load(Ordering::Relaxed))
+        };
+        let mut produced = 0usize;
+        loop {
+            if !self.active {
+                if self.level_frames() >= target_frames {
+                    self.active = true;
+                    self.env_target = 1.0;
+                    // 增益平滑只负责"变化不爆音"；(re)激活的淡入由 env 包络负责，
+                    // 故 gain_smooth 直接落在当前目标上，否则激活初期电平偏低。
+                    self.gain_smooth = gain_target;
+                } else {
+                    // 重缓冲等待期：若上一段淡出未完成，继续线性淡到零（不产出新音频）。
+                    while produced < seg.len() / 2 {
+                        self.step_env();
+                        self.gain_smooth += (gain_target - self.gain_smooth) * GAIN_SMOOTH;
+                        let g = self.env * self.gain_smooth;
+                        if g > 0.0 {
+                            seg[produced * 2] += self.hold[0] * g;
+                            seg[produced * 2 + 1] += self.hold[1] * g;
+                        }
+                        produced += 1;
+                    }
+                    break;
+                }
+            }
+            if self.ready.len() < 2 {
+                // 欠载事件：本段剩余帧保持电平淡出，之后转入预缓冲静默。
+                self.active = false;
+                self.underruns += 1;
+                self.env_target = 0.0;
+                // 重置积分器与比率：欠载多为网络断续而非漂移，陈旧积分会拖慢重缓冲；
+                // 比率回 1.0，drift 统计在重缓冲期如实显示 0。
+                self.drift.reset();
+                self.ratio = 1.0;
+                let _ = self.resampler.set_resample_ratio(1.0, false);
+                while produced < seg.len() / 2 {
+                    self.step_env();
+                    self.gain_smooth += (gain_target - self.gain_smooth) * GAIN_SMOOTH;
+                    let g = self.env * self.gain_smooth;
+                    if g > 0.0 {
+                        seg[produced * 2] += self.hold[0] * g;
+                        seg[produced * 2 + 1] += self.hold[1] * g;
+                    }
+                    produced += 1;
+                }
+                break;
+            }
+            let l = self.ready.pop_front().unwrap();
+            let r = self.ready.pop_front().unwrap();
+            self.hold = [l, r];
+            self.step_env();
+            self.gain_smooth += (gain_target - self.gain_smooth) * GAIN_SMOOTH;
+            let g = self.env * self.gain_smooth;
+            seg[produced * 2] += l * g;
+            seg[produced * 2 + 1] += r * g;
+            self.sq_acc += (l * l + r * r) as f64;
+            self.sq_cnt += 2;
+            produced += 1;
+            if produced == seg.len() / 2 {
+                break;
+            }
+        }
+        if !self.active && self.env <= 0.0 {
+            self.silent_frames += (seg.len() / 2) as u64;
+        } else {
+            self.silent_frames = 0;
+        }
+    }
+}
+
+/// RT 端句柄：仅 `mix_into`（播放回调线程独占）。
+pub struct ReceiverRt {
+    consumer: rtrb::Consumer<PktMsg>,
+    shared: Arc<Vec<SlotShared>>,
+    slots: Box<[SourceRt]>,
+    target_frames: usize,
+}
+
+impl ReceiverRt {
+    /// 播放回调（RT 线程）调用：混音写进 out（f32 交错，长度=帧数×2）。
+    /// 只做 `out[i] += …`，绝不写 0/清空——调用方负责预清零；无锁、无分配。
+    pub fn mix_into(&mut self, out: &mut [f32]) {
+        let frames = out.len() / 2;
+        self.drain_ring();
+        if frames == 0 {
+            return;
+        }
+        self.update_control(frames as f64 / SR);
+        let mut pos = 0;
+        while pos < frames {
+            let n = (frames - pos).min(SEG_FRAMES);
+            self.mix_segment(out, pos, n);
+            pos += n;
+        }
+        self.publish_stats();
+    }
+
+    fn drain_ring(&mut self) {
+        while let Ok(pkt) = self.consumer.pop() {
+            let idx = pkt.slot as usize;
+            if idx >= self.slots.len() {
+                continue;
+            }
+            let sh = &self.shared[idx];
+            let s = &mut self.slots[idx];
+            let epoch = sh.epoch.load(Ordering::Relaxed);
+            if epoch != s.epoch_seen {
+                s.reset(epoch);
+                if epoch == 0 {
+                    // 槽位已回收前滞留的旧包，丢弃。
+                    continue;
+                }
+            }
+            for f in 0..pkt.frames as usize {
+                if s.fifo.len() + 2 > s.fifo_cap_samples {
+                    // 溢出：丢最老一帧（协议 §3），计数。
+                    s.fifo.pop_front();
+                    s.fifo.pop_front();
+                    s.overruns += 1;
+                }
+                s.fifo.push_back(pkt.samples[f * 2]);
+                s.fifo.push_back(pkt.samples[f * 2 + 1]);
+            }
+        }
+    }
+
+    /// PI 更新（每次回调一次）：在排空环之后、填充/播放之前测水位并快照，
+    /// 统计发布同口径，保证全周期相位一致。
+    fn update_control(&mut self, dt_s: f64) {
+        for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
+            if sh.epoch.load(Ordering::Relaxed) == 0 {
+                continue;
+            }
+            let dormant_epoch = sh.dormant_epoch.load(Ordering::Relaxed);
+            if dormant_epoch != 0 && dormant_epoch == s.epoch_seen {
+                continue;
+            }
+            s.measured_frames = s.level_frames();
+            if !s.active {
+                continue;
+            }
+            // 误差 = 目标 − 实际（协议 §3 方向）
+            let err_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
+            let ratio = s.drift.update(err_ms as f32, dt_s as f32);
+            s.ratio = ratio;
+            let _ = s.resampler.set_resample_ratio(ratio, false);
+        }
+    }
+
+    fn mix_segment(&mut self, out: &mut [f32], pos: usize, n: usize) {
+        let target_frames = self.target_frames;
+        for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
+            if sh.epoch.load(Ordering::Relaxed) == 0 {
+                continue;
+            }
+            let dormant_epoch = sh.dormant_epoch.load(Ordering::Relaxed);
+            if dormant_epoch != 0 && dormant_epoch == s.epoch_seen {
+                continue;
+            }
+            s.fill_ready(n);
+            s.play_segment(&mut out[pos * 2..pos * 2 + n * 2], sh, target_frames);
+        }
+    }
+
+    /// 把 RT 侧观测批量发布到共享原子（每回调一次，RT 全部为 store，无 RMW）。
+    fn publish_stats(&mut self) {
+        for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
+            if sh.epoch.load(Ordering::Relaxed) == 0 {
+                continue;
+            }
+            let level_frames = s.measured_frames as u32;
+            sh.level_frames.store(level_frames, Ordering::Relaxed);
+            sh.drift_ppm_bits
+                .store(((s.ratio - 1.0) as f32 * 1e6).to_bits(), Ordering::Relaxed);
+            // 每次发布重申 dormancy（携带声明时 epoch）：陈旧声明对新 epoch 自动失效，
+            // 也避免一次性置位与非 RT 回收竞态。
+            if s.silent_frames >= GRACE_FRAMES {
+                sh.dormant_epoch.store(s.epoch_seen, Ordering::Relaxed);
+            } else {
+                sh.dormant_epoch.store(0, Ordering::Relaxed);
+            }
+            if s.active {
+                // 只在激活期更新抖动估计：预缓冲爬坡不是抖动。
+                let lvl_ms = level_frames as f64 / (SR / 1000.0);
+                s.mean_ms += 0.05 * (lvl_ms - s.mean_ms);
+                s.mad_ms += 0.05 * ((lvl_ms - s.mean_ms).abs() - s.mad_ms);
+                sh.jitter_mad_bits
+                    .store((s.mad_ms as f32).to_bits(), Ordering::Relaxed);
+            }
+            if s.sq_cnt > 0 {
+                let mean_sq = s.sq_acc / s.sq_cnt as f64;
+                s.sq_acc = 0.0;
+                s.sq_cnt = 0;
+                s.sq_ewma = if s.sq_seen {
+                    s.sq_ewma + 0.05 * (mean_sq - s.sq_ewma)
+                } else {
+                    s.sq_seen = true;
+                    mean_sq
+                };
+            }
+            let dbfs = if s.sq_seen && s.sq_ewma > 0.0 {
+                (10.0 * s.sq_ewma.log10()) as f32
+            } else {
+                -120.0
+            };
+            sh.level_dbfs_bits.store(dbfs.to_bits(), Ordering::Relaxed);
+            sh.underruns.store(s.underruns, Ordering::Relaxed);
+            sh.overruns.store(s.overruns, Ordering::Relaxed);
+        }
+    }
+}
+
+/// 非 RT 端槽位簿记（丢包/乱序/会话信息）。
+struct SlotInfo {
+    joined: bool,
+    stream_id: SourceId,
+    name: String,
+    gain_db: f32,
+    muted: bool,
+    epoch: u32,
+    have_seq: bool,
+    next_seq: u32,
+    /// 乱序窗内等待按序交付的包；构造上 stash.len() == REORDER_WINDOW 时永不溢出。
+    stash: Vec<Option<PktMsg>>,
+    delivered: u64,
+    lost: u64,
+    late: u64,
+    underruns_snapshot: u64,
+    rtt_ms: f32,
+}
+
+impl SlotInfo {
+    fn new() -> Self {
+        Self {
+            joined: false,
+            stream_id: 0,
+            name: String::new(),
+            gain_db: 0.0,
+            muted: false,
+            epoch: 0,
+            have_seq: false,
+            next_seq: 0,
+            stash: (0..REORDER_WINDOW).map(|_| None).collect(),
+            delivered: 0,
+            lost: 0,
+            late: 0,
+            underruns_snapshot: 0,
+            rtt_ms: 0.0,
+        }
+    }
+
+    fn reset_for_release(&mut self) {
+        self.joined = false;
+        self.have_seq = false;
+        self.next_seq = 0;
+        self.stash.fill(None);
+        self.name.clear();
+        self.gain_db = 0.0;
+        self.muted = false;
+        self.delivered = 0;
+        self.lost = 0;
+        self.late = 0;
+        self.underruns_snapshot = 0;
+        self.rtt_ms = 0.0;
+    }
+}
+
+/// 接收端引擎（非 RT 端：网络线程独占，Send 非 Sync）。
 pub struct ReceiverEngine {
     cfg: EngineConfig,
+    shared: Arc<Vec<SlotShared>>,
+    producer: rtrb::Producer<PktMsg>,
+    slots: Box<[SlotInfo]>,
+    events: VecDeque<EngineEvent>,
 }
 
 impl ReceiverEngine {
-    pub fn new(cfg: EngineConfig) -> Self {
-        Self { cfg }
+    /// 构造并返回 (非 RT 引擎, RT 混音器)。两句柄经 SPSC 环 + 原子量通信。
+    pub fn new(cfg: EngineConfig) -> (Self, ReceiverRt) {
+        let target_ms = clamp_target_ms(cfg.jitter_target_ms);
+        let shared: Arc<Vec<SlotShared>> =
+            Arc::new((0..MAX_SOURCES).map(|_| SlotShared::default()).collect());
+        for sh in shared.iter() {
+            // 静音电平不是 0dBFS：原子零值会被误读成满电平。
+            sh.level_dbfs_bits
+                .store((-120.0f32).to_bits(), Ordering::Relaxed);
+        }
+        let (producer, consumer) = RingBuffer::new(RING_PKTS);
+        let engine = Self {
+            shared: Arc::clone(&shared),
+            producer,
+            slots: (0..MAX_SOURCES).map(|_| SlotInfo::new()).collect(),
+            events: VecDeque::new(),
+            cfg,
+        };
+        let rt = ReceiverRt {
+            consumer,
+            shared,
+            slots: (0..MAX_SOURCES).map(|_| SourceRt::new(target_ms)).collect(),
+            target_frames: frames_from_ms(target_ms),
+        };
+        (engine, rt)
     }
 
     pub fn cfg(&self) -> &EngineConfig {
         &self.cfg
     }
 
-    /// 网络线程喂入收到的 UDP 包。TODO(phase1-C)
-    pub fn on_udp_packet(&mut self, _buf: &[u8]) {}
+    /// 网络线程喂入收到的 UDP 包（含头）。非法包静默丢弃（解析容错，不 panic）。
+    pub fn on_udp_packet(&mut self, buf: &[u8]) {
+        let Ok((h, payload)) = PacketHeader::decode_packet(buf) else {
+            return;
+        };
+        let mut msg = PktMsg {
+            slot: 0,
+            seq: h.seq,
+            frames: h.frames,
+            samples: [0.0; SAMPLES_PER_PKT],
+        };
+        for (i, b4) in payload.as_chunks::<4>().0.iter().enumerate() {
+            debug_assert!(i < SAMPLES_PER_PKT, "decode 限定 frames ≤ 120");
+            let v = f32::from_le_bytes(*b4);
+            // 清洗：非有限值置 0，防恶意/损坏包毒化混音输出。
+            msg.samples[i] = if v.is_finite() { v } else { 0.0 };
+        }
+        let Some(slot) = self.slot_for(h.stream_id) else {
+            return;
+        };
+        msg.slot = slot as u8;
+        self.admit(slot, msg);
+    }
 
-    /// 播放回调拉取混音输出（RT 线程）。TODO(phase1-C)
-    /// 骨架行为：不写入（调用方预清零 out 即得静音）。
-    pub fn mix_into(&mut self, _out: &mut [f32]) {}
+    pub fn set_source_gain(&mut self, id: SourceId, db: f32) {
+        let Some(i) = self.slot_index_of(id) else {
+            return;
+        };
+        let db = db.clamp(GAIN_MIN_DB, GAIN_MAX_DB);
+        self.slots[i].gain_db = db;
+        let lin = 10f32.powf(db / 20.0);
+        self.shared[i]
+            .gain_lin_bits
+            .store(lin.to_bits(), Ordering::Relaxed);
+    }
 
-    pub fn set_source_gain(&mut self, _id: u32, _db: f32) {}
+    pub fn set_source_mute(&mut self, id: SourceId, muted: bool) {
+        let Some(i) = self.slot_index_of(id) else {
+            return;
+        };
+        self.slots[i].muted = muted;
+        self.shared[i].muted.store(muted, Ordering::Relaxed);
+    }
 
-    pub fn set_source_mute(&mut self, _id: u32, _muted: bool) {}
+    /// 补充控制（ffi.md 未列，宿主可选）：hello 后回填展示名（进 SourceStats）。
+    pub fn set_source_name(&mut self, id: SourceId, name: &str) {
+        let Some(i) = self.slot_index_of(id) else {
+            return;
+        };
+        self.slots[i].name = name.to_owned();
+    }
+
+    /// 补充控制（ffi.md 未列，宿主可选）：对端 TCP `stats` 消息回报的 RTT。
+    pub fn note_peer_rtt(&mut self, id: SourceId, rtt_ms: f32) {
+        let Some(i) = self.slot_index_of(id) else {
+            return;
+        };
+        self.slots[i].rtt_ms = rtt_ms;
+    }
+
+    /// UI 1Hz 轮询：取出事件，同时回收静默超宽限的槽位（发 SourceLeft）。
+    pub fn events(&mut self) -> Vec<EngineEvent> {
+        for (i, info) in self.slots.iter_mut().enumerate() {
+            if !info.joined {
+                continue;
+            }
+            let sh = &self.shared[i];
+            let dormant_epoch = sh.dormant_epoch.load(Ordering::Relaxed);
+            if dormant_epoch != 0 && dormant_epoch == info.epoch {
+                let id = info.stream_id;
+                info.reset_for_release();
+                self.events
+                    .push_back(EngineEvent::SourceLeft { stream_id: id });
+            } else {
+                let now = sh.underruns.load(Ordering::Relaxed);
+                if now > info.underruns_snapshot {
+                    let count = (now - info.underruns_snapshot) as u32;
+                    info.underruns_snapshot = now;
+                    self.events.push_back(EngineEvent::UnderrunBurst {
+                        stream_id: info.stream_id,
+                        count,
+                    });
+                }
+            }
+        }
+        self.events.drain(..).collect()
+    }
 
     pub fn stats(&self) -> Vec<SourceStats> {
-        Vec::new()
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.joined)
+            .map(|(i, s)| {
+                let sh = &self.shared[i];
+                let f32_of = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Relaxed));
+                let total = s.delivered + s.lost;
+                SourceStats {
+                    stream_id: s.stream_id,
+                    name: s.name.clone(),
+                    gain_db: s.gain_db,
+                    muted: s.muted,
+                    level_dbfs: f32_of(&sh.level_dbfs_bits),
+                    buffered_ms: sh.level_frames.load(Ordering::Relaxed) as f32
+                        / (SR / 1000.0) as f32,
+                    jitter_ms: f32_of(&sh.jitter_mad_bits),
+                    rtt_ms: s.rtt_ms,
+                    loss_pct: if total > 0 {
+                        100.0 * s.lost as f32 / total as f32
+                    } else {
+                        0.0
+                    },
+                    underruns: sh.underruns.load(Ordering::Relaxed),
+                    overruns: sh.overruns.load(Ordering::Relaxed),
+                    drift_ppm: f32_of(&sh.drift_ppm_bits),
+                }
+            })
+            .collect()
+    }
+
+    fn slot_index_of(&self, id: SourceId) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|s| s.joined && s.stream_id == id)
+    }
+
+    /// 已加入则复用；未加入找空槽并广播 SourceJoined（epoch 自增触发 RT 复位）。
+    /// 槽满（协议 busy 由 TCP 层负责）丢弃包。
+    fn slot_for(&mut self, id: SourceId) -> Option<usize> {
+        if let Some(i) = self.slot_index_of(id) {
+            return Some(i);
+        }
+        let i = self.slots.iter().position(|s| !s.joined)?;
+        let info = &mut self.slots[i];
+        info.joined = true;
+        info.stream_id = id;
+        info.reset_for_release();
+        info.joined = true; // reset_for_release 清了 joined，这里恢复
+        info.epoch = info.epoch.wrapping_add(1);
+        self.shared[i].epoch.store(info.epoch, Ordering::Relaxed);
+        self.shared[i]
+            .gain_lin_bits
+            .store(1.0f32.to_bits(), Ordering::Relaxed);
+        self.shared[i].muted.store(false, Ordering::Relaxed);
+        self.events.push_back(EngineEvent::SourceJoined {
+            stream_id: id,
+            name: String::new(),
+        });
+        Some(i)
+    }
+
+    fn deliver(&mut self, slot: usize, mut msg: PktMsg) {
+        msg.slot = slot as u8;
+        match self.producer.push(msg) {
+            Ok(()) => self.slots[slot].delivered += 1,
+            // RT 端停滞（环满）：计入丢包（真实丢音）。
+            Err(_) => self.slots[slot].lost += 1,
+        }
+    }
+
+    fn flush_stash(&mut self, slot: usize) {
+        loop {
+            let next = self.slots[slot].next_seq;
+            let hit = self.slots[slot]
+                .stash
+                .iter()
+                .position(|e| matches!(e, Some(m) if m.seq == next));
+            match hit {
+                Some(p) => {
+                    let m = self.slots[slot].stash[p].take().unwrap();
+                    self.deliver(slot, m);
+                    self.slots[slot].next_seq = next.wrapping_add(1);
+                }
+                None => break,
+            }
+        }
+    }
+
+    fn stash_insert(&mut self, slot: usize, msg: PktMsg) {
+        let info = &mut self.slots[slot];
+        if info
+            .stash
+            .iter()
+            .any(|e| matches!(e, Some(m) if m.seq == msg.seq))
+        {
+            info.late += 1;
+            return;
+        }
+        match info.stash.iter().position(|e| e.is_none()) {
+            Some(p) => info.stash[p] = Some(msg),
+            // d ≤ REORDER_WINDOW 时按构造不可能满；防御性计丢。
+            None => info.lost += 1,
+        }
+    }
+
+    /// 乱序窗结算：交付 msg（若与 next_seq 相接），按序冲刷 stash。
+    fn admit(&mut self, slot: usize, msg: PktMsg) {
+        if !self.slots[slot].have_seq {
+            // 首包定基准：交付后 next 指向下一序号，不产生伪缺口。
+            let seq = msg.seq;
+            self.slots[slot].have_seq = true;
+            self.deliver(slot, msg);
+            self.slots[slot].next_seq = seq.wrapping_add(1);
+            return;
+        }
+        let next = self.slots[slot].next_seq;
+        let d = msg.seq.wrapping_sub(next);
+        if d == 0 {
+            self.deliver(slot, msg);
+            self.slots[slot].next_seq = next.wrapping_add(1);
+            self.flush_stash(slot);
+        } else if d > u32::MAX / 2 {
+            // 迟到/重复包：早已被跳过或交付过，计 late 不计丢包。
+            self.slots[slot].late += 1;
+        } else if d as usize <= REORDER_WINDOW {
+            self.stash_insert(slot, msg);
+            self.flush_stash(slot);
+        } else {
+            // 跳出乱序窗：放弃缺口。已收到但落在缺口内的包计 late（不多计丢包）。
+            let gap_end = msg.seq;
+            let mut stranded = 0u64;
+            for e in self.slots[slot].stash.iter_mut() {
+                if let Some(m) = e
+                    && m.seq.wrapping_sub(next) < d
+                {
+                    stranded += 1;
+                    *e = None;
+                }
+            }
+            let info = &mut self.slots[slot];
+            info.late += stranded;
+            info.lost += d as u64 - stranded;
+            info.next_seq = gap_end;
+            let msg_seq = msg.seq;
+            self.deliver(slot, msg);
+            self.slots[slot].next_seq = msg_seq.wrapping_add(1);
+            self.flush_stash(slot);
+        }
     }
 }
 
+/// 发送端引擎（采集回调后的发送线程调用；非 RT，允许分配）。
 pub struct SenderEngine {
     cfg: EngineConfig,
-    stream_id: u32,
+    stream_id: SourceId,
+    seq: u32,
+    probe_every: u32,
+    pkts_since_probe: u32,
+    /// 上一轮 push 的落单半帧（奇数样本数时暂存，凑下一帧）。
+    carry: Option<f32>,
+    sent_packets: u64,
+    rtt_ms: f32,
+    rtt_seen: bool,
+    sq_ewma: f64,
+    sq_seen: bool,
 }
 
 impl SenderEngine {
-    pub fn new(cfg: EngineConfig, stream_id: u32) -> Self {
-        Self { cfg, stream_id }
+    pub fn new(cfg: EngineConfig, stream_id: SourceId) -> Self {
+        Self {
+            cfg,
+            stream_id,
+            seq: 0,
+            probe_every: 0,
+            pkts_since_probe: 0,
+            carry: None,
+            sent_packets: 0,
+            rtt_ms: 0.0,
+            rtt_seen: false,
+            sq_ewma: 0.0,
+            sq_seen: false,
+        }
     }
 
     pub fn cfg(&self) -> &EngineConfig {
         &self.cfg
     }
 
-    /// 喂采集 PCM（interleaved f32），返回待发送的完整 UDP 包。TODO(phase1-C)
-    /// 骨架行为：丢弃输入、返回空（不发包）。
-    pub fn push_pcm(&mut self, _pcm: &[f32], _ts_ns: u64) -> Vec<Box<[u8]>> {
-        Vec::new()
+    /// PROBE 注入：每 `every_packets` 个音频包后插入一个探测包；0=关闭。
+    pub fn set_probe_interval(&mut self, every_packets: u32) {
+        self.probe_every = every_packets;
+        self.pkts_since_probe = 0;
     }
 
-    pub fn on_pong(&mut self, _t1_ns: u64, _t4_ns: u64) {}
+    /// 喂 PCM（f32 交错）+ 本块起始单调钟时间戳；返回切好的完整 UDP 包（含头）。
+    /// 按 120 帧切块（协议 §2 默认分包）；奇数落单样本暂存到下次凑帧。
+    pub fn push_pcm(&mut self, pcm: &[f32], ts_ns: u64) -> Vec<Box<[u8]>> {
+        let mut packets = Vec::new();
+        let mut payload: Vec<u8> = Vec::with_capacity(CHUNK_FRAMES * HB_FORMAT.frame_bytes());
+        let mut chunk_frames: u16 = 0;
+        let mut offset_frames: u64 = 0;
+        let mut samples = self.carry.take().into_iter().chain(pcm.iter().copied());
+        while let Some(l) = samples.next() {
+            let Some(r) = samples.next() else {
+                self.carry = Some(l);
+                break;
+            };
+            payload.extend_from_slice(&l.to_le_bytes());
+            payload.extend_from_slice(&r.to_le_bytes());
+            chunk_frames += 1;
+            if chunk_frames == MAX_FRAMES_PER_PACKET {
+                let ts = ts_ns + offset_frames * 1_000_000_000 / 48_000;
+                packets.push(self.build_packet(0, chunk_frames, ts, &payload));
+                payload.clear();
+                offset_frames += CHUNK_FRAMES as u64;
+                chunk_frames = 0;
+                self.pkts_since_probe += 1;
+                self.maybe_emit_probe(&mut packets, ts_ns, offset_frames);
+            }
+        }
+        if chunk_frames > 0 {
+            let ts = ts_ns + offset_frames * 1_000_000_000 / 48_000;
+            packets.push(self.build_packet(0, chunk_frames, ts, &payload));
+            offset_frames += chunk_frames as u64;
+            self.pkts_since_probe += 1;
+            self.maybe_emit_probe(&mut packets, ts_ns, offset_frames);
+        }
+        if !pcm.is_empty() {
+            let sumsq: f64 = pcm
+                .iter()
+                .map(|&x| {
+                    let v = x as f64;
+                    v * v
+                })
+                .sum();
+            let mean_sq = sumsq / pcm.len() as f64;
+            self.sq_ewma = if self.sq_seen {
+                self.sq_ewma + 0.2 * (mean_sq - self.sq_ewma)
+            } else {
+                self.sq_seen = true;
+                mean_sq
+            };
+        }
+        packets
+    }
+
+    /// pong：RTT=(t4−t1)（协议 §1）。调用方须保证 t4 与 t1 同钟域且 ≥ t1；
+    /// 非法样本（倒退）忽略。
+    pub fn on_pong(&mut self, t1_ns: u64, t4_ns: u64) {
+        if t4_ns < t1_ns {
+            return;
+        }
+        let rtt_ms = (t4_ns - t1_ns) as f32 / 1e6;
+        self.rtt_ms = if self.rtt_seen {
+            self.rtt_ms + 0.25 * (rtt_ms - self.rtt_ms)
+        } else {
+            self.rtt_seen = true;
+            rtt_ms
+        };
+    }
 
     pub fn stats(&self) -> SenderStats {
+        let level_dbfs = if self.sq_seen && self.sq_ewma > 0.0 {
+            (10.0 * self.sq_ewma.log10()) as f32
+        } else {
+            -120.0
+        };
         SenderStats {
             stream_id: self.stream_id,
-            rtt_ms: 0.0,
-            sent_packets: 0,
-            level_dbfs: -120.0,
+            rtt_ms: self.rtt_ms,
+            sent_packets: self.sent_packets,
+            level_dbfs,
         }
+    }
+
+    fn build_packet(&mut self, flags: u8, frames: u16, ts_ns: u64, payload: &[u8]) -> Box<[u8]> {
+        let mut hdr = [0u8; HEADER_LEN];
+        PacketHeader {
+            flags,
+            stream_id: self.stream_id,
+            seq: self.seq,
+            capture_ts_ns: ts_ns,
+            frames,
+        }
+        .encode_into(&mut hdr);
+        let mut buf = Vec::with_capacity(HEADER_LEN + payload.len());
+        buf.extend_from_slice(&hdr);
+        buf.extend_from_slice(payload);
+        self.seq = self.seq.wrapping_add(1);
+        self.sent_packets += 1;
+        buf.into_boxed_slice()
+    }
+
+    fn maybe_emit_probe(&mut self, packets: &mut Vec<Box<[u8]>>, ts_ns: u64, offset_frames: u64) {
+        if self.probe_every == 0 || self.pkts_since_probe < self.probe_every {
+            return;
+        }
+        let ts = ts_ns + offset_frames * 1_000_000_000 / 48_000;
+        let pulse: [f32; 2] = [1.0, 1.0];
+        let mut payload = [0u8; 8];
+        payload[0..4].copy_from_slice(&pulse[0].to_le_bytes());
+        payload[4..8].copy_from_slice(&pulse[1].to_le_bytes());
+        packets.push(self.build_packet(FLAG_PROBE, 1, ts, &payload));
+        self.pkts_since_probe = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packet::PacketError;
+
+    fn cfg(target_ms: f32) -> EngineConfig {
+        EngineConfig {
+            device_name: "t".into(),
+            jitter_target_ms: target_ms,
+            max_sources: MAX_SOURCES,
+        }
+    }
+
+    fn audio_pkt(stream_id: u32, seq: u32, ts_ns: u64, samples: &[f32]) -> Vec<u8> {
+        let mut buf = vec![0u8; HEADER_LEN + samples.len() * 4];
+        PacketHeader {
+            flags: 0,
+            stream_id,
+            seq,
+            capture_ts_ns: ts_ns,
+            frames: (samples.len() / 2) as u16,
+        }
+        .encode_into((&mut buf[..HEADER_LEN]).try_into().unwrap());
+        for (i, s) in samples.iter().enumerate() {
+            buf[HEADER_LEN + i * 4..HEADER_LEN + i * 4 + 4].copy_from_slice(&s.to_le_bytes());
+        }
+        buf
+    }
+
+    // ---------- 发送端 ----------
+
+    #[test]
+    fn sender_splits_120_frame_packets() {
+        let mut s = SenderEngine::new(cfg(15.0), 7);
+        let pcm: Vec<f32> = (0..2000).map(|i| i as f32 * 0.001).collect(); // 1000 帧
+        let ts0 = 1_000_000u64;
+        let pkts = s.push_pcm(&pcm, ts0);
+        assert_eq!(pkts.len(), 9); // 8×120 + 40
+        for (k, p) in pkts.iter().enumerate() {
+            let (h, payload) = PacketHeader::decode_packet(p).unwrap();
+            assert_eq!(h.stream_id, 7);
+            assert_eq!(h.seq, k as u32);
+            assert_eq!(h.flags, 0);
+            let want = if k < 8 { 120 } else { 40 };
+            assert_eq!(h.frames as usize, want);
+            assert_eq!(payload.len(), want * 8);
+            // 首帧全局编号 = k*120，验证内容与时间戳对位
+            let f0 = k * 120;
+            let l0 = f32::from_le_bytes(payload[0..4].try_into().unwrap());
+            assert_eq!(l0, (f0 * 2) as f32 * 0.001);
+            let l1 = f32::from_le_bytes(payload[4..8].try_into().unwrap());
+            assert_eq!(l1, (f0 * 2 + 1) as f32 * 0.001);
+            assert_eq!(h.capture_ts_ns, ts0 + f0 as u64 * 1_000_000_000 / 48_000);
+        }
+        // 第二次 push：seq 连续、时间戳推进（240 样本 = 120 帧 = 1 包）
+        let pkts2 = s.push_pcm(&pcm[..240], ts0 + 10_000_000);
+        assert_eq!(pkts2.len(), 1);
+        let (h0, _) = PacketHeader::decode_packet(&pkts2[0]).unwrap();
+        assert_eq!(h0.seq, 9);
+        assert_eq!(h0.capture_ts_ns, ts0 + 10_000_000);
+        assert_eq!(s.stats().sent_packets, 10);
+    }
+
+    #[test]
+    fn sender_carry_odd_sample() {
+        let mut s = SenderEngine::new(cfg(15.0), 1);
+        assert!(s.push_pcm(&[0.5], 0).is_empty()); // 落单半帧
+        let pkts = s.push_pcm(&[0.25, 0.75, 1.0], 100); // 3 样本 + carry 0.5 → 2 帧
+        assert_eq!(pkts.len(), 1);
+        let (h, payload) = PacketHeader::decode_packet(&pkts[0]).unwrap();
+        assert_eq!(h.frames, 2);
+        assert_eq!(f32::from_le_bytes(payload[0..4].try_into().unwrap()), 0.5);
+        assert_eq!(f32::from_le_bytes(payload[4..8].try_into().unwrap()), 0.25);
+        // 空输入
+        assert!(s.push_pcm(&[], 200).is_empty());
+    }
+
+    #[test]
+    fn sender_probe_injection() {
+        let mut s = SenderEngine::new(cfg(15.0), 3);
+        s.set_probe_interval(3);
+        let pkts = s.push_pcm(&[0.5; 480 * 2], 0); // 4 音频包
+        assert_eq!(pkts.len(), 5); // audio audio audio PROBE audio
+        let (h3, payload3) = PacketHeader::decode_packet(&pkts[3]).unwrap();
+        assert_eq!(h3.seq, 3);
+        assert_eq!(h3.flags & FLAG_PROBE, FLAG_PROBE);
+        assert_eq!(h3.frames, 1);
+        assert_eq!(payload3.len(), 8);
+        assert_eq!(f32::from_le_bytes(payload3[0..4].try_into().unwrap()), 1.0);
+        assert_eq!(f32::from_le_bytes(payload3[4..8].try_into().unwrap()), 1.0);
+        for (k, p) in pkts.iter().enumerate() {
+            let (h, _) = PacketHeader::decode_packet(p).unwrap();
+            assert_eq!(h.seq, k as u32); // probe 占 seq，序列连续
+        }
+        let (h4, payload4) = PacketHeader::decode_packet(&pkts[4]).unwrap();
+        assert_eq!(h4.flags, 0);
+        assert_eq!(payload4.len(), 120 * 8);
+        // 关闭后不再注入
+        s.set_probe_interval(0);
+        let pkts = s.push_pcm(&[0.5; 480 * 2], 0);
+        assert_eq!(pkts.len(), 4);
+        assert!(
+            pkts.iter()
+                .all(|p| PacketHeader::decode_packet(p).unwrap().0.flags == 0)
+        );
+    }
+
+    #[test]
+    fn sender_rtt_and_level() {
+        let mut s = SenderEngine::new(cfg(15.0), 5);
+        s.push_pcm(&[0.25; 480 * 2], 0);
+        let st = s.stats();
+        assert!((st.level_dbfs - (20.0 * 0.25f32.log10())).abs() < 0.01);
+        assert_eq!(st.stream_id, 5);
+        s.on_pong(1_000_000_000, 1_000_000_000 + 15_000_000);
+        assert!((s.stats().rtt_ms - 15.0).abs() < 1e-4);
+        s.on_pong(2_000_000_000, 2_000_000_000 + 25_000_000);
+        assert!((s.stats().rtt_ms - 17.5).abs() < 1e-4); // EWMA α=0.25
+        s.on_pong(3_000_000_000, 2_999_999_999); // 倒退样本忽略
+        assert!((s.stats().rtt_ms - 17.5).abs() < 1e-4);
+    }
+
+    // ---------- 接收端：解析容错 ----------
+
+    #[test]
+    fn receiver_rejects_garbage_packets() {
+        let mut sim = Sim::new(15.0);
+        sim.eng.on_udp_packet(&[]);
+        sim.eng.on_udp_packet(&[0u8; 8]);
+        sim.eng.on_udp_packet(&[0xFF; 40]);
+        let good = audio_pkt(1, 0, 0, &[0.1; 240]);
+        sim.eng.on_udp_packet(&good);
+        assert_eq!(sim.eng.stats().len(), 1);
+        // 各式坏包
+        let mut b = good.clone();
+        b[0] = 0;
+        sim.eng.on_udp_packet(&b);
+        let mut b = good.clone();
+        b[2] = 9;
+        sim.eng.on_udp_packet(&b);
+        let mut b = good.clone();
+        b[22] = 1;
+        sim.eng.on_udp_packet(&b);
+        sim.eng.on_udp_packet(&good[..HEADER_LEN + 10]);
+        sim.eng.on_udp_packet(&good[..HEADER_LEN - 1]);
+        let zero_frames = audio_pkt(1, 1, 0, &[]);
+        sim.eng.on_udp_packet(&zero_frames[..HEADER_LEN]);
+        let (h, _) = PacketHeader::decode_packet(&good).unwrap();
+        let mut over = good.clone();
+        over[20] = (MAX_FRAMES_PER_PACKET + 1) as u8; // frames=121
+        let _ = h;
+        sim.eng.on_udp_packet(&over);
+        assert_eq!(
+            PacketHeader::decode_packet(&over),
+            Err(PacketError::BadFrameCount)
+        );
+        // 坏包不改变状态：仍 1 源、事件仍只有 1 次 joined
+        assert_eq!(sim.eng.stats().len(), 1);
+        let ev = sim.eng.events();
+        assert_eq!(ev.len(), 1);
+        assert!(matches!(
+            ev[0],
+            EngineEvent::SourceJoined { stream_id: 1, .. }
+        ));
+    }
+
+    // ---------- 接收端：仿真骨架 ----------
+
+    struct XorShift(u64);
+    impl XorShift {
+        fn new(seed: u64) -> Self {
+            Self(seed.max(1))
+        }
+        fn next_u(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn f64(&mut self) -> f64 {
+            (self.next_u() >> 11) as f64 / (1u64 << 53) as f64
+        }
+    }
+
+    /// 合成发送端：每步产 480 帧（含漂移）、切 120 帧包；
+    /// 固定种子丢包 + 相邻交换乱序（确定性复现）。
+    pub(crate) struct Feed {
+        stream_id: u32,
+        level: f32,
+        drift_ppm: f64,
+        drop_rate: f64,
+        swap_rate: f64,
+        rng: XorShift,
+        seq: u32,
+        frames_emitted: u64,
+        frac: f64,
+        held: Option<Vec<u8>>,
+    }
+
+    impl Feed {
+        fn new(stream_id: u32, level: f32) -> Self {
+            Self {
+                stream_id,
+                level,
+                drift_ppm: 0.0,
+                drop_rate: 0.0,
+                swap_rate: 0.0,
+                rng: XorShift::new(0x9E3779B97F4A7C15 ^ stream_id as u64),
+                seq: 0,
+                frames_emitted: 0,
+                frac: 0.0,
+                held: None,
+            }
+        }
+
+        fn step(&mut self, eng: &mut ReceiverEngine) {
+            self.frac += 480.0 * (1.0 + self.drift_ppm * 1e-6);
+            while self.frac >= 120.0 {
+                self.frac -= 120.0;
+                let samples = [self.level; SAMPLES_PER_PKT];
+                let ts = (self.frames_emitted as f64 * 1e9 / 48000.0) as u64;
+                let pkt = audio_pkt(self.stream_id, self.seq, ts, &samples);
+                self.seq = self.seq.wrapping_add(1);
+                self.frames_emitted += 120;
+                if self.rng.f64() < self.drop_rate {
+                    continue;
+                }
+                if let Some(prev) = self.held.take() {
+                    eng.on_udp_packet(&prev);
+                }
+                if self.rng.f64() < self.swap_rate {
+                    self.held = Some(pkt);
+                } else {
+                    eng.on_udp_packet(&pkt);
+                }
+            }
+        }
+
+        fn flush(&mut self, eng: &mut ReceiverEngine) {
+            if let Some(p) = self.held.take() {
+                eng.on_udp_packet(&p);
+            }
+        }
+    }
+
+    struct Sim {
+        eng: ReceiverEngine,
+        rt: ReceiverRt,
+        out: Vec<f32>,
+    }
+
+    impl Sim {
+        fn new(target_ms: f32) -> Self {
+            let (eng, rt) = ReceiverEngine::new(cfg(target_ms));
+            Self {
+                eng,
+                rt,
+                out: vec![0.0; SEG_FRAMES * 2],
+            }
+        }
+
+        fn mix(&mut self) -> &[f32] {
+            for v in self.out.iter_mut() {
+                *v = 0.0;
+            }
+            self.rt.mix_into(&mut self.out);
+            &self.out
+        }
+
+        fn steps(&mut self, n: usize) {
+            for _ in 0..n {
+                self.mix();
+            }
+        }
+    }
+
+    // ---------- 接收端：水位收敛 / 漂移补偿 ----------
+
+    #[test]
+    fn receiver_level_converges_clean() {
+        let mut sim = Sim::new(15.0);
+        let mut feed = Feed::new(1, 0.25);
+        let mut tail_buffered = 0.0f32;
+        let mut tail_amp = 0.0f64;
+        let mut tail_n = 0usize;
+        // PI 慢极点 ~4s：预留 20s 仿真，取最后 5s 为稳态窗。
+        for step in 0..2000 {
+            feed.step(&mut sim.eng);
+            let out = sim.mix();
+            let amp = out.iter().map(|v| v.abs() as f64).sum::<f64>() / out.len() as f64;
+            if step >= 1500 {
+                let st = &sim.eng.stats()[0];
+                tail_buffered += st.buffered_ms;
+                tail_amp += amp;
+                tail_n += 1;
+            }
+        }
+        feed.flush(&mut sim.eng);
+        let st = &sim.eng.stats()[0];
+        assert_eq!(st.underruns, 0, "无丢包稳态不应欠载");
+        assert_eq!(st.overruns, 0);
+        assert_eq!(st.loss_pct, 0.0);
+        assert!(
+            (tail_buffered / tail_n as f32 - 15.0).abs() < 4.0,
+            "水位应收敛到目标 15ms ±4，实际 {}",
+            tail_buffered / tail_n as f32
+        );
+        assert!(
+            (tail_amp / tail_n as f64 - 0.25).abs() < 2e-3,
+            "恒定输入混音幅度应≈0.25，实际 {}",
+            tail_amp / tail_n as f64
+        );
+        assert!(
+            st.drift_ppm.abs() < 60.0,
+            "无漂移输入 ratio 应≈1，实际 {}",
+            st.drift_ppm
+        );
+    }
+
+    #[test]
+    fn receiver_drift_compensation_converges() {
+        // 源时钟快 100ppm：补偿机制 = 比率微调 + 120 帧包量化锯齿（每 ~3.5s 攒出
+        // 一个多包再被 PI 吃回），瞬时 drift_ppm 摆幅大，故断言尾窗采样的均值。
+        let mut sim = Sim::new(15.0);
+        let mut feed = Feed::new(1, 0.25);
+        feed.drift_ppm = 100.0;
+        let mut drift_sum = 0.0f64;
+        let mut drift_n = 0usize;
+        for step in 0..4000 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+            if step >= 2000 && step % 10 == 0 {
+                drift_sum += sim.eng.stats()[0].drift_ppm as f64;
+                drift_n += 1;
+            }
+        }
+        feed.flush(&mut sim.eng);
+        let st = &sim.eng.stats()[0];
+        assert_eq!(st.underruns, 0);
+        // 源快 100ppm：平均比率 r ≈ 1/(1+100ppm) → 平均 drift ≈ −100ppm
+        let drift_mean = drift_sum / drift_n as f64;
+        assert!(
+            (-170.0..=-40.0).contains(&drift_mean),
+            "漂移补偿均值应≈-100ppm，实际 {drift_mean}",
+        );
+        assert!(
+            (5.0..=25.0).contains(&st.buffered_ms),
+            "水位应被约束在目标附近而不发散，实际 {}",
+            st.buffered_ms
+        );
+    }
+
+    #[test]
+    fn receiver_survives_loss_jitter_reorder() {
+        // 0.05% 随机丢包 + 3% 相邻乱序（固定种子）。扰动造成的最大交付停滞
+        // （乱序窗 9 包 + 偶发换位链 ≈ 12 包 ≈ 30ms）小于 40ms（wifi 档）目标：
+        // 断言零欠载、水位收敛、丢包统计≈注入值。
+        let mut sim = Sim::new(40.0);
+        let mut feed = Feed::new(1, 0.25);
+        feed.drop_rate = 0.0005;
+        feed.swap_rate = 0.03;
+        let mut tail_buffered = 0.0f32;
+        let mut tail_n = 0usize;
+        for step in 0..2000 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+            if step >= 1500 {
+                tail_buffered += sim.eng.stats()[0].buffered_ms;
+                tail_n += 1;
+            }
+        }
+        feed.flush(&mut sim.eng);
+        let st = &sim.eng.stats()[0];
+        assert_eq!(st.underruns, 0, "40ms 目标下小丢包+小乱序不应欠载");
+        assert_eq!(st.overruns, 0);
+        // 每个未补齐的洞造成 (窗+1)×2.5ms 交付停滞；±2000ppm 钳位下回填速度只有
+        // ~1ms/s（契约上限），故持续损伤下水位在目标下方锯齿，断言"有界不发散"。
+        assert!(
+            ((20.0..=52.0).contains(&(tail_buffered / tail_n as f32))),
+            "水位应被约束在目标附近（20..52ms），实际 {}",
+            tail_buffered / tail_n as f32
+        );
+        assert!(
+            (0.0..1.0).contains(&st.loss_pct),
+            "丢包率应≈注入的 0.05%，实际 {}",
+            st.loss_pct
+        );
+    }
+
+    #[test]
+    fn receiver_burst_loss_causes_single_underrun_and_recovers() {
+        // 确定性连续丢 10 包（25ms > 15ms 目标）→ 恰一次欠载，随后恢复。
+        let mut sim = Sim::new(15.0);
+        let mut seq = 0u32;
+        let mut tail_buffered = 0.0f32;
+        let mut tail_n = 0usize;
+        for step in 0..600 {
+            for _ in 0..4 {
+                let lost = (100..110).contains(&seq);
+                if !lost {
+                    let samples = [0.25; SAMPLES_PER_PKT];
+                    sim.eng
+                        .on_udp_packet(&audio_pkt(1, seq, seq as u64 * 2_500_000, &samples));
+                }
+                seq += 1;
+            }
+            sim.mix();
+            if step >= 400 {
+                let st = &sim.eng.stats()[0];
+                tail_buffered += st.buffered_ms;
+                tail_n += 1;
+            }
+        }
+        let underrun_seen = sim.eng.stats()[0].underruns;
+        assert_eq!(
+            underrun_seen, 1,
+            "25ms 突发丢包应恰好一次欠载，实际 {underrun_seen}"
+        );
+        let st = &sim.eng.stats()[0];
+        assert!(
+            st.loss_pct > 0.0 && st.loss_pct < 2.0,
+            "丢包应只计缺口 10 包，实际 {}",
+            st.loss_pct
+        );
+        assert!(
+            (tail_buffered / tail_n as f32 - 15.0).abs() < 6.0,
+            "突发丢包后水位应恢复到目标，实际 {}",
+            tail_buffered / tail_n as f32
+        );
+    }
+
+    // ---------- 接收端：混音增益 / 静音 ----------
+
+    #[test]
+    fn receiver_gain_and_mute() {
+        let mut sim = Sim::new(15.0);
+        let mut a = Feed::new(1, 0.25);
+        let mut b = Feed::new(2, 0.5);
+        let mean = |out: &[f32]| out.iter().map(|v| v.abs() as f64).sum::<f64>() / out.len() as f64;
+        // 各阶段都必须在持续供包的 mix 里测量；停供后的额外 mix 会自然欠载。
+        let mut amp = 0.0f64;
+        for _ in 0..300 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!((amp - 0.75).abs() < 0.03, "0dB 基线应 0.25+0.5，实际 {amp}");
+        // 源已加入后再调增益（加入前调用会被忽略，见 receiver_gain_applies_to_unknown…）
+        sim.eng.set_source_gain(2, 6.0206); // ×2.0
+        for _ in 0..101 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!(
+            (amp - 1.25).abs() < 0.03,
+            "0.25 + 0.5×2.0 应≈1.25，实际 {amp}"
+        );
+        sim.eng.set_source_mute(2, true);
+        for _ in 0..101 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!((amp - 0.25).abs() < 0.01, "静音后应只剩 A，实际 {amp}");
+        let st = &sim.eng.stats()[1];
+        assert!(st.muted);
+        // 静音时电平表仍测 pre-gain 信号
+        assert!(
+            (st.level_dbfs - (20.0 * 0.5f32.log10())).abs() < 1.5,
+            "muted 电平表应仍显示 -6dB，实际 {}",
+            st.level_dbfs
+        );
+        sim.eng.set_source_mute(2, false);
+        sim.eng.set_source_gain(2, 0.0);
+        for _ in 0..101 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!(
+            (amp - 0.75).abs() < 0.02,
+            "恢复 0dB 后应 0.25+0.5，实际 {amp}"
+        );
+        let st = &sim.eng.stats()[1];
+        assert_eq!(st.gain_db, 0.0);
+    }
+
+    #[test]
+    fn receiver_gain_applies_to_unknown_source_is_ignored() {
+        let mut sim = Sim::new(15.0);
+        sim.eng.set_source_gain(99, -60.0); // 未加入：忽略不 panic
+        sim.eng.set_source_mute(99, true);
+        assert!(sim.eng.stats().is_empty());
+    }
+
+    // ---------- 接收端：欠载保持+淡出 ----------
+
+    #[test]
+    fn receiver_underrun_hold_then_linear_fade() {
+        let mut sim = Sim::new(15.0);
+        let mut eng = sim.eng;
+        let mut rt = sim.rt;
+        // 恰好 25ms 音频（10 包），随后断流。
+        // 时间线：~10ms 淡入（激活包络）→ ~5ms 平台 → 保持 + ≤10ms 线性淡出 → 静音。
+        for seq in 0..10u32 {
+            eng.on_udp_packet(&audio_pkt(
+                1,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.25; SAMPLES_PER_PKT],
+            ));
+        }
+        let mut flat: Vec<f32> = Vec::new();
+        for _ in 0..12 {
+            for v in sim.out.iter_mut() {
+                *v = 0.0;
+            }
+            rt.mix_into(&mut sim.out);
+            flat.extend_from_slice(&sim.out);
+        }
+        let plateau = 0.25f32;
+        let at_plateau = |v: f32| (v - plateau).abs() < 2e-3;
+        // 淡入完成点 = 第一个到达平台的帧
+        let ramp_end = (0..flat.len() / 2)
+            .find(|&i| at_plateau(flat[i * 2]))
+            .expect("应有淡入到平台的过程");
+        // 淡出开始点 = 平台之后第一个显著低于平台的帧
+        let fade_start = (ramp_end..flat.len() / 2)
+            .find(|&i| !at_plateau(flat[i * 2]))
+            .expect("断流后应进入淡出");
+        // 平台期（保持上一帧电平）
+        for i in ramp_end..fade_start {
+            let v = flat[i * 2];
+            assert!(at_plateau(v), "淡出前应保持电平，帧 {i} 实际 {v}");
+        }
+        // 线性衰减：斜率 ≈ −plateau/480（10ms 到零）。淡出起点与阈值判定有 ≤1 帧的
+        // 对齐误差，故用逐帧斜率而非绝对位置断言。
+        let mut zero_at = None;
+        let mut prev = flat[fade_start * 2];
+        for (k, i) in (fade_start + 1..flat.len() / 2).enumerate() {
+            let v = flat[i * 2];
+            if v <= 0.0 {
+                zero_at = Some((i, k));
+                break;
+            }
+            let slope = prev - v;
+            let want = plateau / FADE_FRAMES as f32;
+            assert!(
+                (slope - want).abs() < want * 0.25,
+                "淡出应为线性：帧 {i} 斜率 {slope} 期望 {want}"
+            );
+            prev = v;
+        }
+        let (zi, zk) = zero_at.expect("淡出必须到零");
+        assert!(
+            zk <= FADE_FRAMES + 2,
+            "淡出时长应 ≤10ms(480 帧)，实际 {zk} 帧后归零于 {zi}"
+        );
+        // 归零后保持静音
+        for i in zi..flat.len() / 2 {
+            assert_eq!(flat[i * 2], 0.0, "淡出后必须静音");
+            assert_eq!(flat[i * 2 + 1], 0.0);
+        }
+        let st = &eng.stats()[0];
+        assert_eq!(st.underruns, 1);
+        // 欠载保持不清空调用方缓冲：预填哨兵后混音静音段
+        let mut out = vec![0.5f32; 960];
+        rt.mix_into(&mut out);
+        assert!(out.iter().all(|v| *v == 0.5), "静音段绝不能改写 out");
+        let ev = eng.events();
+        assert!(
+            ev.iter().any(|e| matches!(
+                e,
+                EngineEvent::UnderrunBurst {
+                    stream_id: 1,
+                    count: 1
+                }
+            )),
+            "应上报 UnderrunBurst(1)，实际 {ev:?}"
+        );
+    }
+
+    // ---------- 接收端：溢出丢最老 ----------
+
+    #[test]
+    fn receiver_overflow_drops_oldest_and_counts() {
+        let mut sim = Sim::new(15.0);
+        // 不混音，灌 0.5s（24000 帧）→ 环(256 包)全收，远超 ~90ms 源缓冲容量
+        for seq in 0..200u32 {
+            sim.eng.on_udp_packet(&audio_pkt(
+                1,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.1; SAMPLES_PER_PKT],
+            ));
+        }
+        // 一次 mix 把环排进源缓冲：溢出在排入时发生（丢最老）
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        assert!(
+            st.overruns > 10_000,
+            "应大量丢最老帧并计数，实际 {}",
+            st.overruns
+        );
+        // 继续混音后水位不超过容量
+        sim.steps(10);
+        let st = &sim.eng.stats()[0];
+        assert!(
+            st.buffered_ms <= 92.0,
+            "溢出后水位应被钳在容量内，实际 {}",
+            st.buffered_ms
+        );
+    }
+
+    // ---------- 接收端：乱序精确恢复 / 跳号统计 ----------
+
+    #[test]
+    fn receiver_adjacent_reorder_fully_recovered() {
+        let mut sim = Sim::new(40.0);
+        let s = [0.2f32; SAMPLES_PER_PKT];
+        sim.eng.on_udp_packet(&audio_pkt(1, 0, 0, &s));
+        sim.eng.on_udp_packet(&audio_pkt(1, 2, 2_500_000, &s)); // 乱序先到
+        sim.eng.on_udp_packet(&audio_pkt(1, 1, 1_250_000, &s)); // 补齐
+        sim.eng.on_udp_packet(&audio_pkt(1, 4, 5_000_000, &s));
+        sim.eng.on_udp_packet(&audio_pkt(1, 3, 3_750_000, &s));
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        assert_eq!(st.loss_pct, 0.0, "窗内乱序应完全恢复不计丢包");
+        // 12.5ms − 重采样器固有时延（sinc_len/2 = 32 帧 ≈ 0.67ms，滞留其内部缓冲）
+        assert!(
+            (st.buffered_ms - 12.5).abs() < 1.2,
+            "5 包全部按序入缓冲（扣除重采样时延），实际 {}",
+            st.buffered_ms
+        );
+    }
+
+    #[test]
+    fn receiver_seq_jump_counts_loss_and_late() {
+        let mut sim = Sim::new(40.0);
+        let s = [0.2f32; SAMPLES_PER_PKT];
+        sim.eng.on_udp_packet(&audio_pkt(1, 0, 0, &s));
+        sim.eng.on_udp_packet(&audio_pkt(1, 100, 0, &s)); // 跳号：丢 1..99
+        sim.eng.on_udp_packet(&audio_pkt(1, 50, 0, &s)); // 迟到：late 不计丢
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        assert!(
+            (st.loss_pct - 99.0 / 101.0 * 100.0).abs() < 0.5,
+            "跳号丢包应计 99/101，实际 {}",
+            st.loss_pct
+        );
+        // 再来 99（迟到→late 不计丢）、101（按序）
+        sim.eng.on_udp_packet(&audio_pkt(1, 99, 0, &s));
+        sim.eng.on_udp_packet(&audio_pkt(1, 101, 0, &s));
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        // delivered=3（seq 0/100/101）+ lost=99 → 99/102
+        assert!(
+            (st.loss_pct - 99.0 / 102.0 * 100.0).abs() < 0.5,
+            "迟到包不计丢包：99/102，实际 {}",
+            st.loss_pct
+        );
+    }
+
+    // ---------- 接收端：事件 / 生命周期 ----------
+
+    #[test]
+    fn receiver_source_left_after_grace_then_rejoin() {
+        let mut sim = Sim::new(15.0);
+        for seq in 0..10u32 {
+            sim.eng.on_udp_packet(&audio_pkt(
+                1,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.1; SAMPLES_PER_PKT],
+            ));
+        }
+        sim.steps(700); // 7s > 5s 宽限
+        let ev = sim.eng.events();
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, EngineEvent::SourceLeft { stream_id: 1 })),
+            "静默超宽限应发 SourceLeft，实际 {ev:?}"
+        );
+        assert!(sim.eng.stats().is_empty(), "槽位应已释放");
+        // 新流可复用槽位
+        sim.eng
+            .on_udp_packet(&audio_pkt(2, 0, 0, &[0.3; SAMPLES_PER_PKT]));
+        let ev = sim.eng.events();
+        assert!(
+            ev.iter()
+                .any(|e| matches!(e, EngineEvent::SourceJoined { stream_id: 2, .. })),
+            "新流应 SourceJoined，实际 {ev:?}"
+        );
+        assert_eq!(sim.eng.stats().len(), 1);
+        assert_eq!(sim.eng.stats()[0].stream_id, 2);
+    }
+
+    #[test]
+    fn receiver_slot_exhaustion_drops_ninth_source() {
+        let mut sim = Sim::new(15.0);
+        let s = [0.1f32; SAMPLES_PER_PKT];
+        for id in 1..=8u32 {
+            sim.eng.on_udp_packet(&audio_pkt(id, 0, 0, &s));
+        }
+        assert_eq!(sim.eng.stats().len(), 8);
+        sim.eng.on_udp_packet(&audio_pkt(9, 0, 0, &s));
+        assert_eq!(
+            sim.eng.stats().len(),
+            8,
+            "槽满后第 9 源应被丢弃（busy 由 TCP 层负责）"
+        );
+    }
+
+    #[test]
+    fn receiver_stats_and_control_fields() {
+        let mut sim = Sim::new(15.0);
+        for seq in 0..10u32 {
+            sim.eng.on_udp_packet(&audio_pkt(
+                4,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.5; SAMPLES_PER_PKT],
+            ));
+        }
+        sim.eng.set_source_name(4, "desk-a");
+        sim.eng.note_peer_rtt(4, 3.25);
+        sim.eng.set_source_gain(4, -6.0);
+        sim.steps(5); // 20ms 音频 ≥ 15ms 目标 → 激活出声
+        let st = &sim.eng.stats()[0];
+        assert_eq!(st.stream_id, 4);
+        assert_eq!(st.name, "desk-a");
+        assert_eq!(st.rtt_ms, 3.25);
+        assert!((st.gain_db - -6.0).abs() < 1e-6);
+        assert!(!st.muted);
+        assert!(st.buffered_ms > 0.0);
+        assert!(
+            (st.level_dbfs - (20.0 * 0.5f32.log10())).abs() < 1.0,
+            "电平表应≈-6dBFS，实际 {}",
+            st.level_dbfs
+        );
+    }
+
+    // ---------- 纯逻辑单元 ----------
+
+    #[test]
+    fn drift_controller_clamps_and_integrates() {
+        let mut d = DriftCtrl::new();
+        assert!(
+            (d.update(10.0, 0.01) - 1.002).abs() < 1e-12,
+            "+10ms 误差应打满 +2000ppm"
+        );
+        assert!((d.update(-10.0, 0.01) - 0.998).abs() < 1e-12);
+        d = DriftCtrl::new();
+        let mut prev = 1.0;
+        for _ in 0..2000 {
+            let r = d.update(0.1, 0.01); // 持续 0.1ms 误差 → 积分增长
+            assert!(r >= prev - 1e-12);
+            prev = r;
+        }
+        assert!(prev > 1.0002, "积分项应把比率推过 +100ppm，实际 {prev}");
+        d.reset();
+        assert!((d.update(0.0, 0.01) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn handles_arbitrary_out_lengths() {
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(15.0));
+        eng.on_udp_packet(&audio_pkt(1, 0, 0, &[0.25; SAMPLES_PER_PKT]));
+        let mut out = [0.0f32; 2];
+        for _ in 0..200 {
+            rt.mix_into(&mut out); // 每次只产 1 帧，长跑不断链
+        }
+        // 奇数长度：floor 到整帧，不 panic
+        let mut odd = [0.0f32; 5];
+        rt.mix_into(&mut odd);
+        let mut empty: [f32; 0] = [];
+        rt.mix_into(&mut empty);
+        assert!(!eng.stats().is_empty());
+    }
+
+    #[test]
+    fn engine_handles_are_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<ReceiverEngine>();
+        assert_send::<ReceiverRt>();
+        assert_send::<SenderEngine>();
     }
 }

@@ -2,22 +2,29 @@
 
 引擎不做 I/O、不创建线程、不知道时间（时间由调用方传入），这样第 1 期 Agent C 可以高覆盖单测，I/O 层（hb_net/hb_audio_win/hb_host）只做搬运。**线程分区契约**：`mix_into` 在播放回调（RT）线程调用——路径上无锁、无分配，只用预分配缓冲；`on_udp_packet`/`push_pcm`/控制与统计从其他线程调用——允许内部用 SPSC 环（rtrb）+ Mutex 分区实现，锁只允许出现在非 RT 路径。对 hb_host 的具体公开形态由实现者决定并写进 crate 文档。
 
-## ReceiverEngine（接收端）
+## ReceiverEngine（接收端）【第 1 期实现定稿，2026-10-26 总指挥裁定】
 
 ```rust
-ReceiverEngine::new(cfg: EngineConfig) -> Self
+// new 返回分体：ReceiverEngine 归网络/控制线程独占，ReceiverRt 归播放回调(RT)线程独占，
+// 内部经 rtrb SPSC 环 + 原子量分区（无 Mutex 于 RT 路径）。
+ReceiverEngine::new(cfg: EngineConfig) -> (ReceiverEngine, ReceiverRt)
 // 网络线程调用：喂一个收到的 UDP 包（含头）
 fn on_udp_packet(&mut self, buf: &[u8])
-// 播放回调调用（RT 线程）：把当前应输出的混音写进 out（f32 interleaved），长度=frames*2
-// 欠载源静音淡出，绝不清空 out 的未写区域（调用方预清零）
+// RT 线程调用于 ReceiverRt：混音写入 out（f32 interleaved）；欠载源静音淡出，绝不清空 out 未写区域
 fn mix_into(&mut self, out: &mut [f32])
 // 控制线程调用（UI/远程 meta）
 fn set_source_gain(&mut self, id: SourceId, db: f32)
 fn set_source_mute(&mut self, id: SourceId, muted: bool)
-// 查询（UI 1Hz 轮询）
-fn stats(&self) -> Vec<SourceStats>     // 含 level_dbfs/buffered_ms/jitter_ms/rtt_ms/loss_pct/underruns/drift_ppm
-fn events(&mut self) -> Vec<EngineEvent> // SourceJoined/SourceLeft/UnderrunBurst（UI 提示用）
+fn set_source_name(&mut self, id: SourceId, name: &str)  // hello 后回填展示名
+fn note_peer_rtt(&mut self, id: SourceId, rtt_ms: f32)   // 接 TCP stats 的 RTT
+// 宿主必须周期轮询（1Hz）：不调 events() 则 SourceLeft 不发、槽位不回收
+fn stats(&self) -> Vec<SourceStats>
+fn events(&mut self) -> Vec<EngineEvent>
 ```
+
+- `jitter_ms` 第 1 期语义：抖动缓冲水位对均值的平均绝对偏差之 EWMA（即缓冲实际吸收的量）。v2 计划：`on_udp_packet` 增加 `now_ns` 参数直测到达抖动。
+- `hb_audio_win`：`open_default_output` 的 pull 为 **FnMut**（RT 线程需持有 ReceiverRt 的 &mut）；`AudioError` 变体为 `NoDevice(String)/Backend(String)/UnsupportedFormat{channels,sample_rate,bits}`；采集时间戳 = WASAPI QPC（开机起 ns），全网"本机单调钟"均指各机器自身 QPC/CLOCK_MONOTONIC，跨机不可直接比较。
+- RT 无分配纪律第 1 期以构造性保证 + hb_host 分配计数压测验证（hb_core 自身禁 unsafe，无法自带计数分配器）。
 
 ## SenderEngine（采集端）
 
