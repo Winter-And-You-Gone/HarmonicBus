@@ -1,0 +1,404 @@
+//! Receiver-side session for the Flutter app: assembles `ControlServer` +
+//! `AudioSocket` + mDNS + `ReceiverEngine` into one start/stop object.
+//! Wiring mirrors `crates/hb_host/src/receiver.rs` (第 2 期接线裁定): a UDP
+//! thread forwards datagrams to an engine-owner thread that polls
+//! `events()`/`stats()` at 1 Hz and re-applies source names idempotently;
+//! `drop_session` is followed by a ~50 ms flush margin before shutdown.
+//!
+//! Audio never crosses the FFI: `ReceiverRt::mix_into` runs either on the
+//! WASAPI playback worker ([`PlaybackMode::Device`]) or on a paced synthetic
+//! pull thread ([`PlaybackMode::Synthetic`]; tests / device-less hosts).
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+
+use hb_audio_win::OutputHandle;
+use hb_core::engine::ReceiverEngine;
+use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
+use hb_net::{
+    AUDIO_PORT, AudioSocket, CTRL_PORT, ControlServer, Discovery, MdnsDiscovery, ServerConfig,
+    ServerEvent, StreamFilter,
+};
+
+use super::snapshot::RxShared;
+
+/// Max UDP audio datagram: 24 B header + 120 frames × 2ch × 4 B.
+const PKT_BUF: usize = 984;
+/// Engine-owner loop poll tick.
+const TICK: Duration = Duration::from_millis(25);
+/// docs/protocol.md §1 第 2 期裁定: after `drop_session`, leave the
+/// per-connection writers a flush margin before shutting down, else the bye
+/// frames may be truncated.
+const BYE_FLUSH: Duration = Duration::from_millis(50);
+
+/// How `ReceiverRt::mix_into` is driven.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PlaybackMode {
+    /// Open the default output device; the WASAPI worker pulls (production).
+    Device,
+    /// A paced synthetic pull thread (tests / device-less hosts). Test-only
+    /// today: production always pulls from the WASAPI worker.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Synthetic {
+        /// Wall-clock period of one pull (production callbacks are 10 ms).
+        period: Duration,
+        /// Frames per pull (slice length = frames × 2 samples).
+        frames: usize,
+    },
+}
+
+/// Everything `ReceiverCore::start` needs. Production callers use
+/// [`ReceiverOptions::production`]; tests bind ephemeral loopback ports and
+/// switch off mDNS.
+pub(crate) struct ReceiverOptions {
+    pub name: String,
+    /// Jitter buffer target watermark in ms (engine clamps to 2..=250).
+    pub jitter_target_ms: f32,
+    /// TCP control bind address (production: `0.0.0.0:46000`).
+    pub ctrl_bind: SocketAddr,
+    /// UDP audio bind address (production: `0.0.0.0:46001`).
+    pub audio_bind: SocketAddr,
+    /// mDNS advertise `_harmonicbus._tcp` (best effort; failure is a warning).
+    pub advertise: bool,
+    pub playback: PlaybackMode,
+}
+
+impl ReceiverOptions {
+    pub(crate) fn production(name: String, jitter_target_ms: f32) -> Self {
+        Self {
+            name,
+            jitter_target_ms,
+            ctrl_bind: SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
+            audio_bind: SocketAddr::from(([0, 0, 0, 0], AUDIO_PORT)),
+            advertise: true,
+            playback: PlaybackMode::Device,
+        }
+    }
+}
+
+/// Control command forwarded from the FRB facade to the engine-owner thread
+/// (the engine is `Send` non-`Sync` and owned there).
+enum CtrlCmd {
+    Gain { id: SourceId, db: f32 },
+    Mute { id: SourceId, muted: bool },
+}
+
+/// Running resources, taken out of [`ReceiverCore::inner`] by `stop`.
+struct Running {
+    /// Device-mode playback worker; dropped first on teardown (host order:
+    /// stop mixing before tearing the network down).
+    output: Option<OutputHandle>,
+    audio: Arc<AudioSocket>,
+    server: Arc<ControlServer>,
+    udp_thread: JoinHandle<()>,
+    owner_thread: JoinHandle<()>,
+    pull_thread: Option<JoinHandle<()>>,
+    /// Dropping stops the mDNS advertise.
+    _mdns: Option<MdnsDiscovery>,
+}
+
+/// Receiver session (non-RT side). All methods are `&self` and thread-safe:
+/// control goes through a channel to the engine-owner thread, teardown
+/// through the `inner` mutex. `Drop` runs the full stop path.
+pub(crate) struct ReceiverCore {
+    /// Resolved TCP control address (test binding uses an ephemeral port).
+    /// Surfaced to tests only today; the UI may display it later.
+    #[cfg_attr(not(test), allow(dead_code))]
+    ctrl_addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    shared: Arc<RxShared>,
+    cmd_tx: mpsc::Sender<CtrlCmd>,
+    inner: Mutex<Option<Running>>,
+}
+
+impl ReceiverCore {
+    pub(crate) fn start(opts: ReceiverOptions) -> anyhow::Result<Self> {
+        let shared = Arc::new(RxShared::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (cmd_tx, cmd_rx) = mpsc::channel::<CtrlCmd>();
+
+        // Binds first: failures here need no thread cleanup.
+        let audio = Arc::new(
+            AudioSocket::bind_addr(opts.audio_bind)
+                .with_context(|| format!("bind audio UDP {}", opts.audio_bind))?,
+        );
+        let audio_port = audio.local_addr().context("resolve audio UDP port")?.port();
+        let server = Arc::new(
+            ControlServer::bind(opts.ctrl_bind, audio_port, ServerConfig::default())
+                .with_context(|| format!("bind control TCP {}", opts.ctrl_bind))?,
+        );
+        let ctrl_addr = server.local_addr();
+
+        let mdns = if opts.advertise {
+            match MdnsDiscovery::new() {
+                Ok(m) => {
+                    if let Err(e) = m.advertise(ctrl_addr.port(), &opts.name) {
+                        eprintln!("hb_bridge rx: mDNS advertise failed: {e}");
+                    }
+                    Some(m)
+                }
+                Err(e) => {
+                    eprintln!(
+                        "hb_bridge rx: mDNS unavailable ({e}); senders must use the direct address"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let (mut engine, rt) = ReceiverEngine::new(EngineConfig {
+            device_name: opts.name.clone(),
+            jitter_target_ms: opts.jitter_target_ms,
+            max_sources: MAX_SOURCES,
+        });
+        let filter = Arc::new(StreamFilter::new());
+
+        // Playback driver. On failure: nothing has been spawned yet except
+        // the server/mDNS, so a mini-cleanup suffices.
+        let playback = start_playback(&opts, &stop, rt);
+        let (output, pull_thread) = match playback {
+            Ok(v) => v,
+            Err(e) => {
+                server.shutdown();
+                drop(mdns);
+                return Err(e);
+            }
+        };
+
+        // UDP thread: forward raw datagrams to the engine owner (host wiring).
+        let (pkt_tx, pkt_rx) = mpsc::channel::<Vec<u8>>();
+        let udp_thread = {
+            let audio = Arc::clone(&audio);
+            let filter = Arc::clone(&filter);
+            std::thread::Builder::new()
+                .name("hb-bridge-rx-udp".into())
+                .spawn(move || {
+                    let mut buf = [0u8; PKT_BUF];
+                    loop {
+                        match audio.recv_filtered(&mut buf, &filter) {
+                            Ok(Some(p)) => {
+                                if pkt_tx.send(buf[..p.packet_bytes].to_vec()).is_err() {
+                                    break; // owner gone
+                                }
+                            }
+                            Ok(None) => break, // stop()
+                            Err(e) => {
+                                eprintln!("hb_bridge rx: udp recv error: {e}");
+                                break;
+                            }
+                        }
+                    }
+                })
+                .context("spawn receiver UDP thread")?
+        };
+
+        // Engine owner: feeds the engine, mirrors control events, polls
+        // events()/stats() at 1 Hz (docs/ffi.md host contract).
+        let owner_thread = {
+            let stop = Arc::clone(&stop);
+            let shared = Arc::clone(&shared);
+            let filter = Arc::clone(&filter);
+            let server = Arc::clone(&server);
+            std::thread::Builder::new()
+                .name("hb-bridge-rx-engine".into())
+                .spawn(move || {
+                    let mut live: HashMap<SourceId, String> = HashMap::new();
+                    let mut last_report = Instant::now();
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match pkt_rx.recv_timeout(TICK) {
+                            Ok(first) => {
+                                engine.on_udp_packet(&first);
+                                while let Ok(p) = pkt_rx.try_recv() {
+                                    engine.on_udp_packet(&p);
+                                }
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+
+                        for ev in server.poll_events() {
+                            match ev {
+                                ServerEvent::SourceJoined {
+                                    session_id,
+                                    name,
+                                    resumed,
+                                } => {
+                                    live.insert(session_id, name.clone());
+                                    filter.insert(session_id);
+                                    engine.set_source_name(session_id, &name);
+                                    if resumed {
+                                        // Grace-resume: the engine slot was
+                                        // muted on leave (host wiring).
+                                        engine.set_source_mute(session_id, false);
+                                    }
+                                }
+                                ServerEvent::SourceLeft { session_id, .. } => {
+                                    // Grace period keeps the TCP slot; mute the
+                                    // engine source until a resumed join
+                                    // unmutes or expiry frees it.
+                                    engine.set_source_mute(session_id, true);
+                                }
+                                ServerEvent::SourceExpired { session_id, .. } => {
+                                    filter.remove(session_id);
+                                    live.remove(&session_id);
+                                }
+                                ServerEvent::StatsReported {
+                                    session_id, rtt_ms, ..
+                                } => {
+                                    engine.note_peer_rtt(session_id, rtt_ms);
+                                }
+                                ServerEvent::Rejected { name, reason } => {
+                                    eprintln!("hb_bridge rx: rejected \"{name}\": {reason}");
+                                }
+                            }
+                        }
+
+                        while let Ok(cmd) = cmd_rx.try_recv() {
+                            match cmd {
+                                CtrlCmd::Gain { id, db } => engine.set_source_gain(id, db),
+                                CtrlCmd::Mute { id, muted } => engine.set_source_mute(id, muted),
+                            }
+                        }
+
+                        // Contract (docs/ffi.md): events() must be polled at
+                        // 1 Hz or the engine never releases dormant slots.
+                        // Bridge v1 surfaces underruns/joins via stats only.
+                        if last_report.elapsed() >= Duration::from_secs(1) {
+                            if last_report.elapsed() > Duration::from_secs(3) {
+                                last_report = Instant::now(); // resync after a stall
+                            } else {
+                                last_report += Duration::from_secs(1);
+                            }
+                            let _ = engine.events();
+                            // 第 2 期裁定: set_source_name on a slot whose first
+                            // UDP packet has not arrived yet is a silent no-op —
+                            // re-apply every tick while the source is live.
+                            for (id, name) in &live {
+                                engine.set_source_name(*id, name);
+                            }
+                            *shared.sources.lock().unwrap() = engine.stats();
+                        }
+                    }
+                    // Exit path (stop flag or UDP death): kick every live
+                    // source, then leave the writer threads the flush margin
+                    // before the facade shuts the server down.
+                    for id in live.keys() {
+                        let _ = server.drop_session(*id, "receiver shutting down");
+                    }
+                    std::thread::sleep(BYE_FLUSH);
+                    shared.running.store(false, Ordering::SeqCst);
+                })
+                .context("spawn receiver engine-owner thread")?
+        };
+
+        shared.running.store(true, Ordering::SeqCst);
+        Ok(Self {
+            ctrl_addr,
+            stop,
+            shared,
+            cmd_tx,
+            inner: Mutex::new(Some(Running {
+                output,
+                audio,
+                server,
+                udp_thread,
+                owner_thread,
+                pull_thread,
+                _mdns: mdns,
+            })),
+        })
+    }
+
+    /// TCP control address (resolved port for ephemeral binds).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn ctrl_addr(&self) -> SocketAddr {
+        self.ctrl_addr
+    }
+
+    /// Snapshot state handle for FRB stream pushers.
+    pub(crate) fn shared(&self) -> Arc<RxShared> {
+        Arc::clone(&self.shared)
+    }
+
+    pub(crate) fn set_source_gain(&self, id: SourceId, db: f32) {
+        let _ = self.cmd_tx.send(CtrlCmd::Gain { id, db });
+    }
+
+    pub(crate) fn set_source_mute(&self, id: SourceId, muted: bool) {
+        let _ = self.cmd_tx.send(CtrlCmd::Mute { id, muted });
+    }
+
+    /// Idempotent full teardown. The owner thread performs the bye round +
+    /// 50 ms flush first; then playback stops, the UDP thread is unblocked,
+    /// and the server shuts down (host order).
+    pub(crate) fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let running = self.inner.lock().unwrap().take();
+        if let Some(r) = running {
+            let _ = r.owner_thread.join(); // includes bye round + BYE_FLUSH
+            drop(r.output); // stop the playback worker first: no more mixing
+            if let Some(h) = r.pull_thread {
+                let _ = h.join();
+            }
+            r.audio.stop(); // unblocks recv_filtered; the UDP thread exits
+            let _ = r.udp_thread.join();
+            r.server.shutdown();
+            drop(r._mdns); // stop_advertise
+        }
+        self.shared.running.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Drop for ReceiverCore {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Build the `mix_into` driver. `rt` is moved into whichever closure runs on
+/// the pull thread (Send per docs/ffi.md split-engine contract).
+fn start_playback(
+    opts: &ReceiverOptions,
+    stop: &Arc<AtomicBool>,
+    mut rt: hb_core::engine::ReceiverRt,
+) -> anyhow::Result<(Option<OutputHandle>, Option<JoinHandle<()>>)> {
+    match opts.playback {
+        PlaybackMode::Device => {
+            let output = hb_audio_win::open_default_output(move |out| rt.mix_into(out))
+                .map_err(anyhow::Error::from)
+                .context("open default output")?;
+            Ok((Some(output), None))
+        }
+        PlaybackMode::Synthetic { period, frames } => {
+            let stop = Arc::clone(stop);
+            let pull = std::thread::Builder::new()
+                .name("hb-bridge-rx-pull".into())
+                .spawn(move || {
+                    let mut out = vec![0.0f32; frames * 2];
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        out.fill(0.0); // contract: caller pre-zeroes (docs/ffi.md)
+                        rt.mix_into(&mut out);
+                        std::thread::sleep(period);
+                    }
+                })
+                .context("spawn synthetic pull thread")?;
+            Ok((None, Some(pull)))
+        }
+    }
+}

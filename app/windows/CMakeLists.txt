@@ -87,6 +87,20 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# Rust 会话层动态库（hb_bridge，flutter_rust_bridge 经裸名 open 加载，
+# 命中 exe 同目录）。工作区构建产物在仓库根 target/ 下（CMAKE_SOURCE_DIR
+# = app/windows，故回退两级）；缺失即失败，避免打出启动即报"核心会话
+# 组件缺失"的空壳包。
+set(HB_BRIDGE_DLL "${CMAKE_SOURCE_DIR}/../../target/release/hb_bridge.dll")
+if(NOT EXISTS "${HB_BRIDGE_DLL}")
+  message(FATAL_ERROR
+    "hb_bridge.dll not found at ${HB_BRIDGE_DLL}. "
+    "Run `cargo build --release -p hb_bridge` in the repository root first.")
+endif()
+install(FILES "${HB_BRIDGE_DLL}"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
 # Copy the native assets provided by the build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"

@@ -1,0 +1,29 @@
+[package]
+name = "hb_bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+# rlib: tests / future JNI host; cdylib: Windows Flutter dynamic library;
+# staticlib: mobile (Android/iOS) static link.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+hb_core = { path = "../hb_core" }
+hb_net = { path = "../hb_net" }
+hb_audio_win = { path = "../hb_audio_win" }
+# Pinned to the installed codegen CLI version (flutter_rust_bridge_codegen
+# 2.13.0); codegen rejects mismatched rust/dart pairs.
+flutter_rust_bridge = "=2.13.0"
+# Error type crossing the FFI (FRB maps anyhow::Error onto Dart exceptions).
+anyhow = "1"
+# SPSC PCM ring between the capture callback (RT thread) and the sender
+# thread — same discipline as hb_host (docs/ffi.md RT rules).
+rtrb = "0.3"
+
+[lints.rust]
+# The `frb` proc macro emits cfg(frb_expand)-gated code when the codegen
+# parser expands the crate (flutter_rust_bridge_codegen); register the cfg
+# so normal builds do not warn (the gate builds with -D warnings).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

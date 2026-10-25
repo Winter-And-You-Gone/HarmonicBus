@@ -1,0 +1,305 @@
+//! Sender-side session for the Flutter app: `ControlClient` handshake /
+//! keepalive / reconnect + `SenderEngine` + UDP audio, wired like
+//! `crates/hb_host/src/sender.rs` (docs/ffi.md RT discipline): the capture
+//! callback only pushes into a preallocated SPSC ring; the sender thread pops
+//! chunks, packs via `push_pcm` and sends; a monitor thread drains control
+//! events and publishes the connection view at 10 Hz.
+//!
+//! Audio never crosses the FFI. Capture runs inside this crate
+//! ([`CaptureMode::Device`], WASAPI loopback) or not at all
+//! ([`CaptureMode::None`]: PCM injected via [`SenderCore::feed_pcm`] —
+//! the test path today, the future Android JNI seam).
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+
+use hb_audio_win::CaptureHandle;
+use hb_core::engine::SenderEngine;
+use hb_core::types::{EngineConfig, WIFI_TARGET_MS};
+use hb_net::{AudioSocket, ClientConfig, ClientEvent, ControlClient};
+
+use super::pcm_ring::{PcmRingTx, pcm_ring};
+use super::snapshot::TxShared;
+
+/// 1 s of frames in the capture→sender ring (worst-case absorption while the
+/// sender thread stalls; same sizing as the host wiring).
+const RING_FRAMES: usize = 48_000;
+/// Scratch capacity for one popped chunk.
+const SCRATCH_SAMPLES: usize = 16_384;
+/// Monitor poll tick (control events → connection view).
+const MONITOR_TICK: Duration = Duration::from_millis(100);
+
+/// Where the PCM fed to `SenderEngine::push_pcm` comes from.
+#[derive(Debug, Clone)]
+pub(crate) enum CaptureMode {
+    /// WASAPI loopback capture of a render device (production Windows path).
+    /// `None` inside means the default render device; `Some(name)` matches a
+    /// friendly name from `hb_audio_win::list_capture_devices`.
+    Device { device: Option<String> },
+    /// No capture: PCM arrives via [`SenderCore::feed_pcm`] (non-RT
+    /// caller: tests today, the Android JNI capture seam later).
+    #[cfg_attr(not(test), allow(dead_code))]
+    None,
+}
+
+/// Everything `SenderCore::start` needs.
+pub(crate) struct SenderOptions {
+    /// Receiver TCP control address (hello/welcome; audio UDP port comes
+    /// back in the welcome).
+    pub peer_ctrl: SocketAddr,
+    pub name: String,
+    pub capture: CaptureMode,
+}
+
+/// Worker resources, taken out of [`SenderCore::inner`] by `stop`.
+struct TxRunning {
+    capture: Option<CaptureHandle>,
+    monitor_thread: JoinHandle<()>,
+    sender_thread: JoinHandle<()>,
+}
+
+/// Sender session. All methods are `&self` and thread-safe; `Drop` runs the
+/// full stop path.
+pub(crate) struct SenderCore {
+    stop: Arc<AtomicBool>,
+    shared: Arc<TxShared>,
+    client: Arc<ControlClient>,
+    /// `Some` only in [`CaptureMode::None`]: the feed-side ring producer.
+    /// Arc-shared so non-RT injectors (tests / future JNI host) can hold a
+    /// handle of their own.
+    feed: Arc<Mutex<Option<PcmRingTx>>>,
+    inner: Mutex<Option<TxRunning>>,
+}
+
+impl SenderCore {
+    pub(crate) fn start(opts: SenderOptions) -> anyhow::Result<Self> {
+        let client = Arc::new(ControlClient::start(
+            opts.peer_ctrl,
+            ClientConfig {
+                name: opts.name.clone(),
+                ..ClientConfig::default()
+            },
+        ));
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared = Arc::new(TxShared::default());
+        let session_cur = Arc::new(AtomicU32::new(0));
+        let port_cur = Arc::new(AtomicU16::new(0));
+
+        // Binds and spawns in dependency order; every fallible step here has
+        // only the already-spawned client to clean up on failure.
+        let built = Self::spawn_workers(&opts, &stop, &shared, &client, &session_cur, &port_cur);
+        let (feed, running) = match built {
+            Ok(v) => v,
+            Err(e) => {
+                stop.store(true, Ordering::SeqCst);
+                client.disconnect("startup failed");
+                return Err(e);
+            }
+        };
+
+        shared.running.store(true, Ordering::SeqCst);
+        Ok(Self {
+            stop,
+            shared,
+            client,
+            feed: Arc::new(Mutex::new(feed)),
+            inner: Mutex::new(Some(running)),
+        })
+    }
+
+    fn spawn_workers(
+        opts: &SenderOptions,
+        stop: &Arc<AtomicBool>,
+        shared: &Arc<TxShared>,
+        client: &Arc<ControlClient>,
+        session_cur: &Arc<AtomicU32>,
+        port_cur: &Arc<AtomicU16>,
+    ) -> anyhow::Result<(Option<PcmRingTx>, TxRunning)> {
+        let audio =
+            Arc::new(AudioSocket::bind_addr("0.0.0.0:0").context("bind sender audio socket")?);
+        let (ring_tx, mut ring_rx) = pcm_ring(RING_FRAMES);
+        // One match consumes the ring producer exactly once: Device mode
+        // hands it to the capture callback (RT-safe path, no locks), None
+        // mode parks it behind the feed mutex for non-RT injection.
+        let (feed, capture) = match &opts.capture {
+            CaptureMode::None => (Some(ring_tx), None),
+            CaptureMode::Device { device } => {
+                let mut tx = ring_tx;
+                let capture =
+                    hb_audio_win::start_loopback_capture(device.as_deref(), move |pcm, ts| {
+                        let _ = tx.push(pcm, ts);
+                    })
+                    .map_err(anyhow::Error::from)
+                    .context("start loopback capture")?;
+                (None, Some(capture))
+            }
+        };
+
+        // Sender thread: ring → push_pcm → UDP (host wiring; session/port
+        // only change on `Connected`, so the engine and its seq space
+        // survive a grace-window resume).
+        let sender_thread = {
+            let stop = Arc::clone(stop);
+            let shared = Arc::clone(shared);
+            let session_cur = Arc::clone(session_cur);
+            let port_cur = Arc::clone(port_cur);
+            let audio = Arc::clone(&audio);
+            let client = Arc::clone(client);
+            let name = opts.name.clone();
+            let peer_ip = opts.peer_ctrl.ip();
+            std::thread::Builder::new()
+                .name("hb-bridge-tx-send".into())
+                .spawn(move || {
+                    let cfg = EngineConfig {
+                        device_name: name,
+                        jitter_target_ms: WIFI_TARGET_MS,
+                        max_sources: 1,
+                    };
+                    let mut engine: Option<SenderEngine> = None;
+                    let mut cur_session = 0u32;
+                    let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_SAMPLES);
+                    let mut last_stats = Instant::now();
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let s = session_cur.load(Ordering::SeqCst);
+                        if s != cur_session {
+                            cur_session = s;
+                            engine = if s == 0 {
+                                None
+                            } else {
+                                Some(SenderEngine::new(cfg.clone(), s))
+                            };
+                        }
+                        if let Some((ts, _frames)) = ring_rx.pop(&mut scratch) {
+                            if let Some(e) = &mut engine {
+                                let target =
+                                    SocketAddr::new(peer_ip, port_cur.load(Ordering::SeqCst));
+                                for pkt in e.push_pcm(&scratch, ts) {
+                                    let _ = audio.send_to(target, &pkt);
+                                }
+                            }
+                        } else {
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                        if last_stats.elapsed() >= Duration::from_secs(1) {
+                            last_stats += Duration::from_secs(1);
+                            shared.pcm_drops.store(ring_rx.dropped(), Ordering::Relaxed);
+                            if let Some(e) = &engine {
+                                let st = e.stats();
+                                shared
+                                    .sent_packets
+                                    .store(st.sent_packets, Ordering::Relaxed);
+                                shared
+                                    .level_dbfs_bits
+                                    .store(st.level_dbfs.to_bits(), Ordering::Relaxed);
+                                // 第 2 期裁定: sender-side jitter/loss/buffered
+                                // are unobservable without ACKs — reported as 0;
+                                // RTT is our own pong measurement.
+                                let rtt = f32::from_bits(shared.rtt_bits.load(Ordering::Relaxed));
+                                let _ = client.send_stats(rtt, 0.0, 0.0, 0.0);
+                            }
+                        }
+                    }
+                })
+                .context("spawn sender thread")?
+        };
+
+        // Monitor thread: control events → connection view + sender-thread
+        // session/port atoms.
+        let monitor_thread = {
+            let stop = Arc::clone(stop);
+            let shared = Arc::clone(shared);
+            let client = Arc::clone(client);
+            let session_cur = Arc::clone(session_cur);
+            let port_cur = Arc::clone(port_cur);
+            std::thread::Builder::new()
+                .name("hb-bridge-tx-monitor".into())
+                .spawn(move || {
+                    loop {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        for ev in client.poll_events() {
+                            match ev {
+                                ClientEvent::Connected {
+                                    session_id,
+                                    udp_port,
+                                } => {
+                                    session_cur.store(session_id, Ordering::SeqCst);
+                                    port_cur.store(udp_port, Ordering::SeqCst);
+                                    shared.session_id.store(session_id, Ordering::SeqCst);
+                                    shared.connected.store(true, Ordering::SeqCst);
+                                }
+                                // Deliberately keep session_id/udp_port: the
+                                // engine (and seq space) survive into the
+                                // grace window (protocol §1).
+                                ClientEvent::Disconnected { .. } => {
+                                    shared.connected.store(false, Ordering::SeqCst);
+                                }
+                                ClientEvent::RttSample { rtt_ms } => {
+                                    shared.rtt_bits.store(rtt_ms.to_bits(), Ordering::Relaxed);
+                                }
+                                ClientEvent::ConnectFailed
+                                | ClientEvent::Rejected { .. }
+                                | ClientEvent::MetaUpd { .. }
+                                | ClientEvent::Stats { .. } => {}
+                            }
+                        }
+                        std::thread::sleep(MONITOR_TICK);
+                    }
+                    shared.running.store(false, Ordering::SeqCst);
+                })
+                .context("spawn sender monitor thread")?
+        };
+
+        Ok((
+            feed,
+            TxRunning {
+                capture,
+                monitor_thread,
+                sender_thread,
+            },
+        ))
+    }
+
+    /// Snapshot state handle for FRB stream pushers.
+    pub(crate) fn shared(&self) -> Arc<TxShared> {
+        Arc::clone(&self.shared)
+    }
+
+    /// Feed-side ring producer handle (test/JNI injectors). Non-RT callers
+    /// only: pushing here never happens on an audio RT thread. Chunks are
+    /// dropped (and counted) when the ring is full; no-op after stop.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn feed_handle(&self) -> Arc<Mutex<Option<PcmRingTx>>> {
+        Arc::clone(&self.feed)
+    }
+
+    /// Idempotent teardown (host order): bye (flushed) if in a session, then
+    /// stop the workers and join them.
+    pub(crate) fn stop(&self) {
+        self.client.disconnect("user exit");
+        self.stop.store(true, Ordering::SeqCst);
+        let running = self.inner.lock().unwrap().take();
+        if let Some(r) = running {
+            drop(r.capture); // stops + joins the capture worker
+            let _ = r.monitor_thread.join();
+            let _ = r.sender_thread.join();
+        }
+        self.shared.running.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Drop for SenderCore {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

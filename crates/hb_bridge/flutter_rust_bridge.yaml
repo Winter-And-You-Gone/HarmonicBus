@@ -1,0 +1,24 @@
+# flutter_rust_bridge codegen config for hb_bridge.
+# Paths are resolved against this config file's directory (crates/hb_bridge).
+# Run with the pinned CLI (flutter_rust_bridge_codegen 2.13.0, installed at
+# X:\frb) from anywhere:
+#
+#   export PATH="/x/cargo/bin:/x/frb/bin:/x/flutter/bin:$PATH"
+#   flutter_rust_bridge_codegen generate --config-file crates/hb_bridge/flutter_rust_bridge.yaml
+#
+# The codegen CLI is pinned to the runtime crate version in
+# crates/hb_bridge/Cargo.toml (`flutter_rust_bridge = "=2.13.0"`); keep the
+# two in lockstep.
+rust_input: crate::api
+rust_root: .
+dart_output: ../../app/lib/src/bridge/gen
+# The Flutter app is desktop/mobile only; no wasm module.
+web: false
+# The dart-side flutter_rust_bridge dependency is added by the integration
+# phase; skip the dependency/version check until then, and never touch the
+# app pubspec from codegen (auto_upgrade_dependency would `flutter pub add`).
+deps_check: false
+auto_upgrade_dependency: false
+# 64-bit counters (sent_packets, underruns, overruns) map to Dart `int`
+# (values stay far below 2^53 in practice) instead of BigInt.
+type_64bit_int: true

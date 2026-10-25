@@ -1,0 +1,62 @@
+//! Dart-facing snapshot DTOs (mirrors of `hb_core::types` stats structs —
+//! explicit mapping keeps foreign crate types out of the codegen surface).
+
+use hb_core::types::SourceStats;
+
+/// One mixed source's live statistics (1 Hz refresh).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceSnapshot {
+    pub stream_id: u32,
+    pub name: String,
+    pub gain_db: f32,
+    pub muted: bool,
+    pub level_dbfs: f32,
+    pub buffered_ms: f32,
+    pub jitter_ms: f32,
+    pub rtt_ms: f32,
+    pub loss_pct: f32,
+    pub underruns: u64,
+    pub overruns: u64,
+    pub drift_ppm: f32,
+}
+
+impl From<&SourceStats> for SourceSnapshot {
+    fn from(s: &SourceStats) -> Self {
+        Self {
+            stream_id: s.stream_id,
+            name: s.name.clone(),
+            gain_db: s.gain_db,
+            muted: s.muted,
+            level_dbfs: s.level_dbfs,
+            buffered_ms: s.buffered_ms,
+            jitter_ms: s.jitter_ms,
+            rtt_ms: s.rtt_ms,
+            loss_pct: s.loss_pct,
+            underruns: s.underruns,
+            overruns: s.overruns,
+            drift_ppm: s.drift_ppm,
+        }
+    }
+}
+
+/// 1 Hz receiver snapshot: session liveness + every live source.
+/// `running == false` is the final item a stream delivers after stop.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReceiverSnapshot {
+    pub running: bool,
+    pub sources: Vec<SourceSnapshot>,
+}
+
+/// 1 Hz sender snapshot: connection/session view + own engine stats.
+/// `session_id == 0` means not in a session (connecting / reconnecting);
+/// `connected` drops to false on a lost TCP session while the id is kept
+/// for the grace-window resume (docs/protocol.md §1).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SenderSnapshot {
+    pub running: bool,
+    pub session_id: u32,
+    pub connected: bool,
+    pub rtt_ms: f32,
+    pub sent_packets: u64,
+    pub level_dbfs: f32,
+}

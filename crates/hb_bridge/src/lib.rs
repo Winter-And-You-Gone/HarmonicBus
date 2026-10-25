@@ -1,0 +1,32 @@
+//! hb_bridge: flutter_rust_bridge v2 session layer for the Flutter UI.
+//!
+//! Two session objects are bridged — [`api::ReceiverSession`] and
+//! [`api::SenderSession`] — wrapping the same wiring as the command-line
+//! host (crates/hb_host receiver.rs/sender.rs; 第 2 期接线裁定): UDP
+//! thread → engine-owner thread with 1 Hz `events()`/`stats()` polling and
+//! idempotent source-name re-application, `drop_session` + 50 ms flush
+//! before shutdown, control/keepalive/reconnect on TCP, audio on UDP.
+//!
+//! Iron rule (docs/architecture.md): **audio data never crosses the FFI.**
+//! The bridge carries control commands and 1 Hz statistics snapshots only;
+//! PCM flows between platform capture/playback and the engine inside Rust
+//! threads. `ReceiverRt::mix_into` runs on the WASAPI playback worker;
+//! capture runs inside [`SenderSession`] (`CaptureMode::Device`) or is
+//! injected natively (`CaptureMode::None` — tests today, the Android JNI
+//! capture seam later, docs/ffi.md「未来宿主接入」).
+//!
+//! Regenerate the FFI glue with the pinned codegen CLI (see README.md):
+//!
+//! ```text
+//! flutter_rust_bridge_codegen generate --config-file crates/hb_bridge/flutter_rust_bridge.yaml
+//! ```
+//!
+//! (run from the repository root; the config pins every path).
+
+pub mod api;
+mod frb_generated;
+pub(crate) mod session;
+
+// The codegen emits `use crate::*;` in frb_generated.rs and resolves the
+// opaque inner types by bare name; keep them reachable at the crate root.
+pub(crate) use session::{ReceiverCore, SenderCore};

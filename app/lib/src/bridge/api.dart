@@ -1,0 +1,164 @@
+/// UI ↔ 引擎桥抽象（控制命令 + 统计快照）。
+///
+/// 音频数据永不过 UI 层（docs/architecture.md）：桥上只有控制命令与统计。
+/// 快照字段命名对齐 crates/hb_core/src/types.rs 的 SourceStats/SenderStats
+/// （snake_case → camelCase 一一对应），RealBridge 只需做薄映射。
+/// 实现：MockBridge（UI 开发/测试）与 RealBridge（flutter_rust_bridge 包装
+/// hb_bridge 会话层）。
+library;
+
+/// 增益范围（UI 契约）：-60 dB（视为静音）到 +12 dB 提升上限。
+const double minGainDb = -60.0;
+const double maxGainDb = 12.0;
+
+/// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms 目标水位）。
+enum JitterTier {
+  wired(15),
+  wifi(40);
+
+  const JitterTier(this.targetMs);
+
+  final double targetMs;
+}
+
+/// 每源快照（对应 hb_core SourceStats）。
+class SourceSnapshot {
+  const SourceSnapshot({
+    required this.streamId,
+    required this.name,
+    required this.gainDb,
+    required this.muted,
+    required this.levelDbfs,
+    required this.bufferedMs,
+    required this.jitterMs,
+    required this.rttMs,
+    required this.lossPct,
+    required this.underruns,
+    required this.overruns,
+    required this.driftPpm,
+  });
+
+  /// SourceStats.stream_id（= welcome.session_id）
+  final int streamId;
+
+  /// SourceStats.name（hello 后回填的展示名）
+  final String name;
+
+  /// SourceStats.gain_db
+  final double gainDb;
+
+  /// SourceStats.muted
+  final bool muted;
+
+  /// SourceStats.level_dbfs（混音前实测电平）
+  final double levelDbfs;
+
+  /// SourceStats.buffered_ms（抖动缓冲当前水位）
+  final double bufferedMs;
+
+  /// SourceStats.jitter_ms（水位对均值的 MAD-EWMA，第 1 期语义见 docs/ffi.md）
+  final double jitterMs;
+
+  /// SourceStats.rtt_ms
+  final double rttMs;
+
+  /// SourceStats.loss_pct
+  final double lossPct;
+
+  /// SourceStats.underruns
+  final int underruns;
+
+  /// SourceStats.overruns
+  final int overruns;
+
+  /// SourceStats.drift_ppm（PI 控制器输出的重采样微调）
+  final double driftPpm;
+}
+
+/// 接收端快照。
+class ReceiverSnapshot {
+  const ReceiverSnapshot({
+    required this.running,
+    required this.jitterTargetMs,
+    required this.sources,
+  });
+
+  /// 引擎未运行时的空快照。
+  // 目标水位取 wifi 档默认 40（enum 实例字段不能用于 const 表达式）。
+  static const idle = ReceiverSnapshot(running: false, jitterTargetMs: 40, sources: []);
+
+  final bool running;
+
+  /// 当前抖动目标水位（与引擎一致，供水位徽章阈值使用）。
+  final double jitterTargetMs;
+
+  final List<SourceSnapshot> sources;
+}
+
+/// 发送端链路状态。
+enum SenderLinkState { idle, connecting, connected, reconnecting }
+
+/// 发送端快照（对应 hb_core SenderStats）。
+///
+/// 无 jitter/loss/buffered 字段：第 2 期裁定（docs/protocol.md）——发送端无逐包
+/// ACK，原理上不可观测，三项以接收端视角为准。
+class SenderSnapshot {
+  const SenderSnapshot({
+    required this.running,
+    required this.link,
+    required this.host,
+    required this.streamId,
+    required this.rttMs,
+    required this.sentPackets,
+    required this.levelDbfs,
+  });
+
+  /// 引擎未运行时的空快照。
+  static const idle = SenderSnapshot(
+    running: false,
+    link: SenderLinkState.idle,
+    host: '',
+    streamId: 0,
+    rttMs: 0,
+    sentPackets: 0,
+    levelDbfs: -60,
+  );
+
+  final bool running;
+  final SenderLinkState link;
+  final String host;
+
+  /// SenderStats.stream_id（未连接时为 0）
+  final int streamId;
+
+  /// SenderStats.rtt_ms
+  final double rttMs;
+
+  /// SenderStats.sent_packets
+  final int sentPackets;
+
+  /// SenderStats.level_dbfs
+  final double levelDbfs;
+}
+
+/// 桥抽象：页面只依赖本接口，不接触具体实现。
+abstract class HarmonicBusBridge {
+  Future<void> startReceiver({required String deviceName, required JitterTier jitterTier});
+
+  Future<void> stopReceiver();
+
+  /// 范围 [minGainDb, maxGainDb]，实现方负责钳位。
+  Future<void> setSourceGain(int streamId, double gainDb);
+
+  Future<void> setSourceMute(int streamId, bool muted);
+
+  Future<void> startSender({required String host, required String deviceName});
+
+  Future<void> stopSender();
+
+  Stream<ReceiverSnapshot> get receiverSnapshotStream;
+
+  Stream<SenderSnapshot> get senderSnapshotStream;
+
+  void dispose();
+}

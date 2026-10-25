@@ -1,0 +1,175 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harmonic_bus/src/bridge/api.dart';
+import 'package:harmonic_bus/src/bridge/real_bridge.dart';
+import 'package:harmonic_bus/src/bridge/gen/api/types.dart' as gen;
+
+void main() {
+  group('RealBridge 快照映射', () {
+    test('mapSourceSnapshot：gen → UI 字段一一对应', () {
+      const genSnapshot = gen.SourceSnapshot(
+        streamId: 3,
+        name: '客厅 PC',
+        gainDb: -3.5,
+        muted: true,
+        levelDbfs: -18.25,
+        bufferedMs: 41.5,
+        jitterMs: 2.75,
+        rttMs: 5.125,
+        lossPct: 0.5,
+        underruns: 7,
+        overruns: 2,
+        driftPpm: -12.5,
+      );
+      final ui = RealBridge.mapSourceSnapshot(genSnapshot);
+      expect(ui.streamId, 3);
+      expect(ui.name, '客厅 PC');
+      expect(ui.gainDb, -3.5);
+      expect(ui.muted, true);
+      expect(ui.levelDbfs, -18.25);
+      expect(ui.bufferedMs, 41.5);
+      expect(ui.jitterMs, 2.75);
+      expect(ui.rttMs, 5.125);
+      expect(ui.lossPct, 0.5);
+      expect(ui.underruns, 7);
+      expect(ui.overruns, 2);
+      expect(ui.driftPpm, -12.5);
+    });
+
+    test('mapReceiverSnapshot：回填抖动目标水位，透传 running/sources', () {
+      const genSnapshot = gen.ReceiverSnapshot(running: true, sources: [
+        gen.SourceSnapshot(
+          streamId: 1,
+          name: '客厅 PC',
+          gainDb: 0,
+          muted: false,
+          levelDbfs: -16,
+          bufferedMs: 40,
+          jitterMs: 2,
+          rttMs: 4,
+          lossPct: 0,
+          underruns: 0,
+          overruns: 0,
+          driftPpm: 0,
+        ),
+        gen.SourceSnapshot(
+          streamId: 2,
+          name: '安卓平板',
+          gainDb: 0,
+          muted: false,
+          levelDbfs: -24,
+          bufferedMs: 40,
+          jitterMs: 2,
+          rttMs: 6,
+          lossPct: 0,
+          underruns: 0,
+          overruns: 0,
+          driftPpm: 0,
+        ),
+      ]);
+      final ui = RealBridge.mapReceiverSnapshot(genSnapshot, jitterTargetMs: 15);
+      expect(ui.running, true);
+      expect(ui.jitterTargetMs, 15);
+      expect(ui.sources.map((s) => s.streamId), [1, 2]);
+    });
+
+    test('mapSenderSnapshot：连接态 → connected，streamId 取会话 id', () {
+      const genSnapshot = gen.SenderSnapshot(
+        running: true,
+        sessionId: 42,
+        connected: true,
+        rttMs: 3.5,
+        sentPackets: 800,
+        levelDbfs: -14,
+      );
+      final ui = RealBridge.mapSenderSnapshot(genSnapshot, host: '192.168.1.20');
+      expect(ui.running, true);
+      expect(ui.link, SenderLinkState.connected);
+      expect(ui.streamId, 42);
+      expect(ui.host, '192.168.1.20');
+      expect(ui.rttMs, 3.5);
+      expect(ui.sentPackets, 800);
+      expect(ui.levelDbfs, -14);
+    });
+
+    test('mapSenderSnapshot：断连但保留 session_id（宽限续连）→ reconnecting', () {
+      const genSnapshot = gen.SenderSnapshot(
+        running: true,
+        sessionId: 42,
+        connected: false,
+        rttMs: 0,
+        sentPackets: 800,
+        levelDbfs: -60,
+      );
+      final ui = RealBridge.mapSenderSnapshot(genSnapshot, host: '');
+      expect(ui.link, SenderLinkState.reconnecting);
+      // 契约：未连接时 stream_id 归零（不展示旧 id）。
+      expect(ui.streamId, 0);
+    });
+
+    test('mapSenderSnapshot：运行中未入会话 → connecting；停止 → idle', () {
+      const connectingGen = gen.SenderSnapshot(
+        running: true,
+        sessionId: 0,
+        connected: false,
+        rttMs: 0,
+        sentPackets: 0,
+        levelDbfs: -60,
+      );
+      final connecting = RealBridge.mapSenderSnapshot(connectingGen, host: '');
+      expect(connecting.link, SenderLinkState.connecting);
+      expect(connecting.streamId, 0);
+
+      const idleGen = gen.SenderSnapshot(
+        running: false,
+        sessionId: 0,
+        connected: false,
+        rttMs: 0,
+        sentPackets: 0,
+        levelDbfs: -60,
+      );
+      final idle = RealBridge.mapSenderSnapshot(idleGen, host: '');
+      expect(idle.link, SenderLinkState.idle);
+    });
+
+    test('withCtrlPort：裸主机补 46000，已带端口原样透传', () {
+      expect(RealBridge.withCtrlPort('192.168.1.20'), '192.168.1.20:46000');
+      expect(RealBridge.withCtrlPort(' host-pc '), 'host-pc:46000');
+      expect(
+        RealBridge.withCtrlPort('192.168.1.20:46000'),
+        '192.168.1.20:46000',
+      );
+      expect(
+        RealBridge.withCtrlPort('192.168.1.20:47000'),
+        '192.168.1.20:47000',
+      );
+    });
+  });
+
+  group('托盘图标资产', () {
+    final ico = File('assets/tray_icon.ico');
+
+    test('存在且为合法 ICO（icon 类型，16+32 双尺寸 32bpp）', () {
+      expect(ico.existsSync(), isTrue, reason: 'assets/tray_icon.ico 缺失');
+      final bytes = ico.readAsBytesSync();
+      expect(bytes.length, greaterThanOrEqualTo(22));
+      // ICONDIR: reserved=0, type=1(icon), count=2
+      expect(bytes[0], 0);
+      expect(bytes[1], 0);
+      expect(bytes[2], 1);
+      expect(bytes[3], 0);
+      expect(bytes[4], 2);
+      expect(bytes[5], 0);
+      // ICONDIRENTRY[0]: 16x16、planes=1、32bpp；entry[1]: 32x32
+      expect(bytes[6], 16);
+      expect(bytes[7], 16);
+      expect(bytes[10], 1);
+      expect(bytes[12], 32);
+      expect(bytes[22], 32);
+      expect(bytes[23], 32);
+      expect(bytes[26], 1);
+      expect(bytes[28], 32);
+    });
+  });
+}
