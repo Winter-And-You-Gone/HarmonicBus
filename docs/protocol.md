@@ -1,0 +1,54 @@
+# HarmonicBus 线协议 v1（契约，改动需总指挥批准）
+
+## 0. 总则
+
+- 音频固定 **48kHz / 立体声 / f32le interleaved**，v1 不协商。
+- 多字节整数一律**小端**。
+- 接收端=服务端：监听 TCP 46000（控制）+ UDP 46001（音频）；mDNS 服务类型 `_harmonicbus._tcp`，TXT: `v=1`、`name=<展示名>`。
+- 采集端=客户端：连 TCP 握手，拿到会话后向 UDP 46001 推流。
+
+## 1. TCP 控制通道
+
+帧格式：`u32 LE 长度 + UTF-8 JSON`（长度只计 JSON 字节）。空闲 10s 无消息发 ping 保活，30s 无响应判超时。
+
+消息模型（serde tag=`t`, content=`d`）：
+
+| 消息 | 方向 | 载荷 | 说明 |
+|---|---|---|---|
+| `hello` | C→S | `{name, proto:1}` | 请求入会 |
+| `welcome` | S→C | `{session_id, udp_port}` | 准许；session_id 即 stream_id |
+| `busy` | S→C | `{reason}` | 拒绝（如源已满 8 个） |
+| `ping` | C→S | `{t1_ns}` | 1Hz，本机单调钟 |
+| `pong` | S→C | `{t1_ns, t4_ns}` | RTT=(t4-t1)；单程估计=RTT/2 |
+| `stats` | 双向 | `{rtt_ms, jitter_ms, loss_pct, buffered_ms}` | 1Hz，各自视角 |
+| `meta_upd` | S→C | `{gain_db, muted}` | 接收端把该源增益/静音回推给采集端（仅展示用） |
+| `bye` | 双向 | `{reason}` | 主动退出 |
+
+重连：TCP 断开后采集端按 0.5s→8s 指数退避重连并重新握手；接收端保留源槽位 5s 宽限期（期间静音）再释放。
+
+## 2. UDP 音频包（24 字节头 + 载荷）
+
+```
+偏移  长度  字段
+0     2    magic = 0x4842
+2     1    version = 1
+3     1    flags（bit0=PROBE：延迟基准脉冲，载荷全 1.0 一帧）
+4     4    stream_id（= welcome.session_id）
+8     4    seq（每流自增，从 0 起）
+12    8    capture_ts_ns（发送端单调钟，本 chunk 采集时刻）
+20    2    frames（本包帧数，1..=120）
+22    2    reserved（必须 0，接收端忽略）
+24    ..   载荷：frames × 2ch × f32le
+```
+
+- **默认分包 120 帧（2.5ms，960B 载荷）**，保证单包 < MTU 1500，禁 IP 分片。
+- WASAPI 回调通常 10ms 一块（480 帧）：回调线程写入 SPSC 环，发送线程切成 4 个连续 seq 的包立即发出。
+- 无逐包 ACK。丢包=seq 缺口，由接收端统计并在 `stats` 回报；欠载/丢包的听感兜底在接收端（保持+淡出），v2 再加 Opus/PLC。
+- `capture_ts_ns` 只用于抖动估计与统计显示，**不**用于对齐混音（混音对齐以到达序+抖动缓冲为准）。
+
+## 3. 抖动缓冲与漂移（接收端行为契约）
+
+- 每源一个缓冲，目标水位 `jitter_target_ms`（配置：wired 15ms / wifi 40ms，运行时自适应可调）。
+- PI 控制器：误差=目标水位−实际水位 → 重采样比率（1.0 ± 2000ppm 钳位），吃掉两端晶振差。
+- 欠载：输出上一帧电平并线性淡出（≤10ms 到零），underruns 计数。
+- 溢出：丢最老数据，overruns 计数。

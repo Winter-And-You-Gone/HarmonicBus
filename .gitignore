@@ -1,0 +1,6 @@
+/target
+*.log
+app/.dart_tool/
+app/build/
+app/windows/flutter/ephemeral/
+.env

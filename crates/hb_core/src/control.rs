@@ -1,0 +1,96 @@
+//! TCP 控制消息模型。契约：docs/protocol.md §1，字段改动需总指挥批准。
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", content = "d", rename_all = "snake_case")]
+pub enum ControlMsg {
+    Hello {
+        name: String,
+        proto: u16,
+    },
+    Welcome {
+        session_id: u32,
+        udp_port: u16,
+    },
+    Busy {
+        reason: String,
+    },
+    Ping {
+        t1_ns: u64,
+    },
+    Pong {
+        t1_ns: u64,
+        t4_ns: u64,
+    },
+    Stats {
+        rtt_ms: f32,
+        jitter_ms: f32,
+        loss_pct: f32,
+        buffered_ms: f32,
+    },
+    /// 接收端→采集端：该源增益/静音回推（仅展示用，不改变发送行为）。
+    MetaUpd {
+        gain_db: f32,
+        muted: bool,
+    },
+    Bye {
+        reason: String,
+    },
+}
+
+pub const PROTO_VERSION: u16 = 1;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_shape_is_tag_content() {
+        let json = serde_json::to_string(&ControlMsg::Welcome {
+            session_id: 9,
+            udp_port: 46001,
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            r#"{"t":"welcome","d":{"session_id":9,"udp_port":46001}}"#
+        );
+    }
+
+    #[test]
+    fn roundtrip_all_variants() {
+        let msgs = [
+            ControlMsg::Hello {
+                name: "A".into(),
+                proto: PROTO_VERSION,
+            },
+            ControlMsg::Welcome {
+                session_id: 1,
+                udp_port: 46001,
+            },
+            ControlMsg::Busy {
+                reason: "full".into(),
+            },
+            ControlMsg::Ping { t1_ns: 1 },
+            ControlMsg::Pong { t1_ns: 1, t4_ns: 2 },
+            ControlMsg::Stats {
+                rtt_ms: 1.0,
+                jitter_ms: 2.0,
+                loss_pct: 0.1,
+                buffered_ms: 40.0,
+            },
+            ControlMsg::MetaUpd {
+                gain_db: -3.5,
+                muted: true,
+            },
+            ControlMsg::Bye {
+                reason: "ok".into(),
+            },
+        ];
+        for m in msgs {
+            let json = serde_json::to_string(&m).unwrap();
+            assert_eq!(serde_json::from_str::<ControlMsg>(&json).unwrap(), m);
+        }
+    }
+}

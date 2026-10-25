@@ -1,0 +1,43 @@
+# HarmonicBus 架构（第 0 期定稿）
+
+## 分层
+
+```
+┌─ Flutter UI（app/，第 3 期）─ 只做控制与展示，音频数据永不过 UI 层 ─┐
+│  flutter_rust_bridge / JNI                                          │
+├─ hb_core（纯逻辑状态机，无 I/O）───────────────────────────────────┤
+│  packet：UDP 包编解码   control：TCP 消息模型                        │
+│  engine：ReceiverEngine / SenderEngine（状态机，输入输出均为数据）    │
+│  jitter：每源抖动缓冲  mix：混音+增益  resample：rubato 漂移补偿      │
+├─ hb_net（I/O 层）───────────────────────────────────────────────────┤
+│  TCP 控制连接（长度前缀+JSON）、UDP 音频 socket、mDNS 广播/发现、重连 │
+├─ hb_audio_win（平台音频，第 1 期 A）────────────────────────────────┤
+│  WASAPI loopback 采集回调 → hb_core；播放回调 ← hb_core              │
+├─ hb_host（装配，总指挥维护）────────────────────────────────────────┤
+│  CLI：解析角色/参数，把 core+net+audio 的线程接起来                   │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+## 关键设计决策
+
+1. **引擎是纯状态机**：`SenderEngine::push_pcm() -> Vec<待发UDP包>`、`ReceiverEngine::on_udp_packet()` / `mix_into(&mut out)`。引擎不碰 socket/线程，全部单测可覆盖；I/O 由 hb_net 驱动。
+2. **网络拓扑**：接收端=服务端（监听 TCP 46000 / UDP 46001，mDNS 广播自己）；采集端=客户端（连接、推流）。UI 措辞仍叫"采集端/接收端"。
+3. **音频链路线程模型**：
+   - 采集回调（RT）→ SPSC 环 → 发送线程（打包/发送/统计）
+   - 接收线程 → 引擎内每源抖动缓冲 → 播放回调（RT）调用 `mix_into` 拉取
+   - 播放回调内：抖动缓冲出队 → 重采样 → 混音 → 增益，全程预分配、无锁、无分配。
+4. **时钟漂移**：每源一个 PI 控制器，目标=抖动缓冲水位 `jitter_target_ms`，输出重采样比率微调（±2000ppm 钳位），吃掉两端声卡晶振差。
+5. **欠载兜底**：抖动缓冲空时保持电平+淡出，underrun 计数进统计；禁止输出垃圾内存。
+6. **固定音频格式 v1**：48kHz / 立体声 / f32le interleaved。全链路不做采样率协商（第 2 期以后再议 44.1k 设备兼容）。
+
+## 目录
+
+```
+crates/hb_core      纯逻辑（第 1 期 Agent C）
+crates/hb_net       网络 I/O（第 1 期 Agent B）
+crates/hb_audio_win WASAPI（第 1 期 Agent A）
+crates/hb_host      装配/CLI（总指挥）
+app/                Flutter（第 3 期）
+tools/bench         延迟基准（第 2 期）
+docs/               契约（本目录）
+```

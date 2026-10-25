@@ -1,0 +1,10 @@
+[package]
+name = "hb_host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hb_core = { path = "../hb_core" }
+hb_net = { path = "../hb_net" }
+hb_audio_win = { path = "../hb_audio_win" }
