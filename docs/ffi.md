@@ -1,6 +1,6 @@
 # hb_core 引擎 API（契约，改动需总指挥批准）
 
-引擎是**纯状态机**：输入/输出都是内存数据，不做 I/O、不起线程、不知道时间（时间由调用方传入）。这样第 1 期 Agent C 可以 100% 单测覆盖，I/O 层（hb_net/hb_audio_win/hb_host）只做搬运。
+引擎不做 I/O、不创建线程、不知道时间（时间由调用方传入），这样第 1 期 Agent C 可以高覆盖单测，I/O 层（hb_net/hb_audio_win/hb_host）只做搬运。**线程分区契约**：`mix_into` 在播放回调（RT）线程调用——路径上无锁、无分配，只用预分配缓冲；`on_udp_packet`/`push_pcm`/控制与统计从其他线程调用——允许内部用 SPSC 环（rtrb）+ Mutex 分区实现，锁只允许出现在非 RT 路径。对 hb_host 的具体公开形态由实现者决定并写进 crate 文档。
 
 ## ReceiverEngine（接收端）
 
