@@ -76,3 +76,11 @@
 - 设备：老声卡/虚拟声卡（混音格式为 16-bit PCM 的场景；无此设备可跳过并注明）
 - 步骤：强制 s16 混音格式后跑采集冒烟
 - 预期：正常出数（s16→f32 转换路径）；电平与 f32 路径一致
+
+## M-7 hb_host selftest --live（第 2 期装配，真机回路延迟基准）
+
+- 设备：本机默认输出 + 有线耳机（先把系统音量调低；采集端=同一台机的 loopback）
+- 前置：`cargo build --release -p hb_host`
+- 步骤：`./target/release/hb_host.exe selftest --live`（约 10s，每 200ms 一个 -12dB PROBE 脉冲，可闻"咔"声属预期）
+- 预期：无崩溃、capture drops=0、流连续；打印的 PROBE→captured-output echo 中位数应稳定在 ~30-60ms 量级（路径 = 引擎抖动缓冲 ~15ms + 输出 DAC + loopback 采样点）
+- 人工核对：脉冲注入到耳机出声的端到端延迟与 echo 打印值同量级；连跑 3 次 underruns 不增长；M-2 的两机验收仍以其为准

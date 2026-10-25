@@ -8,3 +8,10 @@ license.workspace = true
 hb_core = { path = "../hb_core" }
 hb_net = { path = "../hb_net" }
 hb_audio_win = { path = "../hb_audio_win" }
+# CLI parsing for the assembly layer only (hb_core dependency count untouched).
+clap = { version = "4", features = ["derive"] }
+# Graceful Ctrl-C shutdown on Windows consoles (receiver/sender bye path).
+ctrlc = "3"
+# SPSC ring between the capture callback (RT thread) and the sender thread,
+# same thread-partition discipline as hb_core's internal rings (docs/ffi.md).
+rtrb = "0.3"

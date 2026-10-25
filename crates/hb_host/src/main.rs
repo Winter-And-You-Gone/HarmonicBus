@@ -1,24 +1,221 @@
-//! 装配层 CLI（总指挥维护）。完整收发流程第 2 期接入，当前为骨架。
+//! HarmonicBus assembly host: wires the phase-1 libraries into runnable
+//! roles. Contract sources: docs/ffi.md (split engine, FnMut pull, 1 Hz
+//! `events()` polling, RT zero-allocation) and docs/protocol.md §0–3
+//! (including the 2026-10-26 rulings).
+//!
+//! # Role wiring
+//!
+//! * `receiver` — main thread owns the [`hb_core::engine::ReceiverEngine`]
+//!   (UDP feeding, control mutations, 1 Hz `events()`/`stats()` printing); a
+//!   UDP thread forwards [`hb_net::AudioSocket`] datagrams over a channel;
+//!   the WASAPI playback worker pulls through an `FnMut` closure holding
+//!   [`hb_core::engine::ReceiverRt`] and calling `mix_into` (docs/ffi.md
+//!   pull-topology contract). Ctrl-C sends `bye` to every live source, then
+//!   tears everything down.
+//! * `sender` — the capture callback (RT thread) only pushes into a
+//!   preallocated SPSC ring ([`pcm_ring`]); the sender thread pops chunks,
+//!   packs them with `SenderEngine::push_pcm` and ships them via UDP; the
+//!   main thread drives [`hb_net::ControlClient`] events and 1 Hz stats.
+//!   Session resume keeps the engine (and its seq space) alive across
+//!   reconnects inside the grace window (protocol §1).
+//! * `selftest` — the automated end-to-end gate over real 127.0.0.1 UDP
+//!   with no audio devices ([`selftest`]); `--live` swaps in real devices
+//!   for a manual latency bench.
+//!
+//! # RT discipline
+//!
+//! Audio callbacks never allocate, lock or log: the playback pull only calls
+//! `mix_into` on a pre-zeroed slice; the capture callback only pushes into
+//! the SPSC ring. `selftest` verifies the zero-allocation claim mechanically
+//! with a per-thread counting global allocator ([`alloc_counter`]).
+//!
+//! # Graceful shutdown
+//!
+//! `receiver`/`sender` install a Ctrl-C handler (ctrlc crate) that flags the
+//! main loop; teardown sends `bye` and drops handles. `selftest` runs to
+//! completion on its own schedule.
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("receiver") => {
-            eprintln!(
-                "receiver：等待第 1 期引擎接入（hb_net::CTRL_PORT={}）",
-                hb_net::CTRL_PORT
-            );
-            std::process::exit(2);
+mod alloc_counter;
+mod pace;
+mod pcm_ring;
+mod receiver;
+mod selftest;
+mod sender;
+
+use std::net::{IpAddr, SocketAddr};
+use std::process::ExitCode;
+
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+
+#[derive(Parser)]
+#[command(
+    name = "hb_host",
+    version,
+    about = "HarmonicBus LAN audio aggregation host"
+)]
+struct Cli {
+    /// List loopback-capturable render devices and exit.
+    #[arg(long, conflicts_with = "command")]
+    list_devices: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Aggregate senders' audio to this machine's default output.
+    Receiver {
+        /// Display name (mDNS TXT `name`, engine source label).
+        #[arg(long)]
+        name: Option<String>,
+        /// Jitter-buffer target preset (protocol §3).
+        #[arg(long, value_enum, default_value_t = JitterPreset::Wired)]
+        jitter: JitterPreset,
+    },
+    /// Stream this machine's system audio (WASAPI loopback) to a receiver.
+    Sender {
+        /// Receiver control endpoint, IP or IP:port (default port 46000).
+        #[arg(long)]
+        peer: String,
+        /// Display name sent in `hello`.
+        #[arg(long)]
+        name: Option<String>,
+        /// Capture this named render device instead of the default.
+        #[arg(long)]
+        device: Option<String>,
+        /// Insert a PROBE pulse every N audio packets (0 = off) for latency
+        /// benches; each pulse is one extra 1-frame packet (protocol §2).
+        #[arg(long, default_value_t = 0)]
+        probe_every: u32,
+    },
+    /// Automated end-to-end gate (no audio devices; real UDP loopback).
+    Selftest {
+        /// Shorter run; all assertions still apply.
+        #[arg(long)]
+        quick: bool,
+        /// Real-device latency bench: loopback capture → engine → default
+        /// output, PROBE echo timing printed for manual verification.
+        #[arg(long)]
+        live: bool,
+    },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq)]
+enum JitterPreset {
+    /// 15 ms target (wired LAN).
+    Wired,
+    /// 40 ms target (5 GHz WiFi).
+    Wifi,
+}
+
+impl JitterPreset {
+    fn target_ms(self) -> f32 {
+        match self {
+            JitterPreset::Wired => hb_core::types::WIRED_TARGET_MS,
+            JitterPreset::Wifi => hb_core::types::WIFI_TARGET_MS,
         }
-        Some("sender") => {
-            eprintln!("sender：等待第 1 期引擎接入（--peer <接收端IP>）");
-            std::process::exit(2);
+    }
+}
+
+/// Parse `IP` / `IP:port` / `[IPv6]:port` (default port: TCP control 46000).
+fn parse_peer(s: &str) -> Result<SocketAddr, String> {
+    let s = s.trim();
+    if let Ok(ip) = s.parse::<IpAddr>() {
+        return Ok(SocketAddr::new(ip, hb_net::CTRL_PORT));
+    }
+    if let Some(rest) = s.strip_prefix('[') {
+        let (ip, tail) = rest
+            .split_once(']')
+            .ok_or_else(|| format!("bad --peer {s:?}: missing ']'"))?;
+        let ip: IpAddr = ip.parse().map_err(|_| format!("bad IP in --peer {s:?}"))?;
+        let port = tail
+            .strip_prefix(':')
+            .ok_or_else(|| format!("bad --peer {s:?}: expected [IP]:port"))?
+            .parse::<u16>()
+            .map_err(|_| format!("bad port in --peer {s:?}"))?;
+        return Ok(SocketAddr::new(ip, port));
+    }
+    let (ip, port) = s
+        .rsplit_once(':')
+        .ok_or_else(|| format!("bad --peer {s:?}: expected IP[:port]"))?;
+    let ip: IpAddr = ip.parse().map_err(|_| format!("bad IP in --peer {s:?}"))?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("bad port in --peer {s:?}"))?;
+    Ok(SocketAddr::new(ip, port))
+}
+
+fn list_devices() -> Result<(), String> {
+    let names = hb_audio_win::list_capture_devices().map_err(|e| e.to_string())?;
+    if names.is_empty() {
+        println!("no active render devices found");
+        return Ok(());
+    }
+    for (i, n) in names.iter().enumerate() {
+        println!("{i}: {n}");
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    if cli.list_devices {
+        return finish(list_devices());
+    }
+    let res = match &cli.command {
+        None => {
+            let _ = Cli::command().print_help();
+            Ok(())
         }
-        _ => {
-            println!(
-                "HarmonicBus host v{}（骨架）\n用法：hb_host receiver | sender [--peer IP] [--name N] [--list-devices]",
-                env!("CARGO_PKG_VERSION")
-            );
+        Some(Command::Receiver { name, jitter }) => {
+            receiver::run(name.as_deref(), jitter.target_ms())
         }
+        Some(Command::Sender {
+            peer,
+            name,
+            device,
+            probe_every,
+        }) => match parse_peer(peer) {
+            Ok(p) => sender::run(p, name.as_deref(), device.as_deref(), *probe_every),
+            Err(e) => Err(e),
+        },
+        Some(Command::Selftest { quick, live }) => selftest::run(*quick, *live),
+    };
+    finish(res)
+}
+
+fn finish(res: Result<(), String>) -> ExitCode {
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_parsing() {
+        let p = parse_peer("192.168.1.9").unwrap();
+        assert_eq!(p.port(), hb_net::CTRL_PORT);
+        let p = parse_peer("127.0.0.1:47000").unwrap();
+        assert_eq!(p.to_string(), "127.0.0.1:47000");
+        let p = parse_peer("[::1]:46001").unwrap();
+        assert_eq!(p.ip().to_string(), "::1");
+        assert_eq!(p.port(), 46001);
+        let p = parse_peer(" ::1 ").unwrap();
+        assert_eq!(p.port(), hb_net::CTRL_PORT);
+        assert!(parse_peer("no;pe").is_err());
+        assert!(parse_peer("1.2.3.4:99999").is_err());
+    }
+
+    #[test]
+    fn jitter_presets_match_contract() {
+        assert_eq!(JitterPreset::Wired.target_ms(), 15.0);
+        assert_eq!(JitterPreset::Wifi.target_ms(), 40.0);
     }
 }

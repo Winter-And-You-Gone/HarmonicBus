@@ -34,6 +34,12 @@
 - 发送端在系统静音期合成零数据包（loopback 无数据是 Windows 已知行为），保证下游流连续。
 - 漂移补偿重采样 ratio 语义（**拉型拓扑**，极易写反）：ratio = 输出/输入；播放回调固定拉 N 帧时输入消耗 = N/ratio，故"水位低于目标 → ratio>1"。
 
+**第 2 期接线裁定（2026-10-26）**：
+- 发送端 `stats` 的 jitter/loss/buffered 恒为 0：无逐包 ACK，发送端原理上不可观测，三项以接收端视角为准；字段保留。
+- RTT 由 ping 方（宿主）本地计时，经 hb_net `ClientEvent::RttSample` 上报；`SenderEngine::on_pong` 当前无宿主通路，v2 决定去留。
+- `ControlServer::drop_session` 发 bye 后，宿主 `shutdown()` 前须留 ~50ms flush 余量，否则可能截断 bye 帧（宿主已实现；v2 库内处理）。
+- `set_source_name` 对尚未收到首包的槽位静默忽略：宿主以 1Hz 幂等重设全部源名称；v2 库侧做 pending 名称回放。
+
 ## 2. UDP 音频包（24 字节头 + 载荷）
 
 ```

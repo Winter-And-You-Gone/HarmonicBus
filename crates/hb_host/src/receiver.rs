@@ -1,0 +1,241 @@
+//! `hb_host receiver`: TCP control server + mDNS advertise + UDP audio into
+//! `ReceiverEngine`, mixed to the default output through `ReceiverRt`.
+//!
+//! Threading (docs/ffi.md split-engine contract): the main thread owns the
+//! non-RT `ReceiverEngine` (feeding, control mutations, 1 Hz `events()` /
+//! `stats()`); a UDP thread forwards datagrams over a channel; the WASAPI
+//! playback worker calls `mix_into` via the `FnMut` pull closure.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use hb_core::engine::ReceiverEngine;
+use hb_core::types::{DEFAULT_NAME, EngineConfig, EngineEvent, MAX_SOURCES, SourceId};
+use hb_net::{
+    AUDIO_PORT, AudioSocket, CTRL_PORT, ControlServer, Discovery, MdnsDiscovery, ServerConfig,
+    ServerEvent, StreamFilter,
+};
+
+/// Max UDP audio datagram: 24 B header + 120 frames × 2ch × 4 B.
+const PKT_BUF: usize = 984;
+/// Main-loop poll tick.
+const TICK: Duration = Duration::from_millis(25);
+
+pub fn run(name: Option<&str>, jitter_target_ms: f32) -> Result<(), String> {
+    let name = name.unwrap_or(DEFAULT_NAME).to_owned();
+
+    let audio =
+        Arc::new(AudioSocket::open(AUDIO_PORT).map_err(|e| format!("bind UDP {AUDIO_PORT}: {e}"))?);
+    let server = ControlServer::bind(
+        SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
+        AUDIO_PORT,
+        ServerConfig::default(),
+    )
+    .map_err(|e| format!("bind TCP {CTRL_PORT}: {e}"))?;
+
+    let mdns = match MdnsDiscovery::new() {
+        Ok(m) => Some(m),
+        Err(e) => {
+            eprintln!("warning: mDNS unavailable ({e}); senders must use --peer");
+            None
+        }
+    };
+    if let Some(m) = &mdns
+        && let Err(e) = m.advertise(CTRL_PORT, &name)
+    {
+        eprintln!("warning: mDNS advertise failed: {e}");
+    }
+
+    let (mut engine, mut rt) = ReceiverEngine::new(EngineConfig {
+        device_name: name.clone(),
+        jitter_target_ms,
+        max_sources: MAX_SOURCES,
+    });
+    let filter = Arc::new(StreamFilter::new());
+
+    // Pull closure holds ReceiverRt (docs/ffi.md): FnMut on the playback
+    // worker thread; hb_audio_win pre-zeroes the slice (mix_into contract).
+    let output = hb_audio_win::open_default_output(move |out| rt.mix_into(out))
+        .map_err(|e| format!("open default output: {e}"))?;
+
+    // UDP thread: forward raw datagrams to the engine owner (main thread).
+    let (pkt_tx, pkt_rx) = mpsc::channel::<Vec<u8>>();
+    let udp_thread = {
+        let audio = Arc::clone(&audio);
+        let filter = Arc::clone(&filter);
+        std::thread::Builder::new()
+            .name("hb-udp-recv".into())
+            .spawn(move || {
+                let mut buf = [0u8; PKT_BUF];
+                loop {
+                    match audio.recv_filtered(&mut buf, &filter) {
+                        Ok(Some(p)) => {
+                            if pkt_tx.send(buf[..p.packet_bytes].to_vec()).is_err() {
+                                break; // main loop gone
+                            }
+                        }
+                        Ok(None) => break, // stop()
+                        Err(e) => {
+                            eprintln!("udp recv error: {e}");
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("spawn udp thread: {e}"))?
+    };
+
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = Arc::clone(&stop);
+        if let Err(e) = ctrlc::set_handler(move || {
+            stop.store(true, Ordering::SeqCst);
+            eprintln!("\nCtrl-C: shutting down (sending bye to sources)...");
+        }) {
+            eprintln!("warning: no Ctrl-C handler ({e}); exit will not be graceful");
+        }
+    }
+
+    eprintln!(
+        "receiver '{name}': tcp {CTRL_PORT} + udp {AUDIO_PORT}, jitter target {jitter_target_ms} ms — Ctrl-C to exit"
+    );
+
+    // Live TCP sessions, for bye-on-exit; updated from server events.
+    let mut live: HashMap<SourceId, String> = HashMap::new();
+    let mut last_report = Instant::now();
+    let mut quiet_ticks = 0u32;
+
+    while !stop.load(Ordering::SeqCst) {
+        match pkt_rx.recv_timeout(TICK) {
+            Ok(first) => {
+                engine.on_udp_packet(&first);
+                while let Ok(p) = pkt_rx.try_recv() {
+                    engine.on_udp_packet(&p);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        for ev in server.poll_events() {
+            match ev {
+                ServerEvent::SourceJoined {
+                    session_id,
+                    name: src,
+                    resumed,
+                } => {
+                    live.insert(session_id, src.clone());
+                    filter.insert(session_id);
+                    engine.set_source_name(session_id, &src);
+                    if resumed {
+                        // Grace-resume: the engine slot was muted on leave.
+                        engine.set_source_mute(session_id, false);
+                    }
+                    eprintln!(
+                        "[ctrl] source joined: {session_id} \"{src}\"{}",
+                        if resumed { " (resumed)" } else { "" }
+                    );
+                }
+                ServerEvent::SourceLeft {
+                    session_id,
+                    name: src,
+                    reason,
+                } => {
+                    // Grace period keeps the TCP slot; mute the engine source
+                    // until a resumed join unmutes or expiry frees it.
+                    engine.set_source_mute(session_id, true);
+                    eprintln!("[ctrl] source left: {session_id} \"{src}\" ({reason:?})");
+                }
+                ServerEvent::SourceExpired {
+                    session_id,
+                    name: src,
+                } => {
+                    filter.remove(session_id);
+                    live.remove(&session_id);
+                    eprintln!("[ctrl] source expired: {session_id} \"{src}\"");
+                }
+                ServerEvent::StatsReported {
+                    session_id, rtt_ms, ..
+                } => {
+                    engine.note_peer_rtt(session_id, rtt_ms);
+                }
+                ServerEvent::Rejected { name: src, reason } => {
+                    eprintln!("[ctrl] rejected \"{src}\": {reason}");
+                }
+            }
+        }
+
+        // Contract (docs/ffi.md): events() must be polled at 1 Hz or the
+        // engine never releases dormant slots.
+        if last_report.elapsed() >= Duration::from_secs(1) {
+            if last_report.elapsed() > Duration::from_secs(3) {
+                last_report = Instant::now(); // resync after a stall
+            } else {
+                last_report += Duration::from_secs(1);
+            }
+            for ev in engine.events() {
+                match ev {
+                    EngineEvent::SourceJoined { stream_id, .. } => {
+                        eprintln!("[eng ] source joined: {stream_id}");
+                    }
+                    EngineEvent::SourceLeft { stream_id } => {
+                        eprintln!("[eng ] source left (grace elapsed): {stream_id}");
+                    }
+                    EngineEvent::UnderrunBurst { stream_id, count } => {
+                        eprintln!("[eng ] underrun burst: {stream_id} ×{count}");
+                    }
+                }
+            }
+            // Re-apply display names every tick: SourceJoined can be polled
+            // before the source's first UDP packet created its engine slot,
+            // in which case the earlier set_source_name was silently ignored
+            // (set_source_name on an unknown id is a no-op).
+            for (id, src) in &live {
+                engine.set_source_name(*id, src);
+            }
+            let stats = engine.stats();
+            if stats.is_empty() {
+                quiet_ticks += 1;
+                if quiet_ticks % 5 == 1 {
+                    eprintln!("waiting for senders...");
+                }
+            } else {
+                quiet_ticks = 0;
+                for st in stats {
+                    eprintln!(
+                        "[stat] src {} \"{}\"{} buf {:.1}ms rtt {:.1}ms loss {:.2}% underruns {} overruns {} level {:.1}dBFS jitter {:.2}ms drift {:+.0}ppm",
+                        st.stream_id,
+                        st.name,
+                        if st.muted { " [muted]" } else { "" },
+                        st.buffered_ms,
+                        st.rtt_ms,
+                        st.loss_pct,
+                        st.underruns,
+                        st.overruns,
+                        st.level_dbfs,
+                        st.jitter_ms,
+                        st.drift_ppm
+                    );
+                }
+            }
+        }
+    }
+
+    // Graceful exit: bye to every live source, then stop everything.
+    for id in live.keys() {
+        let _ = server.drop_session(*id, "receiver shutting down");
+    }
+    // Give the per-connection writers a moment to flush the bye frames.
+    std::thread::sleep(Duration::from_millis(50));
+    drop(output); // stop the playback worker first: no more mixing
+    audio.stop(); // unblocks recv_filtered; the UDP thread exits
+    let _ = udp_thread.join();
+    server.shutdown();
+    drop(mdns); // stop_advertise
+    eprintln!("receiver stopped");
+    Ok(())
+}
