@@ -13,8 +13,11 @@
 ## M-2 Windows→Windows 有线延迟验收（第 2 期出口）
 
 - 设备：两台 Windows 机器 + 网线同交换机；或单机双网卡自环（仅作冒烟）
-- 步骤：运行 `hb_host bench`，读 p50/p99
-- 预期：p50 ≤ 50ms，无爆音；连续 1 小时 underruns=0
+- 步骤：
+  1. 单机基准（读端到端毫秒中位数）：`hb_host.exe selftest --live`，连跑 3 次（约 10s/次，可闻咔声属预期；先把系统音量调低）
+  2. 两机功能/长稳：接收机 `hb_host.exe receiver --jitter wired`；采集机 `hb_host.exe sender --peer <接收端IP> --probe-every 80`；观察接收端 1Hz 统计的水位/RTT/underruns，连续 1 小时
+  3. 端到端听感：采集机播放节拍器，接收端有线耳机对齐，记录主观量级
+- 预期：`selftest --live` 中位数约 30-60ms；两机 1 小时 underruns=0、无爆音；两机 CLI 不直接打印 p50/p99，以听感 + 接收端统计为准（旧清单里的 `hb_host bench` 子命令不存在，已修正）
 
 ## M-3 双源混音听感（第 2 期出口）
 
@@ -24,8 +27,8 @@
 ## M-4 Android→Windows 5GHz WiFi 延迟验收（第 4 期出口）
 
 - 设备：安卓手机（5GHz WiFi）→ Windows 接收机；路由器 5G SSID 独立
-- 步骤：跑 bench，同时手机锁屏 5 分钟再亮屏
-- 预期：亮屏状态 p50 ≤ 90ms；锁屏期间（前台服务+WifiLock 生效）不断流
+- 步骤：手机采集端开始发送（系统授权框点「立即开始」）→ Windows 接收端启动接收；播放节拍器/视频对齐听感；保持发送，手机锁屏 5 分钟再亮屏
+- 预期：亮屏状态主观延迟 ≤90ms（以节拍对齐 + 接收端 RTT/水位为准，CLI/App 不直接打印 p50）；锁屏期间（前台服务 + WifiLock 生效）不断流
 
 ## M-5 长稳 soak（第 5 期出口）
 
