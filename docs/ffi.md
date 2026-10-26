@@ -44,10 +44,28 @@ fn stats(&self) -> SenderStats
 - `ControlMsg`：见 docs/protocol.md §1 的消息表，serde 表示已定稿。
 - `SourceStats` / `SenderStats` / `EngineConfig`：见 types.rs。
 
-## 未来宿主接入（第 5 期后仅剩 v2 计划项）
+## 宿主接入（第 6 期定稿）
+
+### Flutter 桥（flutter_rust_bridge，第 3/6 期）
 
 - ~~Flutter（flutter_rust_bridge）~~：已实现（hb_bridge，第 3 期），事件经 1Hz 快照流回 Dart。
+- Flutter 采集端发现（第 6 期）：`hb_bridge::api::discovery::DiscoverySession`
+  - `start() -> DiscoverySession`：打开 mDNS daemon 并浏览 `_harmonicbus._tcp`；
+  - `snapshot_stream(sink)`：立即推一次、之后每 500 ms 推**当前全量** `Vec<DiscoveredReceiver>`（instance/name/host/port/address）；
+  - `stop()`：停止浏览并结束推送线程；幂等。
+  - 发现不到接收端是空列表，不是错误；daemon 启动失败才抛异常，UI 回退手动输入。
+  - Android 需要 `WifiManager.MulticastLock` 才能稳定收到组播；Dart 通过平台通道
+    `dev.harmonicbus/platform#setMulticastLock(bool)` 申请/释放（Kotlin 侧引用计数）。
+
+### Android JNI（第 4/6 期）
+
 - ~~Android 采集~~：已实现（第 4 期）——Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（与"C ABI"原案的原理一致——音频不过 UI 层）。
 - ~~Android 接收~~：已实现（第 5 期）——hb_bridge 的 ReceiverSession 在安卓走 hb_audio_android（Oboe）播放，cfg 门控，Windows 路径零变化。
+- Android 接收保活（第 6 期）：`ReceiverSession::start` 在 Android 上把会话注册进
+  `receiver_android` 弱引用表；Kotlin `ReceiverBridge` 轮询两个 JNI 探针：
+  - `nativeReceiverActive() -> bool`：接收会话 running 标志（MainActivity 150ms 轮询，
+    用于 start/stop `mediaPlayback` 前台服务）；
+  - `nativeRequestStopReceiverSession()`：通知「停止接收」动作走完整 Rust 停止路径
+    （bye 先 flush、拆线程、清注册表），幂等、非 RT。
 - Windows 宿主（hb_host）：直接用上述 Rust API。
 - v2 计划项（未实现）：hb_core 运行时抖动档 setter（`set_jitter_target_now` 目前只写入 override，下次 `ReceiverSession::start` 生效，运行中会话水位在引擎构造期固定）。

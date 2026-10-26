@@ -2,6 +2,7 @@
 //! (Drop is only the backstop). Snapshot streams push at 1 Hz; each listener
 //! runs on its own pusher thread.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -58,7 +59,7 @@ fn clear_jitter_override() {
 /// 接收端会话：绑定 TCP 控制 + UDP 音频（mDNS 广播），混音播放走本机默认
 /// 输出设备（音频数据不过桥）。
 #[derive(Clone)]
-pub struct ReceiverSession(pub(crate) RustAutoOpaque<session::ReceiverCore>);
+pub struct ReceiverSession(pub(crate) RustAutoOpaque<Arc<session::ReceiverCore>>);
 
 impl ReceiverSession {
     /// Start a receiver: bind control 46000 + audio 46001, advertise mDNS,
@@ -69,8 +70,13 @@ impl ReceiverSession {
             return Err(anyhow!("jitter target must be finite"));
         }
         let jitter_ms = jitter_override(jitter_ms).clamp(JITTER_MIN_MS, JITTER_MAX_MS);
-        let core =
-            session::ReceiverCore::start(session::ReceiverOptions::production(name, jitter_ms))?;
+        let core = Arc::new(session::ReceiverCore::start(
+            session::ReceiverOptions::production(name, jitter_ms),
+        )?);
+        // Android keep-alive service probes this registry (foreground
+        // service + WifiLock while the receiver runs in the background).
+        #[cfg(target_os = "android")]
+        session::receiver_android::register(&core);
         clear_jitter_override();
         Ok(Self(RustAutoOpaque::new(core)))
     }

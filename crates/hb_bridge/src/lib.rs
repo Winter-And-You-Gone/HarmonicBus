@@ -1,11 +1,13 @@
 //! hb_bridge: flutter_rust_bridge v2 session layer for the Flutter UI.
 //!
-//! Two session objects are bridged — [`api::ReceiverSession`] and
-//! [`api::SenderSession`] — wrapping the same wiring as the command-line
-//! host (crates/hb_host receiver.rs/sender.rs; 第 2 期接线裁定): UDP
-//! thread → engine-owner thread with 1 Hz `events()`/`stats()` polling and
-//! idempotent source-name re-application, `drop_session` + 50 ms flush
-//! before shutdown, control/keepalive/reconnect on TCP, audio on UDP.
+//! Three session objects are bridged — [`api::ReceiverSession`],
+//! [`api::SenderSession`] and [`api::DiscoverySession`] — wrapping the same
+//! wiring as the command-line host (crates/hb_host receiver.rs/sender.rs;
+//! 第 2 期接线裁定): UDP thread → engine-owner thread with 1 Hz
+//! `events()`/`stats()` polling and idempotent source-name re-application,
+//! `drop_session` + 50 ms flush before shutdown, control/keepalive/reconnect
+//! on TCP, audio on UDP. Discovery browses mDNS and streams the receiver
+//! list (第 6 期).
 //!
 //! Iron rule (docs/architecture.md): **audio data never crosses the FFI.**
 //! The bridge carries control commands and 1 Hz statistics snapshots only;
@@ -30,4 +32,4 @@ pub(crate) mod session;
 
 // The codegen emits `use crate::*;` in frb_generated.rs and resolves the
 // opaque inner types by bare name; keep them reachable at the crate root.
-pub(crate) use session::{ReceiverCore, SenderCore};
+pub(crate) use session::{DiscoveryCore, ReceiverCore, SenderCore};

@@ -13,9 +13,11 @@ class MockBridge implements HarmonicBusBridge {
   MockBridge({
     this.receiverStartError,
     this.senderStartError,
+    List<DiscoveredHost>? discoveredHosts,
+    this.discoveryStartError,
     this.bluetoothOutput = false,
     this.linkQualityOverride,
-  });
+  }) : discoveredHosts = discoveredHosts ?? defaultDiscoveredHosts;
 
   /// 非空时 `startReceiver` 抛出该错误（模拟端口占用/设备缺失）。
   final Object? receiverStartError;
@@ -23,18 +25,43 @@ class MockBridge implements HarmonicBusBridge {
   /// 非空时 `startSender` 抛出该错误（模拟地址错误/采集失败）。
   final Object? senderStartError;
 
+  /// 发现列表的模拟结果；默认两台接收端。
+  final List<DiscoveredHost> discoveredHosts;
+
+  /// 非空时 `startDiscovery` 抛出该错误（模拟 mDNS 守护进程不可用）。
+  final Object? discoveryStartError;
+
   /// `defaultOutputIsBluetooth` 的返回值（模拟蓝牙默认输出）。
   final bool bluetoothOutput;
 
   /// 非空时 `linkQuality` 恒返回该档（UI 徽章测试）。
   final LinkQuality? linkQualityOverride;
 
+  static const defaultDiscoveredHosts = <DiscoveredHost>[
+    DiscoveredHost(
+      instance: 'living-room',
+      name: '客厅接收端',
+      host: '192.168.1.20',
+      address: '192.168.1.20:46000',
+    ),
+    DiscoveredHost(
+      instance: 'study',
+      name: '书房接收端',
+      host: '192.168.1.21',
+      address: '192.168.1.21:46000',
+    ),
+  ];
+
   static const _interval = Duration(seconds: 1);
+  static const _discoveryDelay = Duration(seconds: 1);
 
   final _receiverCtrl = StreamController<ReceiverSnapshot>.broadcast();
   final _senderCtrl = StreamController<SenderSnapshot>.broadcast();
+  final _discoveryCtrl = StreamController<List<DiscoveredHost>>.broadcast();
   Timer? _receiverTimer;
   Timer? _senderTimer;
+  Timer? _discoveryTimer;
+  bool _disposed = false;
 
   bool _receiverRunning = false;
   double _targetMs = JitterTier.wifi.targetMs;
@@ -55,6 +82,34 @@ class MockBridge implements HarmonicBusBridge {
 
   @override
   Stream<SenderSnapshot> get senderSnapshotStream => _senderCtrl.stream;
+
+  @override
+  Stream<List<DiscoveredHost>> get discoveredHostsStream => _discoveryCtrl.stream;
+
+  @override
+  Future<void> startDiscovery() async {
+    final startError = discoveryStartError;
+    if (startError != null) throw startError;
+    if (_disposed) return;
+    // 幂等：重复调用取消旧 Timer，重新从空列表开始（模拟重新浏览）。
+    _discoveryTimer?.cancel();
+    _discoveryCtrl.add(const []);
+    _discoveryTimer = Timer(_discoveryDelay, () {
+      _discoveryTimer = null;
+      if (_disposed) return;
+      _discoveryCtrl.add(List<DiscoveredHost>.unmodifiable(discoveredHosts));
+    });
+  }
+
+  @override
+  Future<void> stopDiscovery() async {
+    _discoveryTimer?.cancel();
+    _discoveryTimer = null;
+    // dispose 后页面可能还会走一次 leave 清理：静默忽略，避免向已关闭的
+    // 控制器写事件（真机上桥的生命周期比页面长，这里是防御性语义）。
+    if (_disposed) return;
+    _discoveryCtrl.add(const []);
+  }
 
   @override
   Future<void> startReceiver({required String deviceName, required JitterTier jitterTier}) async {
@@ -166,10 +221,15 @@ class MockBridge implements HarmonicBusBridge {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _receiverTimer?.cancel();
     _senderTimer?.cancel();
+    _discoveryTimer?.cancel();
+    _discoveryTimer = null;
     _receiverCtrl.close();
     _senderCtrl.close();
+    _discoveryCtrl.close();
   }
 
   // —— 模拟内核 ——

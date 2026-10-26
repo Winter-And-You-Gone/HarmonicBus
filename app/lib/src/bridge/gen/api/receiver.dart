@@ -27,7 +27,7 @@ void setJitterTargetNow({required double jitterMs}) =>
 /// 接收端会话：绑定 TCP 控制 + UDP 音频（mDNS 广播），混音播放走本机默认
 /// 输出设备（音频数据不过桥）。
 class ReceiverSession {
-  final ReceiverCore field0;
+  final ArcReceiverCore field0;
 
   const ReceiverSession({required this.field0});
 

@@ -14,12 +14,15 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<(HarmonicBusApp, MockBridge)> pumpApp(WidgetTester tester) async {
-    final bridge = MockBridge();
-    addTearDown(bridge.dispose);
-    final app = HarmonicBusApp(bridge: bridge);
+  Future<(HarmonicBusApp, MockBridge)> pumpApp(
+    WidgetTester tester, {
+    MockBridge? bridge,
+  }) async {
+    final b = bridge ?? MockBridge();
+    addTearDown(b.dispose);
+    final app = HarmonicBusApp(bridge: b);
     await tester.pumpWidget(app);
-    return (app, bridge);
+    return (app, b);
   }
 
   testWidgets('首页：两张角色卡 + 状态行，可进入接收端', (tester) async {
@@ -64,22 +67,33 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('采集端：手动输入 IP → 开始发送 → 已连接与统计', (tester) async {
+  testWidgets('采集端：自动发现 → 选中 → 开始发送 → 已连接与统计', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('采集端'));
-    await tester.pumpAndSettle();
+    await tester.pump(); // 导航开始
+    await tester.pump(const Duration(milliseconds: 500)); // 转场结束（<1s）
+    await tester.pump(); // 移除离场路由
     expect(find.text('采集端 · 发送'), findsOneWidget);
     expect(find.text('未连接'), findsOneWidget);
-    // 空态引导文案可见（mDNS 未接线，第 6 期排期）。
-    expect(find.text('自动发现接收端将在后续版本提供，请先手动输入接收端 IP'), findsOneWidget);
+    expect(find.text('自动发现'), findsOneWidget);
+    // MockBridge 先推空列表：搜索中。
+    expect(find.text('正在搜索接收端…'), findsOneWidget);
 
-    await tester.tap(find.text('手动输入'));
-    await tester.pump();
-    await tester.enterText(
-      find.byType(TextField),
-      '192.168.1.20',
+    await tester.pump(const Duration(seconds: 1)); // 发现 Timer 到期
+    expect(find.text('客厅接收端'), findsOneWidget);
+    expect(find.text('书房接收端'), findsOneWidget);
+    expect(find.text('192.168.1.20:46000'), findsOneWidget);
+
+    // 首次发现自动选中第一项：开始按钮已可用。
+    final autoButton = tester.widget<FilledButton>(
+      find.ancestor(of: find.text('开始发送'), matching: find.byType(FilledButton)),
     );
+    expect(autoButton.onPressed, isNotNull);
+
+    await tester.tap(find.text('客厅接收端'));
     await tester.pump();
+    expect(find.byType(TextField), findsNothing); // 手动输入框不显示
+
     await tester.tap(find.text('开始发送'));
     await tester.pump(); // connecting
     expect(find.text('连接中'), findsOneWidget);
@@ -98,16 +112,69 @@ void main() {
     expect(find.text('未连接'), findsOneWidget);
   });
 
-  testWidgets('采集端：手动 IP 为空时开始按钮禁用', (tester) async {
+  testWidgets('采集端：手动输入 IP 仍可用并开始发送', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('采集端'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1)); // 发现列表就绪
+    expect(find.text('客厅接收端'), findsOneWidget);
+
+    // 手动输入永远保留在发现列表之后。
+    await tester.tap(find.text('手动输入'));
+    await tester.pump();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '192.168.1.20');
+    await tester.pump();
+    await tester.tap(find.text('开始发送'));
+    await tester.pump(); // connecting
+    expect(find.text('连接中'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('已连接'), findsOneWidget);
+
+    await tester.tap(find.text('停止发送'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('未连接'), findsOneWidget);
+  });
+
+  testWidgets('采集端：手动 IP 为空时开始按钮禁用（且不被自动选中覆盖）', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('采集端'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1)); // 自动选中第一项
     await tester.tap(find.text('手动输入'));
     await tester.pump();
     final button = tester.widget<FilledButton>(
       find.ancestor(of: find.text('开始发送'), matching: find.byType(FilledButton)),
     );
     expect(button.onPressed, isNull);
+  });
+
+  testWidgets('采集端：自动发现不可用时提示，手动输入仍可开始', (tester) async {
+    final bridge = MockBridge(
+      discoveryStartError: Exception('mdns daemon unavailable'),
+    );
+    await pumpApp(tester, bridge: bridge);
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    expect(find.text('自动发现不可用，请手动输入接收端 IP'), findsOneWidget);
+    expect(find.text('重新搜索'), findsOneWidget);
+    expect(find.text('正在搜索接收端…'), findsNothing);
+
+    await tester.tap(find.text('手动输入'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '192.168.1.20');
+    await tester.pump();
+    await tester.tap(find.text('开始发送'));
+    await tester.pump();
+    expect(find.text('连接中'), findsOneWidget);
+
+    await tester.tap(find.text('停止发送'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('未连接'), findsOneWidget);
   });
 
   testWidgets('设置页：开机自启禁用占位；语言切换即时生效', (tester) async {

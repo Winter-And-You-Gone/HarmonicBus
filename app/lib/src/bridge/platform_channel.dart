@@ -1,0 +1,24 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Android 平台通道（与 Kotlin 侧约定：通道名 `dev.harmonicbus/platform`，
+/// 方法 `setMulticastLock`，位置参数 bool）。
+///
+/// 只负责按契约调用；引用计数在 Kotlin 侧维护。Dart 侧另有独立布尔状态
+/// 保证 acquire/release 严格配对，避免重复 acquire 泄漏引用计数。
+const MethodChannel platformChannel = MethodChannel('dev.harmonicbus/platform');
+
+/// 申请/释放 Android WifiManager.MulticastLock。
+///
+/// 非 Android 平台直接返回；任何异常都吞掉——mDNS 发现或播放不应因为拿不到
+/// 多播锁而崩溃（部分网络/系统版本下即使无锁也能收到组播）。
+Future<void> setMulticastLock({required bool enabled}) async {
+  if (!Platform.isAndroid) return;
+  try {
+    await platformChannel.invokeMethod<void>('setMulticastLock', enabled);
+  } on Object catch (error) {
+    debugPrint('platform_channel: setMulticastLock($enabled) failed: $error');
+  }
+}

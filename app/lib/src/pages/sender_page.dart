@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -21,30 +23,144 @@ class SenderPage extends StatefulWidget {
 }
 
 class _SenderPageState extends State<SenderPage> {
-  // v1 无 mDNS 发现桥（第 6 期排期）：只有手动输入一条目标主机路径。
-  static const _manual = -1;
+  late final HarmonicBusBridge _bridge;
+  StreamSubscription<List<DiscoveredHost>>? _discoverySub;
 
-  int _selected = _manual;
   final _manualCtrl = TextEditingController();
+
+  /// 当前发现列表（全量快照）。
+  List<DiscoveredHost> _hosts = const [];
+
+  /// 选中的 mDNS instance；null = 手动输入。
+  String? _selectedInstance;
+
+  /// 用户显式点了「手动输入」：抑制后续发现快照的首次自动选中，
+  /// 否则 RealBridge 每 500 ms 的快照会把手动选择抢回去。
+  bool _manualSelected = false;
+
+  bool _discoveryError = false;
+  bool _discoveryBusy = false;
+
+  /// 刷新过程中 stopDiscovery 会推一次空列表；此时不要把它当成“选中项
+  /// 下线”而回退手动，否则刷新后还得重新点一次目标。
+  bool _restartingDiscovery = false;
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    _bridge = context.read<HarmonicBusBridge>();
+    // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
+    _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
+    unawaited(_startDiscovery());
+  }
+
+  @override
   void dispose() {
+    _discoverySub?.cancel();
+    _discoverySub = null;
+    // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
+    unawaited(_bridge.stopDiscovery());
     _manualCtrl.dispose();
     super.dispose();
   }
 
+  Future<void> _startDiscovery() async {
+    try {
+      await _bridge.startDiscovery();
+    } on Object catch (error) {
+      debugPrint('SenderPage: startDiscovery failed: $error');
+      if (!mounted) return;
+      setState(() => _discoveryError = true);
+    }
+  }
+
+  /// 重试/刷新：stop + start 重新浏览。
+  Future<void> _restartDiscovery() async {
+    if (_discoveryBusy) return;
+    setState(() {
+      _discoveryBusy = true;
+      _discoveryError = false;
+      _restartingDiscovery = true;
+    });
+    try {
+      await _bridge.stopDiscovery();
+      await _bridge.startDiscovery();
+    } on Object catch (error) {
+      debugPrint('SenderPage: restart discovery failed: $error');
+      if (mounted) {
+        setState(() {
+          _discoveryError = true;
+          // 刷新失败且没有可用列表：回到手动输入，避免出现“无选中项”死态。
+          if (_hosts.isEmpty) {
+            _selectedInstance = null;
+            _manualSelected = true;
+          }
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _discoveryBusy = false;
+          _restartingDiscovery = false;
+        });
+      }
+    }
+  }
+
+  void _onHosts(List<DiscoveredHost> hosts) {
+    if (!mounted) return;
+    setState(() {
+      _hosts = hosts;
+      // 刷新时 stop 推的空列表不是“接收端下线”，保留当前选择等新列表。
+      if (_restartingDiscovery && hosts.isEmpty) return;
+      final selected = _selectedInstance;
+      if (selected != null && !hosts.any((h) => h.instance == selected)) {
+        // a) 选中的接收端下线：回退手动，且不自动改选其他接收端
+        //    （避免声音被悄悄发到另一台机器）。
+        _selectedInstance = null;
+        _manualSelected = true;
+      }
+      // b) 首次发现结果自动选第一项，提升首次使用体验；用户已手动选择或
+      //    已输入文本时不打扰。
+      if (_selectedInstance == null &&
+          !_manualSelected &&
+          _manualCtrl.text.trim().isEmpty &&
+          hosts.isNotEmpty) {
+        _selectedInstance = hosts.first.instance;
+      }
+    });
+  }
+
+  void _selectHost(String instance) {
+    setState(() {
+      _selectedInstance = instance;
+      _manualSelected = false;
+    });
+  }
+
+  void _selectManual() {
+    // c) 手动输入：null = 手动。
+    setState(() {
+      _selectedInstance = null;
+      _manualSelected = true;
+    });
+  }
+
   String? get _chosenHost {
-    if (_selected == _manual) {
+    final instance = _selectedInstance;
+    if (instance == null) {
       final text = _manualCtrl.text.trim();
       return text.isEmpty ? null : text;
+    }
+    for (final host in _hosts) {
+      if (host.instance == instance) return host.address;
     }
     return null;
   }
 
   Future<void> _toggle({required bool running}) async {
     if (_busy) return;
-    final bridge = context.read<HarmonicBusBridge>();
     final settings = context.read<SettingsController>();
     final s = settings.strings;
     final host = _chosenHost;
@@ -52,9 +168,9 @@ class _SenderPageState extends State<SenderPage> {
     setState(() => _busy = true);
     try {
       if (running) {
-        await bridge.stopSender();
+        await _bridge.stopSender();
       } else {
-        await bridge.startSender(
+        await _bridge.startSender(
           host: host!,
           deviceName: settings.effectiveDeviceName,
         );
@@ -69,14 +185,13 @@ class _SenderPageState extends State<SenderPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bridge = context.read<HarmonicBusBridge>();
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: Text(s.senderTitle)),
       body: StreamBuilder<SenderSnapshot>(
-        stream: bridge.senderSnapshotStream,
+        stream: _bridge.senderSnapshotStream,
         initialData: SenderSnapshot.idle,
         builder: (context, snap) {
           final ss = snap.data!;
@@ -88,10 +203,15 @@ class _SenderPageState extends State<SenderPage> {
             children: [
               Row(
                 children: [
-                  StatusBadge(label: linkStateLabel(s, ss.link), tone: _linkTone(ss.link)),
+                  StatusBadge(
+                    label: linkStateLabel(s, ss.link),
+                    tone: _linkTone(ss.link),
+                  ),
                   const Spacer(),
                   FilledButton.icon(
-                    onPressed: canPress ? () => _toggle(running: running) : null,
+                    onPressed: canPress
+                        ? () => _toggle(running: running)
+                        : null,
                     icon: _busy
                         ? SizedBox(
                             width: 16,
@@ -115,39 +235,112 @@ class _SenderPageState extends State<SenderPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            s.targetHost,
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: running || _discoveryBusy
+                              ? null
+                              : _restartDiscovery,
+                          tooltip: s.discoveryRetry,
+                          icon: const Icon(Icons.refresh),
+                        ),
+                      ],
+                    ),
                     Text(
-                      s.targetHost,
-                      style: Theme.of(context)
-                          .textTheme
-                          .labelLarge
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                      s.discoveredHosts,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: Dimens.xs),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: Dimens.sm),
-                      child: Text(
-                        s.noDiscoveredHosts,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
+                    if (_discoveryError)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Dimens.sm),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                s.discoveryUnavailable,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: scheme.error),
+                              ),
                             ),
+                            TextButton(
+                              onPressed: running || _discoveryBusy
+                                  ? null
+                                  : _restartDiscovery,
+                              child: Text(s.discoveryRetry),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (_hosts.isEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Dimens.xs),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: Dimens.sm),
+                            Expanded(
+                              child: Text(
+                                s.discoverySearching,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Dimens.sm),
+                        child: Text(
+                          s.discoveryEmpty,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ] else
+                      for (final host in _hosts)
+                        _HostTile(
+                          title: host.name,
+                          subtitle: host.address,
+                          selected: _selectedInstance == host.instance,
+                          enabled: !running,
+                          onTap: () => _selectHost(host.instance),
+                        ),
                     _HostTile(
                       title: s.hostManual,
-                      selected: _selected == _manual,
+                      selected: _selectedInstance == null,
                       enabled: !running,
-                      onTap: () => setState(() => _selected = _manual),
+                      onTap: _selectManual,
                     ),
-                    if (_selected == _manual)
+                    if (_selectedInstance == null)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(Dimens.xl, 0, 0, Dimens.sm),
+                        padding: const EdgeInsets.fromLTRB(
+                          Dimens.xl,
+                          0,
+                          0,
+                          Dimens.sm,
+                        ),
                         child: SizedBox(
                           width: 280,
                           child: TextField(
                             controller: _manualCtrl,
                             enabled: !running,
                             keyboardType: TextInputType.url,
-                            decoration: InputDecoration(hintText: s.hostManualHint),
+                            decoration: InputDecoration(
+                              hintText: s.hostManualHint,
+                            ),
                             onChanged: (_) => setState(() {}),
                           ),
                         ),
@@ -162,7 +355,9 @@ class _SenderPageState extends State<SenderPage> {
                   children: [
                     _StatTile(
                       label: s.rtt,
-                      value: running && ss.link == SenderLinkState.connected ? fmtMs(ss.rttMs) : '—',
+                      value: running && ss.link == SenderLinkState.connected
+                          ? fmtMs(ss.rttMs)
+                          : '—',
                     ),
                     _StatTile(
                       label: s.packetsSent,
@@ -174,9 +369,8 @@ class _SenderPageState extends State<SenderPage> {
                         children: [
                           Text(
                             s.level,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
                           ),
                           const SizedBox(height: 6),
                           LevelBar(dbfs: ss.levelDbfs),
@@ -189,9 +383,7 @@ class _SenderPageState extends State<SenderPage> {
               const SizedBox(height: Dimens.sm),
               Text(
                 s.senderFootnote,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
+                style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
@@ -202,22 +394,24 @@ class _SenderPageState extends State<SenderPage> {
   }
 
   BadgeTone _linkTone(SenderLinkState state) => switch (state) {
-        SenderLinkState.connected => BadgeTone.ok,
-        SenderLinkState.connecting => BadgeTone.info,
-        SenderLinkState.reconnecting => BadgeTone.warn,
-        SenderLinkState.idle => BadgeTone.neutral,
-      };
+    SenderLinkState.connected => BadgeTone.ok,
+    SenderLinkState.connecting => BadgeTone.info,
+    SenderLinkState.reconnecting => BadgeTone.warn,
+    SenderLinkState.idle => BadgeTone.neutral,
+  };
 }
 
 class _HostTile extends StatelessWidget {
   const _HostTile({
     required this.title,
+    this.subtitle,
     required this.selected,
     required this.enabled,
     required this.onTap,
   });
 
   final String title;
+  final String? subtitle;
   final bool selected;
   final bool enabled;
   final VoidCallback onTap;
@@ -236,6 +430,13 @@ class _HostTile extends StatelessWidget {
         size: 20,
       ),
       title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle!,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
     );
   }
 }
@@ -255,18 +456,16 @@ class _StatTile extends StatelessWidget {
         children: [
           Text(
             label,
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
+            style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 2),
           Text(
             value,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),

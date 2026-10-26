@@ -31,7 +31,11 @@ class Strings {
     required this.unmute,
     required this.senderTitle,
     required this.targetHost,
-    required this.noDiscoveredHosts,
+    required this.discoveredHosts,
+    required this.discoverySearching,
+    required this.discoveryEmpty,
+    required this.discoveryUnavailable,
+    required this.discoveryRetry,
     required this.hostManual,
     required this.hostManualHint,
     required this.startSending,
@@ -118,8 +122,20 @@ class Strings {
   final String senderTitle;
   final String targetHost;
 
-  /// 目标主机列表的空态说明（mDNS 发现未接线，第 6 期排期）。
-  final String noDiscoveredHosts;
+  /// 发现区小标题（自动发现）。
+  final String discoveredHosts;
+
+  /// 发现列表为空且无错误时的搜索提示。
+  final String discoverySearching;
+
+  /// 搜索中列表仍为空时的补充说明。
+  final String discoveryEmpty;
+
+  /// mDNS 浏览启动失败（回退手动输入）。
+  final String discoveryUnavailable;
+
+  /// 重新发起发现（刷新/重试按钮）。
+  final String discoveryRetry;
   final String hostManual;
   final String hostManualHint;
   final String startSending;
@@ -209,7 +225,11 @@ class Strings {
     unmute: '取消静音',
     senderTitle: '采集端 · 发送',
     targetHost: '目标主机',
-    noDiscoveredHosts: '自动发现接收端将在后续版本提供，请先手动输入接收端 IP',
+    discoveredHosts: '自动发现',
+    discoverySearching: '正在搜索接收端…',
+    discoveryEmpty: '暂未发现接收端，请确认接收端已启动并处于同一局域网',
+    discoveryUnavailable: '自动发现不可用，请手动输入接收端 IP',
+    discoveryRetry: '重新搜索',
     hostManual: '手动输入',
     hostManualHint: '接收端 IP，如 192.168.1.20',
     startSending: '开始发送',
@@ -232,7 +252,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.0.0',
+    versionFooter: 'HarmonicBus v1.1.0',
     linkQualityFmt: '链路 {q}',
     linkQualityGood: '好',
     linkQualityFair: '中',
@@ -287,8 +307,11 @@ class Strings {
     unmute: 'Unmute',
     senderTitle: 'Capture · Send',
     targetHost: 'Target host',
-    noDiscoveredHosts:
-        'Auto-discovery of receivers arrives in a later release — enter the receiver IP manually for now',
+    discoveredHosts: 'Discovered',
+    discoverySearching: 'Searching for receivers…',
+    discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
+    discoveryUnavailable: 'Auto-discovery unavailable. Enter the receiver IP manually.',
+    discoveryRetry: 'Search again',
     hostManual: 'Enter manually',
     hostManualHint: 'Receiver IP, e.g. 192.168.1.20',
     startSending: 'Start sending',
@@ -312,7 +335,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.0.0',
+    versionFooter: 'HarmonicBus v1.1.0',
     linkQualityFmt: 'Link {q}',
     linkQualityGood: 'good',
     linkQualityFair: 'fair',

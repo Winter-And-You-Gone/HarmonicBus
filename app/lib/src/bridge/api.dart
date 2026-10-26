@@ -145,8 +145,48 @@ class SenderSnapshot {
   final double levelDbfs;
 }
 
+/// 一台被 mDNS 发现的接收端（与生成代码解耦的 UI 类型）。
+///
+/// [instance] 是 mDNS 实例名，接收端在线期间稳定，UI 用它作为选中标识；
+/// [name] 是 TXT 记录里的展示名（缺失时回退 instance）；[address] 已带控制
+/// 端口，可直接交给 [HarmonicBusBridge.startSender]。
+class DiscoveredHost {
+  const DiscoveredHost({
+    required this.instance,
+    required this.name,
+    required this.host,
+    required this.address,
+  });
+
+  /// mDNS 实例名（接收端在线期间稳定的身份）。
+  final String instance;
+
+  /// 展示名（TXT `name`，缺失时为 instance）。
+  final String name;
+
+  /// 解析后的 IP（不含端口）。
+  final String host;
+
+  /// `host:port`，可直接作为发送目标。
+  final String address;
+}
+
 /// 桥抽象：页面只依赖本接口，不接触具体实现。
 abstract class HarmonicBusBridge {
+  /// 开始 mDNS 浏览接收端。
+  ///
+  /// 生命周期：进入采集端页时启动、离开时 [stopDiscovery]。幂等——重复调用
+  /// 会先停掉旧会话。mDNS 守护进程/浏览建立失败时抛错，UI 捕获后回退手动
+  /// 输入（发现不到接收端是空列表，不是错误）。
+  Future<void> startDiscovery();
+
+  /// 停止浏览，并向 [discoveredHostsStream] 推一次空列表。
+  Future<void> stopDiscovery();
+
+  /// 当前发现的接收端全量快照；浏览期间持续重发（RealBridge 每 500 ms）。
+  /// 空列表是正常状态（尚未发现任何接收端）。
+  Stream<List<DiscoveredHost>> get discoveredHostsStream;
+
   Future<void> startReceiver({required String deviceName, required JitterTier jitterTier});
 
   Future<void> stopReceiver();

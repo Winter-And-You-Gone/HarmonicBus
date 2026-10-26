@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -13,7 +15,12 @@ import dev.harmonicbus.harmonic_bus.capture.CaptureAuthStateMachine
 import dev.harmonicbus.harmonic_bus.capture.CaptureBridge
 import dev.harmonicbus.harmonic_bus.capture.CaptureForegroundService
 import dev.harmonicbus.harmonic_bus.capture.ConsentGrant
+import dev.harmonicbus.harmonic_bus.playback.MulticastLockController
+import dev.harmonicbus.harmonic_bus.playback.ReceiverBridge
+import dev.harmonicbus.harmonic_bus.playback.ReceiverForegroundService
 import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -47,6 +54,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var poller: java.util.concurrent.ScheduledExecutorService? = null
 
+    /** Poller results hop here; service start/stop must run on the main thread. */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var platformChannel: MethodChannel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         machine = CaptureAuthStateMachine(
@@ -68,6 +80,31 @@ class MainActivity : FlutterFragmentActivity() {
             },
         )
         CaptureForegroundService.setListener(machine)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        // mDNS needs a MulticastLock on Android; Dart toggles it through this
+        // channel (the UI is the only discovery lifecycle owner).
+        platformChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLATFORM_CHANNEL,
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setMulticastLock" -> {
+                        val held = call.arguments as? Boolean
+                        if (held == null) {
+                            result.error("bad_args", "setMulticastLock expects a Boolean argument", null)
+                        } else {
+                            MulticastLockController.setHeld(applicationContext, held)
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
     }
 
     override fun onStart() {
@@ -93,12 +130,17 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         machine.onHostDestroyed()
         CaptureForegroundService.setListener(null)
+        platformChannel?.setMethodCallHandler(null)
+        platformChannel = null
+        MulticastLockController.releaseAll()
         super.onDestroy()
     }
 
     /**
-     * Polls the Rust session flag; the poller thread only feeds the
-     * synchronized state machine, whose effects hop to the main thread.
+     * Polls the Rust session flags; the poller thread only feeds the
+     * synchronized state machine and posts the receiver keep-alive decision
+     * to the main thread, where service start/stop is ordered with the
+     * activity lifecycle callbacks.
      */
     private fun startPoller() {
         if (poller != null) return
@@ -106,7 +148,17 @@ class MainActivity : FlutterFragmentActivity() {
             Thread(r, "hb-capture-poll").apply { isDaemon = true }
         }
         executor.scheduleWithFixedDelay(
-            { machine.onTick(CaptureBridge.isSenderActive()) },
+            {
+                machine.onTick(CaptureBridge.isSenderActive())
+                val receiverActive = ReceiverBridge.isReceiverActive()
+                mainHandler.post {
+                    // A posted tick can outlive the activity; applicationContext
+                    // keeps the sync safe and the service is process-scoped.
+                    if (!isFinishing && !isDestroyed) {
+                        ReceiverForegroundService.sync(applicationContext, receiverActive)
+                    }
+                }
+            },
             POLL_DELAY_MS,
             POLL_DELAY_MS,
             TimeUnit.MILLISECONDS,
@@ -122,5 +174,8 @@ class MainActivity : FlutterFragmentActivity() {
     private companion object {
         /** Session start → consent dialog latency budget (one poll tick). */
         const val POLL_DELAY_MS = 150L
+
+        /** Flutter platform channel for Android-only helpers (mDNS multicast lock). */
+        const val PLATFORM_CHANNEL = "dev.harmonicbus/platform"
     }
 }

@@ -6,12 +6,14 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 
 import 'api.dart';
+import 'gen/api/discovery.dart' as gen;
 import 'gen/api/quality.dart' as gen;
 import 'gen/api/receiver.dart' as gen;
 import 'gen/api/sender.dart' as gen;
 import 'gen/api/system.dart' as gen;
 import 'gen/api/types.dart' as gen;
 import 'gen/frb_generated.dart' show RustLib;
+import 'platform_channel.dart';
 
 /// hb_net CTRL_PORT（docs/protocol.md §1）：接收端 TCP 控制端口。
 /// Dart 侧无法引用 Rust 常量，两处须同步修改。
@@ -38,10 +40,7 @@ class RealBridge implements HarmonicBusBridge {
       await RustLib.init(externalLibrary: _locateNativeLibrary());
       _rustLibReady = true;
     } on Object catch (error) {
-      throw BridgeInitError(
-        'hb_bridge native library failed to load.',
-        error,
-      );
+      throw BridgeInitError('hb_bridge native library failed to load.', error);
     }
   }
 
@@ -79,9 +78,29 @@ class RealBridge implements HarmonicBusBridge {
 
   final _receiverCtrl = StreamController<ReceiverSnapshot>.broadcast();
   final _senderCtrl = StreamController<SenderSnapshot>.broadcast();
+  final _discoveryCtrl = StreamController<List<DiscoveredHost>>.broadcast();
 
   gen.ReceiverSession? _receiver;
   StreamSubscription<gen.ReceiverSnapshot>? _receiverSub;
+
+  gen.DiscoverySession? _discovery;
+  StreamSubscription<List<gen.DiscoveredReceiver>>? _discoverySub;
+
+  /// 发现/接收会话的代际号：stop/dispose 递增，使仍在 await 中的 start
+  /// 放弃后续副作用（避免页面快速离开再进入时，旧 start 覆盖新会话）。
+  int _discoveryGeneration = 0;
+  int _receiverGeneration = 0;
+
+  /// 多播锁的“代际所有者”：只有当前所有者能释放，避免旧 start 的清理
+  /// 抢在新 start 持锁后释放。0 = 未持有。
+  int _discoveryLockOwner = 0;
+  int _receiverLockOwner = 0;
+
+  /// Dart 侧的多播锁持有状态：只用于保证 acquire/release 严格配对
+  /// （Kotlin 侧按调用次数 refcount，重复 acquire 会泄漏）。非 Android
+  /// 平台 setMulticastLock 是 no-op，但状态仍保持一致，便于测试与推理。
+  bool _discoveryMulticastHeld = false;
+  bool _receiverMulticastHeld = false;
 
   /// Target of the session that is (or was last) running; what the mixer
   /// header shows while running, and in the stopped state after a start.
@@ -104,29 +123,110 @@ class RealBridge implements HarmonicBusBridge {
   Stream<SenderSnapshot> get senderSnapshotStream => _senderCtrl.stream;
 
   @override
+  Stream<List<DiscoveredHost>> get discoveredHostsStream =>
+      _discoveryCtrl.stream;
+
+  @override
+  Future<void> startDiscovery() async {
+    if (_disposed) return;
+    final generation = ++_discoveryGeneration;
+    // 幂等：先拆旧会话（不推空列表，避免 UI 在选择之间闪一下手动态）。
+    await _teardownDiscovery(emitEmpty: false);
+    if (_disposed || generation != _discoveryGeneration) return;
+    // Android 多播锁先于浏览：daemon 的首次查询就能被收到。
+    await _acquireMulticast(discovery: true, generation: generation);
+    if (_disposed || generation != _discoveryGeneration) {
+      await _releaseMulticast(discovery: true, onlyIfGeneration: generation);
+      return;
+    }
+    gen.DiscoverySession? session;
+    try {
+      session = await gen.DiscoverySession.start();
+      if (_disposed || generation != _discoveryGeneration) {
+        // stop/dispose 与 start 竞争：新会话立即关掉，不写已关闭的控制器。
+        // 锁只在仍是本代持有时释放，避免抢走新 start 的锁。
+        await session.stop();
+        await _releaseMulticast(discovery: true, onlyIfGeneration: generation);
+        return;
+      }
+      _discovery = session;
+      // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
+      // 起一条推送线程，多页面共用经本 broadcast 控制器分发。
+      _discoverySub = session.snapshotStream().listen(
+        (snapshot) {
+          if (_disposed) return;
+          _discoveryCtrl.add([
+            for (final receiver in snapshot) mapDiscovered(receiver),
+          ]);
+        },
+        // 与统计流同策略：发现流错误不进 UI 流（StreamBuilder/订阅方会被
+        // 错误打断），记日志即可；接收端消失/找不到都是空列表而非错误。
+        onError: (Object error, StackTrace stack) {
+          debugPrint('RealBridge: discovery snapshot stream error: $error');
+        },
+        onDone: _clearDiscoverySub,
+      );
+    } on Object {
+      if (generation == _discoveryGeneration) {
+        // start 失败：释放半成品与多播锁，UI 捕获后回退手动。
+        await _teardownDiscovery(emitEmpty: false);
+      } else {
+        await session?.stop();
+        await _releaseMulticast(discovery: true, onlyIfGeneration: generation);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> stopDiscovery() {
+    _discoveryGeneration++;
+    return _teardownDiscovery(emitEmpty: true);
+  }
+
+  @override
   Future<void> startReceiver({
     required String deviceName,
     required JitterTier jitterTier,
   }) async {
+    final generation = ++_receiverGeneration;
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
     // Rust 的覆盖优先于本次档位参数（ReceiverSession::start 内已如此），
     // 本地先算出同一个值，供运行态快照回填。
     final target = _pendingJitterTargetMs ?? jitterTier.targetMs;
     await _teardownReceiver();
+    if (_disposed || generation != _receiverGeneration) return;
     _jitterTargetMs = target;
+    // Android 上接收端要收组播/广播包（mDNS 响应、UDP 音频），持锁期间
+    // 省电策略不会过滤；先于 mDNS 广播注册，避免首个查询收不到。
+    await _acquireMulticast(discovery: false, generation: generation);
+    if (_disposed || generation != _receiverGeneration) {
+      await _releaseMulticast(discovery: false, onlyIfGeneration: generation);
+      return;
+    }
+    gen.ReceiverSession? session;
     try {
-      final session = await gen.ReceiverSession.start(
+      session = await gen.ReceiverSession.start(
         name: deviceName,
         jitterMs: jitterTier.targetMs,
       );
+      if (_disposed || generation != _receiverGeneration) {
+        // stop/dispose 与 start 竞争：锁只在仍是本代持有时释放。
+        await session.stop();
+        await _releaseMulticast(discovery: false, onlyIfGeneration: generation);
+        return;
+      }
       _pendingJitterTargetMs = null; // Rust 在 start 成功后清除覆盖
       _receiver = session;
       // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
       // 起一条推送线程，多页面共用经本 broadcast 控制器分发。
       _receiverSub = session.snapshotStream().listen(
-        (snapshot) => _receiverCtrl.add(
-          mapReceiverSnapshot(snapshot, jitterTargetMs: _jitterTargetMs),
-        ),
+        (snapshot) {
+          if (_disposed) return;
+          _receiverCtrl.add(
+            mapReceiverSnapshot(snapshot, jitterTargetMs: _jitterTargetMs),
+          );
+        },
         // gen 流的错误不进 UI 流：页面 StreamBuilder 用 snap.data! 取值，
         // 错误会直接砸出异常界面。记日志即可（错误仅序列化异常等罕见路径）。
         onError: (Object error, StackTrace stack) {
@@ -135,19 +235,32 @@ class RealBridge implements HarmonicBusBridge {
         onDone: _clearReceiverSub,
       );
     } on Object {
-      // start 失败时引擎从未运行；补一条停止快照，确保 UI 回到停止态
-      // （RealBridge 可能刚拆掉旧会话，也可能压根没有旧会话）。
-      _receiverCtrl.add(ReceiverSnapshot(
-        running: false,
-        jitterTargetMs: _jitterTargetMs,
-        sources: const [],
-      ));
+      if (generation == _receiverGeneration) {
+        // start 失败时引擎从未运行；teardown 释放锁并补一条停止快照，
+        // 确保 UI 回到停止态（RealBridge 可能刚拆掉旧会话）。
+        await _teardownReceiver();
+      } else {
+        await session?.stop();
+        await _releaseMulticast(discovery: false, onlyIfGeneration: generation);
+        if (!_disposed) {
+          _receiverCtrl.add(
+            ReceiverSnapshot(
+              running: false,
+              jitterTargetMs: _jitterTargetMs,
+              sources: const [],
+            ),
+          );
+        }
+      }
       rethrow;
     }
   }
 
   @override
-  Future<void> stopReceiver() => _teardownReceiver();
+  Future<void> stopReceiver() {
+    _receiverGeneration++;
+    return _teardownReceiver();
+  }
 
   @override
   void setJitterTargetNow(double jitterMs) {
@@ -159,11 +272,13 @@ class RealBridge implements HarmonicBusBridge {
     // 新档位留给下一次 start（停止时由 _teardownReceiver 切到停止态快照）。
     if (_receiver != null) return;
     _jitterTargetMs = target;
-    _receiverCtrl.add(ReceiverSnapshot(
-      running: false,
-      jitterTargetMs: _jitterTargetMs,
-      sources: const [],
-    ));
+    _receiverCtrl.add(
+      ReceiverSnapshot(
+        running: false,
+        jitterTargetMs: _jitterTargetMs,
+        sources: const [],
+      ),
+    );
   }
 
   @override
@@ -171,12 +286,9 @@ class RealBridge implements HarmonicBusBridge {
     required double rttMs,
     required double jitterMs,
     required double lossPct,
-  }) =>
-      mapLinkQuality(gen.linkQuality(
-        rttMs: rttMs,
-        jitterMs: jitterMs,
-        lossPct: lossPct,
-      ));
+  }) => mapLinkQuality(
+    gen.linkQuality(rttMs: rttMs, jitterMs: jitterMs, lossPct: lossPct),
+  );
 
   @override
   Future<bool> defaultOutputIsBluetooth() => gen.defaultOutputIsBluetooth();
@@ -230,6 +342,9 @@ class RealBridge implements HarmonicBusBridge {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    // 让仍在 await 中的 start 看到自己已过期（不再写流/不抢新会话）。
+    _receiverGeneration++;
+    _discoveryGeneration++;
     // 抽象返回 void（对齐 MockBridge）；拆会话的 Future 不等待，
     // 优雅停止由 DesktopHost 退出流程先 await stopReceiver/stopSender。
     // 关闭流控制器放在 teardown 之后，避免“add after close”。
@@ -239,8 +354,13 @@ class RealBridge implements HarmonicBusBridge {
   Future<void> _disposeAsync() async {
     await _teardownReceiver();
     await _teardownSender();
+    await _teardownDiscovery(emitEmpty: false);
+    // teardown 已按需释放；这里再兜底一次，保证两把锁都回到未持有状态。
+    await _releaseMulticast(discovery: false);
+    await _releaseMulticast(discovery: true);
     await _receiverCtrl.close();
     await _senderCtrl.close();
+    await _discoveryCtrl.close();
   }
 
   // —— 拆会话 ——
@@ -253,6 +373,8 @@ class RealBridge implements HarmonicBusBridge {
     _receiver = null;
     final sub = _receiverSub;
     _receiverSub = null;
+    // 先释放锁再 await：旧的 teardown 不会在新 start 持锁后才释放。
+    await _releaseMulticast(discovery: false);
     try {
       await sub?.cancel();
       if (session != null) await session.stop();
@@ -261,11 +383,15 @@ class RealBridge implements HarmonicBusBridge {
       // 停止态展示下一次 start 的目标：运行中切档时覆盖已记入 pending，
       // 否则与刚结束的会话一致。
       _jitterTargetMs = _pendingJitterTargetMs ?? _jitterTargetMs;
-      _receiverCtrl.add(ReceiverSnapshot(
-        running: false,
-        jitterTargetMs: _jitterTargetMs,
-        sources: const [],
-      ));
+      if (!_disposed) {
+        _receiverCtrl.add(
+          ReceiverSnapshot(
+            running: false,
+            jitterTargetMs: _jitterTargetMs,
+            sources: const [],
+          ),
+        );
+      }
     }
   }
 
@@ -283,12 +409,81 @@ class RealBridge implements HarmonicBusBridge {
     }
   }
 
+  /// 拆发现会话。先取消订阅再 stop，避免停止过程中的最后一条快照推给 UI；
+  /// [emitEmpty] 为 true 时向 UI 推空列表（stopDiscovery 语义）。
+  Future<void> _teardownDiscovery({required bool emitEmpty}) async {
+    final session = _discovery;
+    _discovery = null;
+    final sub = _discoverySub;
+    _discoverySub = null;
+    // 先释放锁再 await：旧的 teardown 不会在新 start 持锁后才释放。
+    await _releaseMulticast(discovery: true);
+    try {
+      await sub?.cancel();
+      if (session != null) await session.stop();
+    } finally {
+      if (emitEmpty && !_disposed) _discoveryCtrl.add(const []);
+    }
+  }
+
+  /// 获取多播锁并登记代际所有者。重复获取是幂等的（底层 `_setMulticast`
+  /// 的布尔状态保证只 acquire 一次），所有者更新为最新一代。
+  Future<void> _acquireMulticast({
+    required bool discovery,
+    required int generation,
+  }) async {
+    if (discovery) {
+      _discoveryLockOwner = generation;
+    } else {
+      _receiverLockOwner = generation;
+    }
+    await _setMulticast(discovery: discovery, enabled: true);
+  }
+
+  /// 释放多播锁。[onlyIfGeneration] 非空时只在仍是该代持有时释放，
+  /// 避免旧的 start 清理时抢走新 start 的锁。
+  Future<void> _releaseMulticast({
+    required bool discovery,
+    int? onlyIfGeneration,
+  }) async {
+    if (onlyIfGeneration != null) {
+      final owner = discovery ? _discoveryLockOwner : _receiverLockOwner;
+      if (owner != onlyIfGeneration) return;
+    }
+    if (discovery) {
+      _discoveryLockOwner = 0;
+    } else {
+      _receiverLockOwner = 0;
+    }
+    await _setMulticast(discovery: discovery, enabled: false);
+  }
+
+  /// 多播锁的唯一入口：Dart 侧布尔状态保证每个方向只 acquire/release 一次。
+  Future<void> _setMulticast({
+    required bool discovery,
+    required bool enabled,
+  }) async {
+    if (discovery) {
+      if (_discoveryMulticastHeld == enabled) return;
+      _discoveryMulticastHeld = enabled;
+    } else {
+      if (_receiverMulticastHeld == enabled) return;
+      _receiverMulticastHeld = enabled;
+    }
+    // 先改状态再 await：并发调用不会重复 acquire（Kotlin refcount 泄漏）。
+    await setMulticastLock(enabled: enabled);
+  }
+
   void _clearReceiverSub() {
     if (_receiverSub != null) _receiverSub = null;
   }
 
   void _clearSenderSub() {
     if (_senderSub != null) _senderSub = null;
+  }
+
+  void _clearDiscoverySub() {
+    if (_discoverySub != null) _discoverySub = null;
   }
 
   /// 裸主机名/IP 补控制端口；已带端口（host:port）原样透传。
@@ -301,9 +496,20 @@ class RealBridge implements HarmonicBusBridge {
 
   // —— gen → UI 快照映射（纯函数，供单测覆盖） ——
 
+  /// Rust mDNS 发现项 → UI 类型（字段一一对应，端口已并入 address）。
+  @visibleForTesting
+  static DiscoveredHost mapDiscovered(gen.DiscoveredReceiver receiver) =>
+      DiscoveredHost(
+        instance: receiver.instance,
+        name: receiver.name,
+        host: receiver.host,
+        address: receiver.address,
+      );
+
   /// Rust `LinkQuality` → UI 分档（字段语义一致，仅解耦生成代码）。
   @visibleForTesting
-  static LinkQuality mapLinkQuality(gen.LinkQuality quality) => switch (quality) {
+  static LinkQuality mapLinkQuality(gen.LinkQuality quality) =>
+      switch (quality) {
         gen.LinkQuality.good => LinkQuality.good,
         gen.LinkQuality.fair => LinkQuality.fair,
         gen.LinkQuality.poor => LinkQuality.poor,

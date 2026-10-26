@@ -33,6 +33,8 @@ use hb_net::{
     ServerEvent, StreamFilter,
 };
 
+#[cfg(target_os = "android")]
+use super::receiver_android;
 use super::snapshot::RxShared;
 
 /// Max UDP audio datagram: 24 B header + 120 frames × 2ch × 4 B.
@@ -365,6 +367,8 @@ impl ReceiverCore {
             drop(r._mdns); // stop_advertise
         }
         self.shared.running.store(false, Ordering::SeqCst);
+        #[cfg(target_os = "android")]
+        receiver_android::unregister_if(self);
     }
 }
 

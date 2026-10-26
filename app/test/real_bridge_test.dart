@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
+import 'package:harmonic_bus/src/bridge/gen/api/discovery.dart' as gen;
 import 'package:harmonic_bus/src/bridge/gen/api/quality.dart' as gen;
 import 'package:harmonic_bus/src/bridge/gen/api/types.dart' as gen;
 import 'package:harmonic_bus/src/bridge/real_bridge.dart';
@@ -145,6 +146,21 @@ void main() {
         RealBridge.withCtrlPort('192.168.1.20:47000'),
         '192.168.1.20:47000',
       );
+    });
+
+    test('mapDiscovered：gen 发现项 → UI 字段一一对应', () {
+      const genDiscovered = gen.DiscoveredReceiver(
+        instance: 'living-room',
+        name: '客厅接收端',
+        host: '192.168.1.20',
+        port: 46000,
+        address: '192.168.1.20:46000',
+      );
+      final ui = RealBridge.mapDiscovered(genDiscovered);
+      expect(ui.instance, 'living-room');
+      expect(ui.name, '客厅接收端');
+      expect(ui.host, '192.168.1.20');
+      expect(ui.address, '192.168.1.20:46000');
     });
 
     test('mapLinkQuality：Rust 分档一一映射', () {

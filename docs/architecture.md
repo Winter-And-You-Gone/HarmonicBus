@@ -1,10 +1,11 @@
-# HarmonicBus 架构（第 0 期定稿）
+# HarmonicBus 架构（第 0 期定稿，第 6 期补 mDNS 发现与安卓接收保活）
 
 ## 分层
 
 ```
 ┌─ Flutter UI（app/，第 3 期）─ 只做控制与展示，音频数据永不过 UI 层 ─┐
 │  flutter_rust_bridge / JNI                                          │
+│  第 6 期：采集端自动发现列表（DiscoverySession）+ 安卓多播锁平台通道  │
 ├─ hb_core（纯逻辑状态机，无 I/O）───────────────────────────────────┤
 │  packet：UDP 包编解码   control：TCP 消息模型                        │
 │  engine：ReceiverEngine / SenderEngine（状态机，输入输出均为数据）    │
@@ -20,10 +21,15 @@
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
+第 6 期新增的安卓接收端保活不属于音频数据路径：`MainActivity` 轮询
+`ReceiverBridge.nativeReceiverActive`，由 `ReceiverForegroundService`
+持有 `mediaPlayback` 前台服务 + WifiLock/唤醒锁；通知的「停止接收」动作
+经 `nativeRequestStopReceiverSession` 走完整 Rust 停止路径（bye 先发出）。
+
 ## 关键设计决策
 
 1. **引擎是纯状态机**：`SenderEngine::push_pcm() -> Vec<待发UDP包>`、`ReceiverEngine::on_udp_packet()` / `mix_into(&mut out)`。引擎不碰 socket/线程，全部单测可覆盖；I/O 由 hb_net 驱动。
-2. **网络拓扑**：接收端=服务端（监听 TCP 46000 / UDP 46001，mDNS 广播自己）；采集端=客户端（连接、推流）。UI 措辞仍叫"采集端/接收端"。
+2. **网络拓扑**：接收端=服务端（监听 TCP 46000 / UDP 46001，mDNS 广播自己）；采集端=客户端（连接、推流），并通过 `DiscoverySession` 浏览 `_harmonicbus._tcp` 自动发现接收端。UI 措辞仍叫"采集端/接收端"。
 3. **音频链路线程模型**：
    - 采集回调（RT）→ SPSC 环 → 发送线程（打包/发送/统计）
    - 接收线程 → 引擎内每源抖动缓冲 → 播放回调（RT）调用 `mix_into` 拉取
@@ -39,8 +45,9 @@ crates/hb_core          纯逻辑（第 1 期 Agent C）
 crates/hb_net           网络 I/O（第 1 期 Agent B）
 crates/hb_audio_win     WASAPI（第 1 期 Agent A）
 crates/hb_audio_android Oboe 接收端播放（第 5 期）
+crates/hb_bridge        Flutter FRB 会话层 + mDNS DiscoverySession（第 3/6 期）
 crates/hb_host          装配/CLI（总指挥）
-app/                    Flutter（第 3 期；安卓采集壳第 4 期）
+app/                    Flutter（第 3 期；安卓采集壳第 4 期；发现 UI/接收保活第 6 期）
 scripts/                构建/打包脚本与 Inno Setup（第 5 期）
 docs/                   契约（本目录）
 ```

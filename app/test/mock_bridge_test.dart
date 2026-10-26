@@ -127,4 +127,79 @@ void main() {
     await b.stopReceiver();
     await tester.pump();
   });
+
+  testWidgets('发现生命周期：start 先推空列表，1s 后推全量，stop 清空', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final events = <List<DiscoveredHost>>[];
+    final sub = bridge.discoveredHostsStream.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await bridge.startDiscovery();
+    await tester.pump(); // 冲刷立即推送的空列表
+    expect(events, isNotEmpty);
+    expect(events.last, isEmpty);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(events.last.length, 2);
+    expect(events.last[0].instance, 'living-room');
+    expect(events.last[0].name, '客厅接收端');
+    expect(events.last[0].host, '192.168.1.20');
+    expect(events.last[0].address, '192.168.1.20:46000');
+    expect(events.last[1].instance, 'study');
+    expect(events.last[1].name, '书房接收端');
+    expect(events.last[1].address, '192.168.1.21:46000');
+
+    await bridge.stopDiscovery();
+    await tester.pump();
+    expect(events.last, isEmpty);
+  });
+
+  testWidgets('发现：重复 start 取消旧 Timer，只推一次列表', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final events = <List<DiscoveredHost>>[];
+    final sub = bridge.discoveredHostsStream.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await bridge.startDiscovery();
+    await tester.pump(const Duration(milliseconds: 500));
+    await bridge.startDiscovery(); // 旧 Timer 取消，重新计时
+    await tester.pump();
+    expect(events.last, isEmpty);
+
+    // 若旧 Timer 未取消，t=1s 处会推一次列表。
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(events.where((list) => list.isNotEmpty), isEmpty);
+
+    // 新 Timer 在 t=1.5s 到期。
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(events.last.length, 2);
+
+    await bridge.stopDiscovery();
+    await tester.pump();
+  });
+
+  testWidgets('发现：dispose 取消 Timer，不留 pending timer', (tester) async {
+    final bridge = MockBridge();
+    final events = <List<DiscoveredHost>>[];
+    final sub = bridge.discoveredHostsStream.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await bridge.startDiscovery();
+    await tester.pump();
+    expect(events.last, isEmpty);
+
+    // 显式 dispose（早于 addTearDown 的 pending timer 检查）：若 Timer 未
+    // 取消，本测试会在结束时报 pending timer。
+    bridge.dispose();
+    await tester.pump();
+  });
+
+  test('发现：discoveryStartError 原样抛给调用方', () async {
+    final error = Exception('mdns daemon unavailable');
+    final bridge = MockBridge(discoveryStartError: error);
+    addTearDown(bridge.dispose);
+    await expectLater(bridge.startDiscovery(), throwsA(same(error)));
+  });
 }

@@ -9,8 +9,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- 接收端 mDNS 发现需要持有 WifiManager.MulticastLock。 -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <application
         android:label="HarmonicBus"
         android:name="${applicationName}"
@@ -49,6 +52,12 @@
             android:name=".capture.CaptureForegroundService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <!-- 接收端保活（第 6 期）：mediaPlayback 前台服务 + WifiLock/唤醒锁，
+             由 MainActivity 轮询 Rust running 标志后 start/stop。 -->
+        <service
+            android:name=".playback.ReceiverForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

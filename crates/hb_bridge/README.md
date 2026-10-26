@@ -1,10 +1,10 @@
 # hb_bridge
 
-flutter_rust_bridge v2 session layer for the Flutter UI: `ReceiverSession`
-and `SenderSession` wrap the same wiring as the command-line host
-(`crates/hb_host` receiver.rs / sender.rs). Iron rule (docs/architecture.md):
-audio data never crosses the FFI — the bridge carries control commands and
-1 Hz statistics snapshots only.
+flutter_rust_bridge v2 session layer for the Flutter UI: `ReceiverSession`,
+`SenderSession` and `DiscoverySession` wrap the same wiring as the
+command-line host (`crates/hb_host` receiver.rs / sender.rs). Iron rule
+(docs/architecture.md): audio data never crosses the FFI — the bridge
+carries control commands and 1 Hz statistics snapshots only.
 
 ## Layout
 
@@ -47,6 +47,32 @@ low-latency output at HB_FORMAT, 5 ms callbacks, pre-zeroed buffer per the
 `mix_into` contract. The Windows path still uses `hb_audio_win` (WASAPI);
 the selection is a `cfg(target_os = "android")` switch in
 `src/session/receiver.rs` with no behavior change on Windows.
+
+## Sender-side discovery (第 6 期)
+
+`api::discovery::DiscoverySession` opens one `MdnsDiscovery` and browses
+`_harmonicbus._tcp`; `snapshot_stream` pushes the full current
+`Vec<DiscoveredReceiver>` immediately and every 500 ms. A receiver
+disappearing is a `Down` event (entry removed), not a stream error; only
+daemon/browse setup failures raise. `session::discovery::DiscoveryCore` is
+FFI-free so the polling/mapping logic stays unit-testable. On Android the
+UI acquires a `WifiManager.MulticastLock` through the
+`dev.harmonicbus/platform#setMulticastLock` channel while browsing.
+
+## Android receiver keep-alive (第 6 期)
+
+`ReceiverSession::start` registers the Android session in
+`src/session/receiver_android.rs` (weak registry, same discipline as the
+capture seam). Kotlin `playback/ReceiverBridge` polls two JNI exports:
+
+- `nativeReceiverActive()` — running flag; `MainActivity` uses it to
+  start/stop the `mediaPlayback` foreground service;
+- `nativeRequestStopReceiverSession()` — full stop (bye + teardown) for the
+  notification's "停止接收" action; idempotent and non-RT.
+
+The service lives in `app/android/.../playback/ReceiverForegroundService.kt`
+and holds a low-latency WifiLock plus a partial WakeLock while a receiver
+runs.
 
 ## Android platform-supplied PCM seam (第 4 期)
 
