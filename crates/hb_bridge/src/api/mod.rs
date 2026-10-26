@@ -3,8 +3,10 @@
 //! crosses this boundary — only control commands and 1 Hz statistics
 //! snapshots.
 
+pub mod quality;
 pub mod receiver;
 pub mod sender;
+pub mod system;
 pub mod types;
 
 /// Optional entry hook generated into Dart (`RustLib.init` calls it).

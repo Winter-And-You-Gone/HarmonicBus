@@ -6,6 +6,7 @@ import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
+import '../util/start_error.dart';
 import '../widgets/db_slider.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/level_bar.dart';
@@ -21,17 +22,25 @@ class ReceiverPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bridge = context.read<HarmonicBusBridge>();
+    final settings = context.watch<SettingsController>();
+    final s = settings.strings;
+    // 未启动时顶部“目标水位”跟随设置档位；启动后由快照携带会话实际目标。
+    final initialSnapshot = ReceiverSnapshot(
+      running: false,
+      jitterTargetMs: settings.jitterTier.targetMs,
+      sources: const [],
+    );
     return Scaffold(
-      appBar: AppBar(title: Text(context.watch<SettingsController>().strings.mixerTitle)),
+      appBar: AppBar(title: Text(s.mixerTitle)),
       body: StreamBuilder<ReceiverSnapshot>(
         stream: bridge.receiverSnapshotStream,
-        initialData: ReceiverSnapshot.idle,
+        initialData: initialSnapshot,
         builder: (context, snap) {
           final rs = snap.data!;
-          final s = context.watch<SettingsController>().strings;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              _BluetoothWarning(running: rs.running),
               Padding(
                 padding: const EdgeInsets.fromLTRB(Dimens.lg, Dimens.md, Dimens.lg, Dimens.md),
                 child: _ReceiverHeader(snapshot: rs),
@@ -68,51 +77,207 @@ class ReceiverPage extends StatelessWidget {
   }
 }
 
-class _ReceiverHeader extends StatelessWidget {
+class _ReceiverHeader extends StatefulWidget {
   const _ReceiverHeader({required this.snapshot});
 
   final ReceiverSnapshot snapshot;
+
+  @override
+  State<_ReceiverHeader> createState() => _ReceiverHeaderState();
+}
+
+class _ReceiverHeaderState extends State<_ReceiverHeader> {
+  bool _busy = false;
+
+  Future<void> _toggle({required bool running}) async {
+    if (_busy) return;
+    final bridge = context.read<HarmonicBusBridge>();
+    final settings = context.read<SettingsController>();
+    final s = settings.strings;
+    setState(() => _busy = true);
+    try {
+      if (running) {
+        await bridge.stopReceiver();
+      } else {
+        await bridge.startReceiver(
+          deviceName: settings.effectiveDeviceName,
+          jitterTier: settings.jitterTier,
+        );
+      }
+    } on Object catch (error) {
+      // 引擎 start 失败时不会进入运行态；快照流保持/回到 stopped。
+      if (!mounted) return;
+      showBridgeError(context, s, error, receiver: true, stopping: running);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final bridge = context.read<HarmonicBusBridge>();
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    final running = snapshot.running;
+    final running = widget.snapshot.running;
+    final quality = _worstLinkQuality(bridge, widget.snapshot.sources);
     return Row(
       children: [
-        StatusBadge(
-          label: running ? s.statusRunning : s.statusStopped,
-          tone: running ? BadgeTone.ok : BadgeTone.neutral,
-        ),
-        const SizedBox(width: Dimens.sm),
         Expanded(
-          child: Text(
-            s.bufferTargetFmt.replaceFirst('{ms}', snapshot.jitterTargetMs.toStringAsFixed(0)),
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: Dimens.sm,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusBadge(
+                    label: running ? s.statusRunning : s.statusStopped,
+                    tone: running ? BadgeTone.ok : BadgeTone.neutral,
+                  ),
+                  if (running)
+                    StatusBadge(
+                      label: quality == null
+                          ? s.linkQualityWaiting
+                          : s.linkQualityFmt.replaceFirst('{q}', _qualityLabel(s, quality)),
+                      tone: _qualityTone(quality),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                s.bufferTargetFmt.replaceFirst(
+                  '{ms}',
+                  widget.snapshot.jitterTargetMs.toStringAsFixed(0),
+                ),
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
           ),
         ),
         const SizedBox(width: Dimens.sm),
         FilledButton.icon(
-          onPressed: () {
-            if (running) {
-              bridge.stopReceiver();
-            } else {
-              bridge.startReceiver(
-                deviceName: settings.deviceName,
-                jitterTier: settings.jitterTier,
-              );
-            }
-          },
-          icon: Icon(running ? Icons.stop : Icons.play_arrow),
+          onPressed: _busy ? null : () => _toggle(running: running),
+          icon: _busy
+              ? SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Theme.of(context).colorScheme.onPrimary,
+                  ),
+                )
+              : Icon(running ? Icons.stop : Icons.play_arrow),
           label: Text(running ? s.stopReceiver : s.startReceiver),
         ),
       ],
+    );
+  }
+
+  /// 多源时取最差一档（保守展示），空源返回 null。
+  LinkQuality? _worstLinkQuality(
+    HarmonicBusBridge bridge,
+    List<SourceSnapshot> sources,
+  ) {
+    LinkQuality? worst;
+    for (final source in sources) {
+      final quality = bridge.linkQuality(
+        rttMs: source.rttMs,
+        jitterMs: source.jitterMs,
+        lossPct: source.lossPct,
+      );
+      if (worst == null || quality.index > worst.index) worst = quality;
+    }
+    return worst;
+  }
+
+  String _qualityLabel(Strings s, LinkQuality quality) => switch (quality) {
+        LinkQuality.good => s.linkQualityGood,
+        LinkQuality.fair => s.linkQualityFair,
+        LinkQuality.poor => s.linkQualityPoor,
+      };
+
+  BadgeTone _qualityTone(LinkQuality? quality) => switch (quality) {
+        null => BadgeTone.neutral,
+        LinkQuality.good => BadgeTone.ok,
+        LinkQuality.fair => BadgeTone.warn,
+        LinkQuality.poor => BadgeTone.bad,
+      };
+}
+
+/// 默认输出为蓝牙时的延迟提醒。开页检查一次，每次启停（设备可能切换）
+/// 再检查一次；检测失败静默隐藏，绝不阻塞混音台。
+class _BluetoothWarning extends StatefulWidget {
+  const _BluetoothWarning({required this.running});
+
+  final bool running;
+
+  @override
+  State<_BluetoothWarning> createState() => _BluetoothWarningState();
+}
+
+class _BluetoothWarningState extends State<_BluetoothWarning> {
+  bool _visible = false;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BluetoothWarning oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.running != widget.running) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final request = ++_request;
+    final bridge = context.read<HarmonicBusBridge>();
+    try {
+      final bluetooth = await bridge.defaultOutputIsBluetooth();
+      if (!mounted || request != _request) return;
+      if (_visible != bluetooth) setState(() => _visible = bluetooth);
+    } on Object catch (error) {
+      debugPrint('ReceiverPage: defaultOutputIsBluetooth failed: $error');
+      if (mounted && request == _request && _visible) {
+        setState(() => _visible = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    final s = context.watch<SettingsController>().strings;
+    return Container(
+      width: double.infinity,
+      color: HbTone.warn.withValues(alpha: 0.12),
+      padding: const EdgeInsets.symmetric(
+        horizontal: Dimens.lg,
+        vertical: Dimens.sm,
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.bluetooth, size: 18, color: HbTone.warn),
+          const SizedBox(width: Dimens.sm),
+          Expanded(
+            child: Text(
+              s.bluetoothWarning,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: HbTone.warn),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -249,9 +414,11 @@ class _SourceCard extends StatelessWidget {
     return StatusBadge(label: '${s.latency} ${fmtMs(ms)}', tone: tone);
   }
 
+  /// 与顶部链路徽章同口径：阈值取自 `hb_bridge::api::quality::link_quality`
+  /// （loss 0.5 % / 2 % 分档），避免同一来源两个徽章结论相反。
   StatusBadge _lossBadge(Strings s) {
     final pct = source.lossPct;
-    final tone = pct < 0.5 ? BadgeTone.ok : pct < 3 ? BadgeTone.warn : BadgeTone.bad;
+    final tone = pct <= 0.5 ? BadgeTone.ok : pct <= 2 ? BadgeTone.warn : BadgeTone.bad;
     return StatusBadge(label: '${s.loss} ${fmtPct(pct)}', tone: tone);
   }
 

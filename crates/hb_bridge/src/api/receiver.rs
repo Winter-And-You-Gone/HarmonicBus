@@ -2,15 +2,58 @@
 //! (Drop is only the backstop). Snapshot streams push at 1 Hz; each listener
 //! runs on its own pusher thread.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 
 use crate::api::types::{ReceiverSnapshot, SourceSnapshot};
 use crate::frb_generated::{RustAutoOpaque, StreamSink};
 use crate::session;
+
+/// Process-wide jitter-target override (f32 bits; 0 = unset). Applied by
+/// the next [`ReceiverSession::start`]; see [`set_jitter_target_now`].
+static JITTER_TARGET_OVERRIDE: AtomicU32 = AtomicU32::new(0);
+
+/// Engine watermark limits (hb_core clamps to the same range).
+const JITTER_MIN_MS: f32 = 2.0;
+const JITTER_MAX_MS: f32 = 250.0;
+
+/// Set the jitter-buffer target used by the **next** receiver start.
+///
+/// `hb_core` fixes each `ReceiverRt`'s watermark at construction
+/// (`ReceiverEngine::new`), so a session that is already running keeps its
+/// current target; the value is stored and applied when the UI next calls
+/// [`ReceiverSession::start`]. This lets the settings page change the tier
+/// without restarting the application. Values are clamped to 2..=250 ms;
+/// non-finite input is rejected.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_jitter_target_now(jitter_ms: f32) -> Result<()> {
+    if !jitter_ms.is_finite() {
+        return Err(anyhow!("jitter target must be finite"));
+    }
+    JITTER_TARGET_OVERRIDE.store(
+        jitter_ms.clamp(JITTER_MIN_MS, JITTER_MAX_MS).to_bits(),
+        Ordering::SeqCst,
+    );
+    Ok(())
+}
+
+/// Current override, falling back to the caller's value.
+fn jitter_override(fallback: f32) -> f32 {
+    let bits = JITTER_TARGET_OVERRIDE.load(Ordering::SeqCst);
+    if bits == 0 {
+        fallback
+    } else {
+        f32::from_bits(bits)
+    }
+}
+
+/// Mark the override as applied (only after a successful start).
+fn clear_jitter_override() {
+    JITTER_TARGET_OVERRIDE.store(0, Ordering::SeqCst);
+}
 
 /// 接收端会话：绑定 TCP 控制 + UDP 音频（mDNS 广播），混音播放走本机默认
 /// 输出设备（音频数据不过桥）。
@@ -22,8 +65,13 @@ impl ReceiverSession {
     /// open the default output device. Fails synchronously on bind/device
     /// errors.
     pub fn start(name: String, jitter_ms: f32) -> Result<ReceiverSession> {
+        if !jitter_ms.is_finite() {
+            return Err(anyhow!("jitter target must be finite"));
+        }
+        let jitter_ms = jitter_override(jitter_ms).clamp(JITTER_MIN_MS, JITTER_MAX_MS);
         let core =
             session::ReceiverCore::start(session::ReceiverOptions::production(name, jitter_ms))?;
+        clear_jitter_override();
         Ok(Self(RustAutoOpaque::new(core)))
     }
 
@@ -75,5 +123,32 @@ impl ReceiverSession {
                 }
             })?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    // The override is process-wide; serialize the test that mutates it.
+    static JITTER_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn jitter_override_clamps_and_is_cleared_after_start() {
+        let _guard = JITTER_TEST_LOCK.lock().unwrap();
+        set_jitter_target_now(500.0).unwrap();
+        assert_eq!(jitter_override(15.0), 250.0);
+        // Not consumed by a mere peek: a failed start can retry with it.
+        assert_eq!(jitter_override(15.0), 250.0);
+        clear_jitter_override();
+        assert_eq!(jitter_override(15.0), 15.0);
+
+        set_jitter_target_now(0.0).unwrap();
+        assert_eq!(jitter_override(40.0), 2.0);
+        clear_jitter_override();
+
+        assert!(set_jitter_target_now(f32::NAN).is_err());
+        assert_eq!(jitter_override(40.0), 40.0);
     }
 }

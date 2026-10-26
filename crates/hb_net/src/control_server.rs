@@ -257,6 +257,38 @@ impl ServerShared {
         }
     }
 
+    /// Drop this connection's `Arc<TcpStream>` from the shutdown set. Called
+    /// by the connection thread on exit so a long-lived receiver does not
+    /// retain one socket handle per reconnect until shutdown.
+    fn remove_stream(&self, stream: &Arc<TcpStream>) {
+        self.streams
+            .lock()
+            .unwrap()
+            .retain(|s| !Arc::ptr_eq(s, stream));
+    }
+
+    /// Join connection threads that already exited and drop their handles.
+    /// Without this, one `JoinHandle` per accepted connection accumulates for
+    /// the whole process lifetime (a flaky sender reconnecting for hours).
+    fn reap_finished_threads(&self) {
+        let finished: Vec<JoinHandle<()>> = {
+            let mut threads = self.threads.lock().unwrap();
+            let mut finished = Vec::new();
+            let mut i = 0;
+            while i < threads.len() {
+                if threads[i].is_finished() {
+                    finished.push(threads.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+            finished
+        };
+        for h in finished {
+            let _ = h.join();
+        }
+    }
+
     /// Reader thread for one connection: handshake, then message loop with
     /// keepalive tracking. Exits when the connection dies, times out, or the
     /// server shuts down.
@@ -441,8 +473,25 @@ impl ServerShared {
                     name,
                 });
             }
+            // Bounded bookkeeping for a long-lived receiver: reconnecting
+            // senders must not grow the stream/thread lists without bound.
+            self.reap_finished_threads();
             thread::sleep(tick);
         }
+    }
+}
+
+/// RAII cleanup for one accepted connection: removes its socket from the
+/// shutdown set on normal return *and* on unwind, so even a panicking reader
+/// cannot leak one handle per reconnect.
+struct ConnectionGuard {
+    shared: Arc<ServerShared>,
+    stream: Arc<TcpStream>,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.shared.remove_stream(&self.stream);
     }
 }
 
@@ -492,8 +541,13 @@ impl ControlServer {
                             let stream = Arc::new(stream);
                             shared.streams.lock().unwrap().push(Arc::clone(&stream));
                             let shared2 = Arc::clone(&shared);
-                            let handle =
-                                thread::spawn(move || shared2.run_connection(stream, peer));
+                            let handle = thread::spawn(move || {
+                                let _guard = ConnectionGuard {
+                                    shared: Arc::clone(&shared2),
+                                    stream: Arc::clone(&stream),
+                                };
+                                shared2.run_connection(stream, peer);
+                            });
                             shared.threads.lock().unwrap().push(handle);
                         }
                         Err(_) => thread::sleep(tick), // WouldBlock 或瞬时错误：下个 tick 重试
@@ -608,5 +662,89 @@ impl ControlServer {
 impl Drop for ControlServer {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::Instant;
+
+    /// A sender that reconnects for hours must not grow the server's socket
+    /// and thread bookkeeping without bound, and the control port must be
+    /// immediately rebindable after shutdown (UI stop → start).
+    #[test]
+    fn reconnect_storm_reaps_streams_threads_and_grace_slots() {
+        let cfg = ServerConfig {
+            tick: Duration::from_millis(5),
+            grace: Duration::from_millis(50),
+            ..ServerConfig::default()
+        };
+        let server = ControlServer::bind(SocketAddr::from(([127, 0, 0, 1], 0)), 46001, cfg)
+            .expect("bind ephemeral control port");
+        let addr = server.local_addr();
+
+        for i in 0..30 {
+            let mut c = TcpStream::connect(addr).expect("connect");
+            let hello = frame_control_msg(&ControlMsg::Hello {
+                name: format!("storm-{i}"),
+                proto: PROTO_VERSION,
+            })
+            .unwrap();
+            c.write_all(&hello).unwrap();
+            let mut fr = FrameReader::new();
+            let msg = fr
+                .read_frame(&c, Duration::from_secs(2))
+                .expect("read welcome");
+            assert!(
+                matches!(msg, Some(ControlMsg::Welcome { .. })),
+                "cycle {i}: expected welcome, got {msg:?}"
+            );
+            drop(c);
+            let _ = server.poll_events();
+
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let (streams, threads) = {
+                    let s = server.shared.streams.lock().unwrap().len();
+                    let t = server.shared.threads.lock().unwrap().len();
+                    (s, t)
+                };
+                if streams == 0 && threads == 0 {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "cycle {i}: connection bookkeeping not reaped (streams={streams}, threads={threads})"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        // Grace slots must be released by housekeeping, not linger forever.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let empty = server
+                .shared
+                .registry
+                .lock()
+                .unwrap()
+                .slots
+                .iter()
+                .all(Option::is_none);
+            if empty {
+                break;
+            }
+            assert!(Instant::now() < deadline, "grace slots were never released");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = server.poll_events();
+
+        server.shutdown();
+        drop(server);
+        let reborn = ControlServer::bind(addr, 46001, ServerConfig::default())
+            .expect("control port must be rebindable immediately after shutdown");
+        reborn.shutdown();
     }
 }

@@ -10,7 +10,6 @@ class Strings {
     required this.roleReceive,
     required this.roleCaptureDesc,
     required this.roleReceiveDesc,
-    required this.roleReceiveLocked,
     required this.settings,
     required this.mixerTitle,
     required this.startReceiver,
@@ -32,6 +31,7 @@ class Strings {
     required this.unmute,
     required this.senderTitle,
     required this.targetHost,
+    required this.noDiscoveredHosts,
     required this.hostManual,
     required this.hostManualHint,
     required this.startSending,
@@ -53,7 +53,31 @@ class Strings {
     required this.language,
     required this.autoStart,
     required this.autoStartHint,
+    required this.autoSaveHint,
     required this.versionFooter,
+    required this.linkQualityFmt,
+    required this.linkQualityGood,
+    required this.linkQualityFair,
+    required this.linkQualityPoor,
+    required this.linkQualityWaiting,
+    required this.bluetoothWarning,
+    required this.errControlPortBusy,
+    required this.errAudioPortBusy,
+    required this.errNoOutputDevice,
+    required this.errAudioFormat,
+    required this.errSenderHost,
+    required this.errCapture,
+    required this.errUnsupported,
+    required this.errStartFailedFmt,
+    required this.errStopFailedFmt,
+    required this.errorDetails,
+    required this.errorDetailsTitle,
+    required this.initErrorTitle,
+    required this.initErrorLead,
+    required this.initErrorHint,
+    required this.close,
+    required this.trayShow,
+    required this.trayQuit,
   });
 
   final String roleSelectTitle;
@@ -62,8 +86,6 @@ class Strings {
   final String roleCaptureDesc;
   final String roleReceiveDesc;
 
-  /// 平台能力开关：安卓上接收端角色置灰时的说明（第 3 期仅开放采集端）。
-  final String roleReceiveLocked;
   final String settings;
   final String mixerTitle;
   final String startReceiver;
@@ -95,6 +117,9 @@ class Strings {
   final String unmute;
   final String senderTitle;
   final String targetHost;
+
+  /// 目标主机列表的空态说明（mDNS 发现未接线，第 6 期排期）。
+  final String noDiscoveredHosts;
   final String hostManual;
   final String hostManualHint;
   final String startSending;
@@ -116,7 +141,46 @@ class Strings {
   final String language;
   final String autoStart;
   final String autoStartHint;
+
+  /// 设置自动持久化提示。
+  final String autoSaveHint;
   final String versionFooter;
+
+  /// '{q}' 为链路质量（好/中/差）。
+  final String linkQualityFmt;
+  final String linkQualityGood;
+  final String linkQualityFair;
+  final String linkQualityPoor;
+  final String linkQualityWaiting;
+
+  /// 接收端默认输出为蓝牙时的延迟黄条。
+  final String bluetoothWarning;
+
+  final String errControlPortBusy;
+  final String errAudioPortBusy;
+  final String errNoOutputDevice;
+  final String errAudioFormat;
+  final String errSenderHost;
+  final String errCapture;
+  final String errUnsupported;
+
+  /// '{detail}' 为底层错误首行。
+  final String errStartFailedFmt;
+  final String errStopFailedFmt;
+
+  /// SnackBar 操作按钮（查看底层错误）。
+  final String errorDetails;
+  final String errorDetailsTitle;
+
+  /// 原生桥加载失败界面（设置尚未载入时按持久化语言选择）。
+  final String initErrorTitle;
+  final String initErrorLead;
+  final String initErrorHint;
+  final String close;
+
+  /// 托盘菜单。
+  final String trayShow;
+  final String trayQuit;
 
   static const Strings zh = Strings(
     roleSelectTitle: '选择角色',
@@ -124,7 +188,6 @@ class Strings {
     roleReceive: '接收端',
     roleCaptureDesc: '采集本机系统声音，发送给接收端混音播放',
     roleReceiveDesc: '接收多路采集端声音，混音后本机播放',
-    roleReceiveLocked: '下期开放',
     settings: '设置',
     mixerTitle: '接收端 · 混音台',
     startReceiver: '启动接收',
@@ -146,6 +209,7 @@ class Strings {
     unmute: '取消静音',
     senderTitle: '采集端 · 发送',
     targetHost: '目标主机',
+    noDiscoveredHosts: '自动发现接收端将在后续版本提供，请先手动输入接收端 IP',
     hostManual: '手动输入',
     hostManualHint: '接收端 IP，如 192.168.1.20',
     startSending: '开始发送',
@@ -163,11 +227,36 @@ class Strings {
     jitterPreset: '抖动缓冲档位',
     wired: '有线',
     wifi: 'Wi-Fi',
-    presetHint: '有线目标 15 ms / Wi-Fi 40 ms，随接收端启动生效',
+    presetHint: '有线目标 15 ms / Wi-Fi 40 ms；切换立即写入引擎，运行中的会话沿用启动时水位',
     language: '语言 / Language',
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
-    versionFooter: 'HarmonicBus v0.3.0-dev（当前由 MockBridge 驱动）',
+    autoSaveHint: '设置会即时保存，无需手动确认',
+    versionFooter: 'HarmonicBus v1.0.0',
+    linkQualityFmt: '链路 {q}',
+    linkQualityGood: '好',
+    linkQualityFair: '中',
+    linkQualityPoor: '差',
+    linkQualityWaiting: '链路 —',
+    bluetoothWarning:
+        '当前默认输出是蓝牙设备，无线音频会额外增加 100 ms 以上的延迟；建议接收端改用有线或 5 GHz Wi-Fi 音箱。',
+    errControlPortBusy: '控制端口 46000 已被占用，请关闭占用该端口的程序后重试。',
+    errAudioPortBusy: '音频端口 46001 已被占用，请关闭占用该端口的程序后重试。',
+    errNoOutputDevice: '未找到可用的音频输出设备，请检查系统默认播放设备后重试。',
+    errAudioFormat: '当前音频输出格式不受支持（需要 48 kHz 立体声 f32，或可转换的 s16 格式），请更换输出设备或系统输出格式。',
+    errSenderHost: '无法解析目标主机地址，请检查 IP 是否正确（例如 192.168.1.20）。',
+    errCapture: '无法采集系统声音，请检查默认播放设备是否可用。',
+    errUnsupported: '当前平台不支持该操作。',
+    errStartFailedFmt: '启动失败：{detail}',
+    errStopFailedFmt: '停止失败：{detail}',
+    errorDetails: '详情',
+    errorDetailsTitle: '错误详情',
+    initErrorTitle: 'HarmonicBus 启动失败',
+    initErrorLead: '核心会话组件（hb_bridge 动态库）未找到或无法加载。',
+    initErrorHint: '请先在仓库根目录构建 Rust 动态库，然后重新启动本程序。详见仓库 README。',
+    close: '关闭',
+    trayShow: '显示主窗口',
+    trayQuit: '退出',
   );
 
   static const Strings en = Strings(
@@ -176,7 +265,6 @@ class Strings {
     roleReceive: 'Receive',
     roleCaptureDesc: 'Capture system audio on this device and stream it to the receiver',
     roleReceiveDesc: 'Receive multiple capture streams, mix and play them locally',
-    roleReceiveLocked: 'Next release',
     settings: 'Settings',
     mixerTitle: 'Receive · Mixer',
     startReceiver: 'Start receiving',
@@ -199,6 +287,8 @@ class Strings {
     unmute: 'Unmute',
     senderTitle: 'Capture · Send',
     targetHost: 'Target host',
+    noDiscoveredHosts:
+        'Auto-discovery of receivers arrives in a later release — enter the receiver IP manually for now',
     hostManual: 'Enter manually',
     hostManualHint: 'Receiver IP, e.g. 192.168.1.20',
     startSending: 'Start sending',
@@ -216,11 +306,45 @@ class Strings {
     jitterPreset: 'Jitter buffer preset',
     wired: 'Wired',
     wifi: 'Wi-Fi',
-    presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms; applied when the receiver starts',
+    presetHint:
+        'Wired targets 15 ms, Wi-Fi 40 ms; changes are written to the engine immediately, a running session keeps its starting watermark',
     language: 'Language / 语言',
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
-    versionFooter: 'HarmonicBus v0.3.0-dev (UI driven by MockBridge)',
+    autoSaveHint: 'Settings are saved as soon as you change them',
+    versionFooter: 'HarmonicBus v1.0.0',
+    linkQualityFmt: 'Link {q}',
+    linkQualityGood: 'good',
+    linkQualityFair: 'fair',
+    linkQualityPoor: 'poor',
+    linkQualityWaiting: 'Link —',
+    bluetoothWarning:
+        'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
+    errControlPortBusy:
+        'Control port 46000 is already in use. Close the program using it and try again.',
+    errAudioPortBusy:
+        'Audio port 46001 is already in use. Close the program using it and try again.',
+    errNoOutputDevice:
+        'No usable audio output device was found. Check the system default playback device and try again.',
+    errAudioFormat:
+        'The current audio output format is not supported (48 kHz stereo f32, or a convertible s16 format is required). Change the output device or the system output format.',
+    errSenderHost:
+        'Could not resolve the target host. Check the IP address (for example 192.168.1.20).',
+    errCapture:
+        'Could not capture system audio. Check that the default playback device is available.',
+    errUnsupported: 'This operation is not supported on the current platform.',
+    errStartFailedFmt: 'Failed to start: {detail}',
+    errStopFailedFmt: 'Failed to stop: {detail}',
+    errorDetails: 'Details',
+    errorDetailsTitle: 'Error details',
+    initErrorTitle: 'HarmonicBus failed to start',
+    initErrorLead:
+        'The core session library (the hb_bridge native library) is missing or failed to load.',
+    initErrorHint:
+        'Build the Rust library from the repository root first, then restart the app. See the README for details.',
+    close: 'Close',
+    trayShow: 'Show main window',
+    trayQuit: 'Quit',
   );
 
   static Strings of(AppLocale locale) => locale == AppLocale.zh ? zh : en;

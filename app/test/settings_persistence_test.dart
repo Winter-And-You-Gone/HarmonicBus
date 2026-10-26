@@ -1,0 +1,192 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harmonic_bus/main.dart';
+import 'package:harmonic_bus/src/bridge/api.dart';
+import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/l10n/strings.dart';
+import 'package:harmonic_bus/src/settings/settings_controller.dart';
+import 'package:harmonic_bus/src/settings/settings_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 设置持久化：控制器读写、设置页落盘、角色记忆与抖动档即时写入。
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('设备名/抖动档/语言/角色跨控制器恢复', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final first = SettingsController(bridge: bridge);
+    addTearDown(first.dispose);
+    await first.load();
+    expect(first.deviceName, SettingsController.defaultDeviceName);
+    expect(first.jitterTier, JitterTier.wifi);
+    expect(first.locale, AppLocale.zh);
+    expect(first.lastRole, isNull);
+
+    first.deviceName = '客厅电脑';
+    first.jitterTier = JitterTier.wired;
+    first.locale = AppLocale.en;
+    first.lastRole = AppRole.receive;
+    await first.flush();
+
+    final second = SettingsController(bridge: bridge);
+    addTearDown(second.dispose);
+    await second.load();
+    expect(second.deviceName, '客厅电脑');
+    expect(second.effectiveDeviceName, '客厅电脑');
+    expect(second.jitterTier, JitterTier.wired);
+    expect(second.locale, AppLocale.en);
+    expect(second.strings.mixerTitle, 'Receive · Mixer');
+    expect(second.lastRole, AppRole.receive);
+  });
+
+  testWidgets('设备名清空时桥调用回退默认名', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final controller = SettingsController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.load();
+    controller.deviceName = '   ';
+    expect(controller.effectiveDeviceName, SettingsController.defaultDeviceName);
+  });
+
+  test('启动失败界面语言：直接读持久化 locale（不依赖桥）', () async {
+    SharedPreferences.setMockInitialValues({'settings.locale': 'en'});
+    final data = await const SettingsStore().load();
+    expect(data.locale, AppLocale.en);
+
+    SharedPreferences.setMockInitialValues({});
+    final empty = await const SettingsStore().load();
+    expect(empty.locale, isNull); // main 回退中文
+  });
+
+  testWidgets('设置页修改后落盘，重启控制器可恢复', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextFormField), '书房 PC');
+    await tester.tap(find.text('有线 · 15 ms'));
+    await tester.pump();
+    await tester.tap(find.text('English'));
+    await tester.pump();
+    await settings.flush();
+
+    final restored = SettingsController(bridge: bridge);
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.deviceName, '书房 PC');
+    expect(restored.jitterTier, JitterTier.wired);
+    expect(restored.locale, AppLocale.en);
+    expect(restored.lastRole, isNull);
+  });
+
+  testWidgets('抖动档切换立即写入桥：下一次启动采用新目标水位', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+
+    final events = <ReceiverSnapshot>[];
+    final sub = bridge.receiverSnapshotStream.listen(events.add);
+    addTearDown(sub.cancel);
+
+    settings.jitterTier = JitterTier.wired;
+    // 故意把档位参数写成 wifi：桥侧的一次性覆盖应优先（对齐 Rust 语义）。
+    await bridge.startReceiver(deviceName: '测试机', jitterTier: JitterTier.wifi);
+    await tester.pump();
+    expect(events.last.jitterTargetMs, JitterTier.wired.targetMs);
+
+    await bridge.stopReceiver();
+    await tester.pump();
+  });
+
+  testWidgets('设置页切有线档后启动接收，顶部目标水位立即显示 15 ms', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('有线 · 15 ms'));
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+    // 未启动时顶部目标水位也应跟随设置档位（不必等下一次启动）。
+    expect(find.text('目标水位 15 ms'), findsOneWidget);
+    await tester.tap(find.text('启动接收'));
+    await tester.pump();
+    expect(find.text('目标水位 15 ms'), findsOneWidget);
+    await tester.tap(find.text('停止接收'));
+    await tester.pump();
+  });
+
+  testWidgets('运行中切档：会话保持当前水位，停止后显示下一次启动的新档', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('启动接收'));
+    await tester.pump();
+    expect(find.text('目标水位 40 ms'), findsOneWidget); // 默认 Wi-Fi 档
+
+    // 运行中切到有线档：hb_core 构造期固定水位，会话应保持 40 ms。
+    settings.jitterTier = JitterTier.wired;
+    await tester.pump();
+    expect(find.text('目标水位 40 ms'), findsOneWidget);
+    expect(find.text('目标水位 15 ms'), findsNothing);
+
+    // 停止后回到「下一次启动将采用」的档位，而不是陈旧的 40 ms。
+    await tester.tap(find.text('停止接收'));
+    await tester.pump();
+    expect(find.text('目标水位 15 ms'), findsOneWidget);
+  });
+
+  testWidgets('上次角色持久化：重启直达接收端页且可返回首页', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final first = SettingsController(bridge: bridge);
+    addTearDown(first.dispose);
+    await first.load();
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: first));
+
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+    expect(find.text('接收端 · 混音台'), findsOneWidget);
+    await first.flush();
+
+    final restarted = SettingsController(bridge: bridge);
+    addTearDown(restarted.dispose);
+    await restarted.load();
+    expect(restarted.lastRole, AppRole.receive);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: restarted));
+    await tester.pumpAndSettle();
+    expect(find.text('接收端 · 混音台'), findsOneWidget);
+    // 初始路由 '/receiver' 会在栈底垫上首页，返回键仍可回角色选择。
+    expect(find.byType(BackButton), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('选择角色'), findsOneWidget);
+  });
+}

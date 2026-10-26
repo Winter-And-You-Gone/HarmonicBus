@@ -1,5 +1,5 @@
-//! `hb_host selftest`: the automated end-to-end gate (no audio devices), plus
-//! the `--live` real-device latency bench.
+//! `hb_host selftest`: the automated end-to-end gate (no audio devices), the
+//! multi-source long-run soak, and the `--live` real-device latency bench.
 //!
 //! # Gate (`selftest`, exit code non-zero on any failed assertion)
 //!
@@ -24,6 +24,16 @@
 //! d) every steady-state `mix_into` allocates nothing (per-thread counting
 //!    allocator delta == 0 — the docs/ffi.md RT discipline check).
 //!
+//! # Soak (`selftest --soak --sources N --minutes M`, phase-5 gate)
+//!
+//! `N` (1..=8) independent fake-clock senders stream into one receiver engine
+//! over real 127.0.0.1 UDP while a pull thread consumes at the production
+//! cadence. Every second the command samples the Windows working set and the
+//! process-wide allocation counter; at the end it prints and asserts the
+//! memory and allocation-rate trends, the per-source underrun budget and a
+//! zero-panic count. `--minutes` takes the overnight 8-hour run
+//! (`--minutes 480`, docs/manual-test-checklist.md M-16).
+//!
 //! # Live (`selftest --live`, manual aid, never asserts)
 //!
 //! Same shapes with real devices: loopback capture → engine → default output
@@ -33,12 +43,14 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use hb_core::engine::{ReceiverEngine, SenderEngine};
+use hb_core::engine::{ReceiverEngine, ReceiverRt, SenderEngine};
 use hb_core::packet::{FLAG_PROBE, PacketHeader};
-use hb_core::types::{EngineConfig, EngineEvent, MAX_SOURCES, SourceStats, WIRED_TARGET_MS};
+use hb_core::types::{
+    EngineConfig, EngineEvent, MAX_SOURCES, SourceStats, WIFI_TARGET_MS, WIRED_TARGET_MS,
+};
 use hb_net::{AudioSocket, StreamFilter};
 
 use crate::pace::Pacer;
@@ -468,6 +480,752 @@ pub fn run_gate(quick: bool) -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Multi-source soak (`selftest --soak --sources N --minutes M`)
+// ---------------------------------------------------------------------------
+
+/// Stream-id base for soak sources (distinct from the gate's id).
+const SOAK_STREAM_BASE: u32 = 0x5000;
+/// Soak jitter target: WiFi tier (40 ms). The soak validates long-run
+/// stability, not the wired latency budget; a 40 ms watermark absorbs the
+/// coarse-timer catch-up bursts of the harness.
+const SOAK_TARGET_MS: f32 = WIFI_TARGET_MS;
+/// Production engine period emulated by both the sender and pull loops.
+const SOAK_TICK_NS: u64 = 10_000_000;
+/// Max periods produced/consumed in one wakeup after a late sleep. Beyond
+/// this the harness reports a pacing gap and drops the missed virtual time
+/// instead of flooding the receiver.
+const SOAK_MAX_CATCH_UP: u64 = 50;
+/// Startup allowance per source (activation + PI settling).
+const SOAK_STARTUP_UNDERRUNS: u64 = 10;
+/// Steady-state underrun budget per source per minute.
+const SOAK_UNDERRUNS_PER_MINUTE: u64 = 2;
+/// Working-set growth bound from the post-warmup baseline.
+const SOAK_MAX_WS_GROWTH_BYTES: u64 = 64 * 1024 * 1024;
+/// Working-set regression slope bound (bytes per minute).
+const SOAK_MAX_WS_SLOPE_BYTES_PER_MIN: f64 = 2.0 * 1024.0 * 1024.0;
+/// The allocation rate in the last quarter may not exceed this multiple of
+/// the first quarter (plus a small absolute allowance for sampler noise).
+const SOAK_MAX_ALLOC_RATE_RATIO: f64 = 2.0;
+/// Absolute allowance for the allocation-rate comparison (events/s).
+const SOAK_ALLOC_RATE_SLACK: f64 = 100.0;
+
+#[derive(Default)]
+struct SoakSenderOutcome {
+    stream_id: u32,
+    chunks: u64,
+    packets: u64,
+    send_errors: u64,
+    gap_wakeups: u64,
+}
+
+#[derive(Default)]
+struct SoakPullOutcome {
+    pulls: u64,
+    gap_wakeups: u64,
+    peak_rms: f32,
+}
+
+struct SoakSample {
+    t_ns: u64,
+    working_set: u64,
+    allocs: u64,
+    underruns: u64,
+}
+
+/// Engine-thread bookkeeping shared with the orchestrator.
+struct SoakEngineShared {
+    last_stats: Arc<Mutex<Vec<SourceStats>>>,
+    underrun_bursts: Arc<AtomicU64>,
+    exited_early: Arc<AtomicBool>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+/// Long-running, device-free soak: `sources` independent fake-clock senders
+/// stream through real 127.0.0.1 UDP into one receiver engine whose RT side
+/// is pulled at the production 10 ms cadence.
+///
+/// Assertions (any failure makes the command exit non-zero):
+/// * no thread panics, and no worker exits before the stop flag;
+/// * every source produced at least 80% of the expected real-time chunk
+///   count and sent without socket errors;
+/// * every source joined the engine, has buffered audio, non-silent level,
+///   and at most `10 + 2 × minutes` underruns;
+/// * working set after warm-up grew by at most 64 MiB and its linear
+///   regression slope is at most 2 MiB/min;
+/// * the allocation-event rate in the last quarter is at most 2× the first
+///   quarter (plus 100 events/s slack).
+///
+/// Memory (Windows working set) and the process-wide allocation counter are
+/// sampled once per second and summarised at the end.
+pub fn run_soak(sources: usize, minutes: u64) -> Result<(), String> {
+    if sources == 0 || sources > MAX_SOURCES {
+        return Err(format!(
+            "--sources must be 1..={MAX_SOURCES}, got {sources}"
+        ));
+    }
+    if minutes == 0 {
+        return Err("--minutes must be >= 1".into());
+    }
+    let total_secs = minutes
+        .checked_mul(60)
+        .ok_or_else(|| format!("--minutes {minutes} overflows"))?;
+    let total = Duration::from_secs(total_secs);
+    let warmup_secs = (total_secs / 10).clamp(10, 60).min(total_secs);
+    let warmup = Duration::from_secs(warmup_secs);
+    let progress_every = Duration::from_secs((total_secs / 20).clamp(10, 300));
+
+    // Count every panic (worker or main) while the soak runs. The hook is
+    // intentionally not restored: the soak subcommand owns the process tail.
+    let panics = Arc::new(AtomicUsize::new(0));
+    {
+        let panics = Arc::clone(&panics);
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            panics.fetch_add(1, Ordering::SeqCst);
+            previous(info);
+        }));
+    }
+
+    let rx_sock = Arc::new(
+        AudioSocket::bind_addr("127.0.0.1:0").map_err(|e| format!("bind soak rx socket: {e}"))?,
+    );
+    let rx_addr = rx_sock
+        .local_addr()
+        .map_err(|e| format!("soak rx local addr: {e}"))?;
+    let filter = Arc::new(StreamFilter::new());
+    for i in 0..sources {
+        filter.insert(SOAK_STREAM_BASE + i as u32);
+    }
+
+    let (engine, rt) = ReceiverEngine::new(EngineConfig {
+        device_name: "soak".into(),
+        jitter_target_ms: SOAK_TARGET_MS,
+        max_sources: MAX_SOURCES,
+    });
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let last_stats = Arc::new(Mutex::new(Vec::<SourceStats>::new()));
+    let underrun_bursts = Arc::new(AtomicU64::new(0));
+    let engine_exited_early = Arc::new(AtomicBool::new(false));
+    let engine_error = Arc::new(Mutex::new(None::<String>));
+
+    let engine_handle = {
+        let rx_sock = Arc::clone(&rx_sock);
+        let filter = Arc::clone(&filter);
+        let stop = Arc::clone(&stop);
+        let shared = SoakEngineShared {
+            last_stats: Arc::clone(&last_stats),
+            underrun_bursts: Arc::clone(&underrun_bursts),
+            exited_early: Arc::clone(&engine_exited_early),
+            error: Arc::clone(&engine_error),
+        };
+        std::thread::Builder::new()
+            .name("hb-soak-engine".into())
+            .spawn(move || {
+                soak_engine(rx_sock, filter, engine, stop, shared);
+            })
+            .map_err(|e| format!("spawn soak engine thread: {e}"))?
+    };
+
+    let pull_handle = {
+        let stop_for_thread = Arc::clone(&stop);
+        match std::thread::Builder::new()
+            .name("hb-soak-pull".into())
+            .spawn(move || soak_pull(rt, stop_for_thread))
+        {
+            Ok(h) => h,
+            Err(e) => {
+                stop.store(true, Ordering::SeqCst);
+                rx_sock.stop();
+                let _ = engine_handle.join();
+                return Err(format!("spawn soak pull thread: {e}"));
+            }
+        }
+    };
+
+    let mut sender_handles = Vec::with_capacity(sources);
+    for i in 0..sources {
+        let stop_for_thread = Arc::clone(&stop);
+        let spawned = std::thread::Builder::new()
+            .name(format!("hb-soak-src-{i}"))
+            .spawn(move || soak_sender(i, rx_addr, stop_for_thread));
+        match spawned {
+            Ok(h) => sender_handles.push(h),
+            Err(e) => {
+                stop.store(true, Ordering::SeqCst);
+                rx_sock.stop();
+                let _ = pull_handle.join();
+                let _ = engine_handle.join();
+                for h in sender_handles {
+                    let _ = h.join();
+                }
+                return Err(format!("spawn soak source {i}: {e}"));
+            }
+        }
+    }
+
+    let run_start = Instant::now();
+    let mut samples: Vec<SoakSample> = Vec::with_capacity(total_secs as usize + 2);
+    let mut next_sample = run_start + Duration::from_secs(1);
+    let mut last_progress = run_start;
+    loop {
+        let now = Instant::now();
+        if now >= run_start + total {
+            break;
+        }
+        soak_sleep_until(next_sample.min(run_start + total));
+        let now = Instant::now();
+        if now >= run_start + total {
+            break;
+        }
+        let stats = last_stats.lock().unwrap().clone();
+        let underruns = stats.iter().map(|s| s.underruns).sum();
+        samples.push(SoakSample {
+            t_ns: now.duration_since(run_start).as_nanos() as u64,
+            working_set: working_set_bytes().unwrap_or(0),
+            allocs: crate::alloc_counter::TOTAL_ALLOCS.load(Ordering::Relaxed),
+            underruns,
+        });
+        if now.duration_since(last_progress) >= progress_every {
+            last_progress = now;
+            let ws = working_set_bytes()
+                .map(|b| format!("{:.1} MiB", b as f64 / (1024.0 * 1024.0)))
+                .unwrap_or_else(|| "n/a".into());
+            eprintln!(
+                "[soak] t={:.0}s ws={ws} allocs={} underruns={underruns}",
+                now.duration_since(run_start).as_secs_f64(),
+                crate::alloc_counter::TOTAL_ALLOCS.load(Ordering::Relaxed)
+            );
+        }
+        next_sample += Duration::from_secs(1);
+    }
+    let run_elapsed = run_start.elapsed();
+
+    stop.store(true, Ordering::SeqCst);
+    rx_sock.stop();
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut sender_outcomes: Vec<SoakSenderOutcome> = Vec::with_capacity(sources);
+    for (i, h) in sender_handles.into_iter().enumerate() {
+        match h.join() {
+            Ok(v) => sender_outcomes.push(v),
+            Err(_) => failures.push(format!("soak source {i} thread panicked")),
+        }
+    }
+    let pull_outcome = match pull_handle.join() {
+        Ok(v) => v,
+        Err(_) => {
+            failures.push("soak pull thread panicked".into());
+            SoakPullOutcome::default()
+        }
+    };
+    if engine_handle.join().is_err() {
+        failures.push("soak engine thread panicked".into());
+    }
+
+    let final_stats = last_stats.lock().unwrap().clone();
+    let final_underrun_bursts = underrun_bursts.load(Ordering::Relaxed);
+    let exited_early = engine_exited_early.load(Ordering::SeqCst);
+    let engine_error = engine_error.lock().unwrap().clone();
+    let panic_count = panics.load(Ordering::SeqCst);
+
+    eprintln!(
+        "[soak] sources={sources} minutes={minutes} target={SOAK_TARGET_MS} ms; ran {:.1}s (warm-up {warmup_secs}s)",
+        run_elapsed.as_secs_f64()
+    );
+
+    // ---- throughput: the harness must have sustained real time ----
+    let expected_chunks = total_secs * 100; // 480 frames per 10 ms tick
+    let min_expected = expected_chunks * 4 / 5;
+    if sender_outcomes.len() != sources {
+        failures.push(format!(
+            "only {}/{} source threads returned an outcome",
+            sender_outcomes.len(),
+            sources
+        ));
+    }
+    let mut min_chunks = u64::MAX;
+    let mut max_chunks = 0u64;
+    let mut min_packets = u64::MAX;
+    let mut total_send_errors = 0u64;
+    let mut total_gap_wakeups = 0u64;
+    for o in &sender_outcomes {
+        min_chunks = min_chunks.min(o.chunks);
+        max_chunks = max_chunks.max(o.chunks);
+        min_packets = min_packets.min(o.packets);
+        total_send_errors += o.send_errors;
+        total_gap_wakeups += o.gap_wakeups;
+        if o.chunks < min_expected {
+            failures.push(format!(
+                "source {} produced {} chunks, expected at least {min_expected}",
+                o.stream_id, o.chunks
+            ));
+        }
+        if o.packets != o.chunks * 4 {
+            failures.push(format!(
+                "source {} produced {} packets for {} chunks (expected 4 per chunk)",
+                o.stream_id, o.packets, o.chunks
+            ));
+        }
+        if o.send_errors != 0 {
+            failures.push(format!(
+                "source {} had {} UDP send errors",
+                o.stream_id, o.send_errors
+            ));
+        }
+    }
+    if sender_outcomes.is_empty() {
+        min_chunks = 0;
+        min_packets = 0;
+    }
+    eprintln!(
+        "[soak] send: chunks/source {min_chunks}..{max_chunks} (expected >= {min_expected}), packets/source min {min_packets}, send errors {total_send_errors}, pacing gap wakeups {total_gap_wakeups}"
+    );
+    if pull_outcome.pulls < min_expected {
+        failures.push(format!(
+            "pull thread ran {} periods, expected at least {min_expected}",
+            pull_outcome.pulls
+        ));
+    }
+    eprintln!(
+        "[soak] pull: {} periods (expected >= {min_expected}), pacing gap wakeups {}, peak output RMS {:.4}",
+        pull_outcome.pulls, pull_outcome.gap_wakeups, pull_outcome.peak_rms
+    );
+    if pull_outcome.peak_rms <= 0.0 {
+        failures.push("mixed output was silent for the whole soak".into());
+    }
+
+    // ---- per-source engine state + underrun budget ----
+    let underrun_limit = SOAK_STARTUP_UNDERRUNS + SOAK_UNDERRUNS_PER_MINUTE * minutes;
+    let mut seen = vec![false; sources];
+    let mut max_underruns = 0u64;
+    for st in &final_stats {
+        let idx = st.stream_id.wrapping_sub(SOAK_STREAM_BASE) as usize;
+        if idx < sources {
+            seen[idx] = true;
+        } else {
+            failures.push(format!("unexpected source id {} in stats", st.stream_id));
+        }
+        max_underruns = max_underruns.max(st.underruns);
+        if st.buffered_ms <= 0.0 {
+            failures.push(format!(
+                "source {} has no buffered audio ({} ms)",
+                st.stream_id, st.buffered_ms
+            ));
+        }
+        if st.level_dbfs <= -60.0 {
+            failures.push(format!(
+                "source {} level {:.1} dBFS is silent",
+                st.stream_id, st.level_dbfs
+            ));
+        }
+        if st.underruns > underrun_limit {
+            failures.push(format!(
+                "source {} underruns {} > limit {}",
+                st.stream_id, st.underruns, underrun_limit
+            ));
+        }
+        eprintln!(
+            "[soak] source {}: buffered {:.1} ms, level {:.1} dBFS, underruns {}, overruns {}, jitter {:.2} ms, drift {:+.0} ppm",
+            st.stream_id,
+            st.buffered_ms,
+            st.level_dbfs,
+            st.underruns,
+            st.overruns,
+            st.jitter_ms,
+            st.drift_ppm
+        );
+    }
+    for (i, joined) in seen.iter().enumerate() {
+        if !joined {
+            failures.push(format!(
+                "source {} never joined the receiver engine",
+                SOAK_STREAM_BASE + i as u32
+            ));
+        }
+    }
+    eprintln!(
+        "[soak] underruns: max/source {max_underruns} (limit {underrun_limit} = {SOAK_STARTUP_UNDERRUNS} startup + {SOAK_UNDERRUNS_PER_MINUTE}/min × {minutes}); burst events {final_underrun_bursts}; sampled total at end {}",
+        samples.last().map_or(0, |s| s.underruns)
+    );
+    // The per-source counter resets if a slot is re-joined; the event total is
+    // cumulative across the whole run, so it also guards against undercount.
+    let burst_limit = sources as u64 * underrun_limit;
+    if final_underrun_bursts > burst_limit {
+        failures.push(format!(
+            "underrun burst events {final_underrun_bursts} > {burst_limit} ({sources} × {underrun_limit})"
+        ));
+    }
+
+    // ---- memory working set trend ----
+    match soak_memory_analysis(&samples, warmup, &mut failures) {
+        Some(m) => eprintln!(
+            "[soak] memory: baseline {:.1} MiB, end {:.1} MiB, peak {:.1} MiB, growth {:.1} MiB, slope {:+.2} MiB/min (bounds: growth <= {} MiB, slope <= {:.1} MiB/min)",
+            m.baseline as f64 / (1024.0 * 1024.0),
+            m.end as f64 / (1024.0 * 1024.0),
+            m.peak as f64 / (1024.0 * 1024.0),
+            m.growth as f64 / (1024.0 * 1024.0),
+            m.slope / (1024.0 * 1024.0),
+            SOAK_MAX_WS_GROWTH_BYTES / (1024 * 1024),
+            SOAK_MAX_WS_SLOPE_BYTES_PER_MIN / (1024.0 * 1024.0)
+        ),
+        None => eprintln!("[soak] memory: working-set sampling unavailable (non-Windows)"),
+    }
+
+    // ---- allocation-event rate trend ----
+    match soak_alloc_analysis(&samples, warmup, &mut failures) {
+        Some(a) => eprintln!(
+            "[soak] allocations: total {}, overall {:.0}/s, first quarter {:.0}/s, last quarter {:.0}/s, ratio {:.2} (bound <= {SOAK_MAX_ALLOC_RATE_RATIO:.1}× + {SOAK_ALLOC_RATE_SLACK:.0}/s)",
+            a.total, a.overall_rate, a.first_rate, a.last_rate, a.ratio
+        ),
+        None => eprintln!("[soak] allocations: too few samples for a trend"),
+    }
+
+    if exited_early {
+        failures.push("engine thread exited before the stop flag".into());
+    }
+    if let Some(e) = engine_error {
+        failures.push(format!("engine receive error: {e}"));
+    }
+    if panic_count != 0 {
+        failures.push(format!("{panic_count} panic(s) observed"));
+    } else {
+        eprintln!("[soak] panics: 0");
+    }
+
+    if failures.is_empty() {
+        eprintln!("SOAK PASS ({sources} sources, {minutes} min)");
+        Ok(())
+    } else {
+        for f in &failures {
+            eprintln!("SOAK FAIL: {f}");
+        }
+        Err(format!("soak failed: {} assertion(s)", failures.len()))
+    }
+}
+
+fn soak_engine(
+    rx_sock: Arc<AudioSocket>,
+    filter: Arc<StreamFilter>,
+    mut engine: ReceiverEngine,
+    stop: Arc<AtomicBool>,
+    shared: SoakEngineShared,
+) {
+    let mut buf = [0u8; PKT_BUF];
+    let mut last_tick = Instant::now();
+    let mut recv_error = None;
+    loop {
+        match rx_sock.recv_filtered(&mut buf, &filter) {
+            Ok(Some(p)) => engine.on_udp_packet(&buf[..p.packet_bytes]),
+            Ok(None) => break,
+            Err(e) => {
+                recv_error = Some(e.to_string());
+                break;
+            }
+        }
+        if last_tick.elapsed() >= Duration::from_secs(1) {
+            last_tick += Duration::from_secs(1);
+            soak_collect_engine(&mut engine, &shared.last_stats, &shared.underrun_bursts);
+        }
+    }
+    // Final snapshot, including the last partial second.
+    soak_collect_engine(&mut engine, &shared.last_stats, &shared.underrun_bursts);
+    if !stop.load(Ordering::SeqCst) {
+        shared.exited_early.store(true, Ordering::SeqCst);
+    }
+    *shared.error.lock().unwrap() = recv_error;
+}
+
+fn soak_collect_engine(
+    engine: &mut ReceiverEngine,
+    last_stats: &Mutex<Vec<SourceStats>>,
+    underrun_bursts: &AtomicU64,
+) {
+    for ev in engine.events() {
+        if let EngineEvent::UnderrunBurst { count, .. } = ev {
+            underrun_bursts.fetch_add(u64::from(count), Ordering::Relaxed);
+        }
+    }
+    let st = engine.stats();
+    if !st.is_empty() {
+        *last_stats.lock().unwrap() = st;
+    }
+}
+
+fn soak_sender(
+    idx: usize,
+    rx_addr: std::net::SocketAddr,
+    stop: Arc<AtomicBool>,
+) -> SoakSenderOutcome {
+    let stream_id = SOAK_STREAM_BASE + idx as u32;
+    let mut outcome = SoakSenderOutcome {
+        stream_id,
+        ..SoakSenderOutcome::default()
+    };
+    let sock = match AudioSocket::bind_addr("127.0.0.1:0") {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[soak] source {idx}: bind UDP failed: {e}");
+            return outcome;
+        }
+    };
+    let mut engine = SenderEngine::new(
+        EngineConfig {
+            device_name: format!("soak-{idx}"),
+            jitter_target_ms: SOAK_TARGET_MS,
+            max_sources: 1,
+        },
+        stream_id,
+    );
+    // 1 s seamless table per source; distinct 300..1000 Hz tones.
+    let freq = 300.0 + 100.0 * idx as f64;
+    let table: Vec<f32> = (0..48_000)
+        .map(|i| (std::f64::consts::TAU * freq * i as f64 / 48_000.0).sin() as f32 * 0.1)
+        .collect();
+    let mut pcm = vec![0.0f32; CHUNK_FRAMES * 2];
+    let start = Instant::now();
+    let mut tick: u64 = 0;
+    let mut frame: u64 = 0;
+    while !stop.load(Ordering::Relaxed) {
+        soak_sleep_until(start + Duration::from_nanos(tick.saturating_mul(SOAK_TICK_NS)));
+        let due = (start.elapsed().as_nanos() as u64 / SOAK_TICK_NS).saturating_add(1);
+        let behind = due.saturating_sub(tick);
+        let n = behind.min(SOAK_MAX_CATCH_UP);
+        if behind > SOAK_MAX_CATCH_UP {
+            outcome.gap_wakeups += 1;
+            tick = due - SOAK_MAX_CATCH_UP;
+        }
+        for _ in 0..n {
+            // Do not ship a catch-up burst after the stop flag: the receiver
+            // stops pulling first and the run's assertions already hold.
+            if stop.load(Ordering::Relaxed) {
+                return outcome;
+            }
+            for (f, slot) in pcm.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let s = table[((frame + f as u64) % 48_000) as usize];
+                slot[0] = s;
+                slot[1] = s;
+            }
+            let ts_ns = frame.saturating_mul(1_000_000_000) / 48_000;
+            for pkt in engine.push_pcm(&pcm, ts_ns) {
+                if sock.send_to(rx_addr, &pkt).is_ok() {
+                    outcome.packets += 1;
+                } else {
+                    outcome.send_errors += 1;
+                }
+            }
+            outcome.chunks += 1;
+            frame += CHUNK_FRAMES as u64;
+            tick += 1;
+        }
+    }
+    outcome
+}
+
+fn soak_pull(mut rt: ReceiverRt, stop: Arc<AtomicBool>) -> SoakPullOutcome {
+    let mut outcome = SoakPullOutcome::default();
+    let mut out = [0.0f32; PULL_FRAMES * 2];
+    let start = Instant::now();
+    let mut tick: u64 = 0;
+    while !stop.load(Ordering::Relaxed) {
+        soak_sleep_until(start + Duration::from_nanos(tick.saturating_mul(SOAK_TICK_NS)));
+        let due = (start.elapsed().as_nanos() as u64 / SOAK_TICK_NS).saturating_add(1);
+        let behind = due.saturating_sub(tick);
+        let n = behind.min(SOAK_MAX_CATCH_UP);
+        if behind > SOAK_MAX_CATCH_UP {
+            outcome.gap_wakeups += 1;
+            tick = due - SOAK_MAX_CATCH_UP;
+        }
+        for _ in 0..n {
+            // A late wakeup at shutdown must not drain the whole jitter
+            // buffer in one burst (it would book underruns after the run).
+            if stop.load(Ordering::Relaxed) {
+                return outcome;
+            }
+            out.fill(0.0); // contract: caller pre-zeroes
+            rt.mix_into(&mut out);
+            let mean_sq: f32 = out.iter().map(|v| v * v).sum::<f32>() / out.len() as f32;
+            outcome.peak_rms = outcome.peak_rms.max(mean_sq.sqrt());
+            outcome.pulls += 1;
+            tick += 1;
+        }
+    }
+    outcome
+}
+
+/// Sleep without spinning: the soak runs for hours and must not burn a core
+/// per thread when the platform timer is coarse. Late wakeups are caught up
+/// by the caller's tick accounting.
+fn soak_sleep_until(deadline: Instant) {
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let rem = deadline - now;
+        if rem > Duration::from_millis(2) {
+            std::thread::sleep(rem - Duration::from_millis(1));
+        } else {
+            std::thread::sleep(rem);
+        }
+    }
+}
+
+struct SoakMemory {
+    baseline: u64,
+    end: u64,
+    peak: u64,
+    growth: u64,
+    slope: f64,
+}
+
+fn soak_memory_analysis(
+    samples: &[SoakSample],
+    warmup: Duration,
+    failures: &mut Vec<String>,
+) -> Option<SoakMemory> {
+    let start_ns = warmup.as_nanos() as u64;
+    let pts: Vec<&SoakSample> = samples
+        .iter()
+        .filter(|s| s.t_ns >= start_ns && s.working_set > 0)
+        .collect();
+    if pts.len() < 2 {
+        return None;
+    }
+    let baseline = pts[0].working_set;
+    let end = pts[pts.len() - 1].working_set;
+    let peak = pts.iter().map(|s| s.working_set).max().unwrap_or(0);
+    let growth = end.saturating_sub(baseline);
+    let t0 = pts[0].t_ns as f64;
+    let xs: Vec<f64> = pts.iter().map(|s| (s.t_ns as f64 - t0) / 6.0e10).collect();
+    let ys: Vec<f64> = pts.iter().map(|s| s.working_set as f64).collect();
+    let n = pts.len() as f64;
+    let mean_x = xs.iter().sum::<f64>() / n;
+    let mean_y = ys.iter().sum::<f64>() / n;
+    let num: f64 = xs
+        .iter()
+        .zip(&ys)
+        .map(|(x, y)| (x - mean_x) * (y - mean_y))
+        .sum();
+    let den: f64 = xs.iter().map(|x| (x - mean_x) * (x - mean_x)).sum();
+    let slope = if den > 0.0 { num / den } else { 0.0 };
+    if growth > SOAK_MAX_WS_GROWTH_BYTES {
+        failures.push(format!(
+            "working set grew {} MiB from baseline, bound is {} MiB",
+            growth / (1024 * 1024),
+            SOAK_MAX_WS_GROWTH_BYTES / (1024 * 1024)
+        ));
+    }
+    if slope > SOAK_MAX_WS_SLOPE_BYTES_PER_MIN {
+        failures.push(format!(
+            "working-set slope {:+.2} MiB/min exceeds {:.1} MiB/min",
+            slope / (1024.0 * 1024.0),
+            SOAK_MAX_WS_SLOPE_BYTES_PER_MIN / (1024.0 * 1024.0)
+        ));
+    }
+    Some(SoakMemory {
+        baseline,
+        end,
+        peak,
+        growth,
+        slope,
+    })
+}
+
+struct SoakAlloc {
+    total: u64,
+    overall_rate: f64,
+    first_rate: f64,
+    last_rate: f64,
+    ratio: f64,
+}
+
+fn soak_alloc_analysis(
+    samples: &[SoakSample],
+    warmup: Duration,
+    failures: &mut Vec<String>,
+) -> Option<SoakAlloc> {
+    let start_ns = warmup.as_nanos() as u64;
+    let pts: Vec<&SoakSample> = samples.iter().filter(|s| s.t_ns >= start_ns).collect();
+    if pts.len() < 4 {
+        return None;
+    }
+    let secs = |s: &SoakSample| s.t_ns as f64 / 1.0e9;
+    let allocs = |s: &SoakSample| s.allocs as f64;
+    let first = pts[0];
+    let last = pts[pts.len() - 1];
+    let total = last.allocs.saturating_sub(first.allocs);
+    let overall_rate = total as f64 / (secs(last) - secs(first));
+    let q = pts.len() / 4;
+    let first_rate = (allocs(pts[q]) - allocs(first)) / (secs(pts[q]) - secs(first));
+    let last_rate = (allocs(last) - allocs(pts[pts.len() - 1 - q]))
+        / (secs(last) - secs(pts[pts.len() - 1 - q]));
+    let ratio = if first_rate > 0.0 {
+        last_rate / first_rate
+    } else {
+        0.0
+    };
+    if last_rate > first_rate * SOAK_MAX_ALLOC_RATE_RATIO + SOAK_ALLOC_RATE_SLACK {
+        failures.push(format!(
+            "allocation rate rose from {first_rate:.0}/s to {last_rate:.0}/s (bound {SOAK_MAX_ALLOC_RATE_RATIO:.1}× + {SOAK_ALLOC_RATE_SLACK:.0}/s)"
+        ));
+    }
+    Some(SoakAlloc {
+        total,
+        overall_rate,
+        first_rate,
+        last_rate,
+        ratio,
+    })
+}
+
+/// Process working set in bytes (Windows only; `None` elsewhere).
+#[cfg(windows)]
+fn working_set_bytes() -> Option<u64> {
+    use core::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    let mut counters = ProcessMemoryCounters {
+        cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+        ..ProcessMemoryCounters::default()
+    };
+    // SAFETY: both calls are the documented kernel32 ABI; the counters
+    // struct is repr(C) and `cb` is its exact size.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    (ok != 0).then_some(counters.WorkingSetSize as u64)
+}
+
+#[cfg(not(windows))]
+fn working_set_bytes() -> Option<u64> {
+    None
+}
+
 /// Real-device variant: loopback capture → engine → default output on one
 /// machine. Prints best-effort PROBE echo latencies; verification is manual.
 pub fn run_live() -> Result<(), String> {
@@ -786,6 +1544,13 @@ mod tests {
         assert_eq!(frame_of_ns(&walls, 5_000_000), 0);
         assert_eq!(frame_of_ns(&walls, 4_000_000), 0);
         assert_eq!(frame_of_ns(&walls, 16_000_000), PULL_FRAMES + 48);
+    }
+
+    #[test]
+    fn soak_rejects_invalid_arguments_before_spawning() {
+        assert!(run_soak(0, 1).is_err());
+        assert!(run_soak(MAX_SOURCES + 1, 1).is_err());
+        assert!(run_soak(1, 0).is_err());
     }
 
     #[test]

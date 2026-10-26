@@ -2,8 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
-import 'package:harmonic_bus/src/bridge/real_bridge.dart';
+import 'package:harmonic_bus/src/bridge/gen/api/quality.dart' as gen;
 import 'package:harmonic_bus/src/bridge/gen/api/types.dart' as gen;
+import 'package:harmonic_bus/src/bridge/real_bridge.dart';
 
 void main() {
   group('RealBridge 快照映射', () {
@@ -144,6 +145,12 @@ void main() {
         RealBridge.withCtrlPort('192.168.1.20:47000'),
         '192.168.1.20:47000',
       );
+    });
+
+    test('mapLinkQuality：Rust 分档一一映射', () {
+      expect(RealBridge.mapLinkQuality(gen.LinkQuality.good), LinkQuality.good);
+      expect(RealBridge.mapLinkQuality(gen.LinkQuality.fair), LinkQuality.fair);
+      expect(RealBridge.mapLinkQuality(gen.LinkQuality.poor), LinkQuality.poor);
     });
   });
 

@@ -44,8 +44,10 @@ fn stats(&self) -> SenderStats
 - `ControlMsg`：见 docs/protocol.md §1 的消息表，serde 表示已定稿。
 - `SourceStats` / `SenderStats` / `EngineConfig`：见 types.rs。
 
-## 未来宿主接入（预告，不实现）
+## 未来宿主接入（第 5 期后仅剩 v2 计划项）
 
-- Flutter（flutter_rust_bridge）：包一层 `hb_receiver_start(cfg) -> Handle` 风格 API，事件经轮询/流回 Dart。
-- Android：Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（第 4 期实现定稿，与"C ABI"原案的原理一致——音频不过 UI 层）。
+- ~~Flutter（flutter_rust_bridge）~~：已实现（hb_bridge，第 3 期），事件经 1Hz 快照流回 Dart。
+- ~~Android 采集~~：已实现（第 4 期）——Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（与"C ABI"原案的原理一致——音频不过 UI 层）。
+- ~~Android 接收~~：已实现（第 5 期）——hb_bridge 的 ReceiverSession 在安卓走 hb_audio_android（Oboe）播放，cfg 门控，Windows 路径零变化。
 - Windows 宿主（hb_host）：直接用上述 Rust API。
+- v2 计划项（未实现）：hb_core 运行时抖动档 setter（`set_jitter_target_now` 目前只写入 override，下次 `ReceiverSession::start` 生效，运行中会话水位在引擎构造期固定）。

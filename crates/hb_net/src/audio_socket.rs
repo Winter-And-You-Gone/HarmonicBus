@@ -282,4 +282,34 @@ mod tests {
         let err = srv.recv_filtered(&mut tiny, &filter).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
+
+    /// UI stop → start binds `AUDIO_PORT` again immediately. On Windows a
+    /// datagram socket keeps the port reserved while a *failed* send lingers
+    /// (ICMP port-unreachable), so the teardown order matters: `stop()` then
+    /// drop, and the new socket must bind without a retry loop.
+    #[test]
+    fn audio_port_is_rebindable_immediately_after_stop_and_drop() {
+        let srv = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        let addr = srv.local_addr().unwrap();
+        // A peer that sent one datagram, then a send into the void: the
+        // receiver may get an ICMP reset queued on the socket.
+        let cli = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        cli.send_to(addr, &make_packet(1, 0, 2)).unwrap();
+        let filter = StreamFilter::new();
+        filter.insert(1);
+        let mut buf = [0u8; 984];
+        assert!(srv.recv_filtered(&mut buf, &filter).unwrap().is_some());
+        // Send to a port nobody listens on, so a reset can arrive late.
+        let dead = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        let dead_addr = dead.local_addr().unwrap();
+        drop(dead);
+        let _ = cli.send_to(dead_addr, &make_packet(1, 1, 2));
+
+        srv.stop();
+        drop(srv);
+
+        let reborn = AudioSocket::bind_addr(addr)
+            .expect("audio port must be rebindable immediately after stop+drop");
+        assert_eq!(reborn.local_addr().unwrap(), addr);
+    }
 }

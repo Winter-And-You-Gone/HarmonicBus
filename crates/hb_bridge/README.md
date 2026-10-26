@@ -39,6 +39,15 @@ playback pull, no device) + sender (no capture, PCM fed in real time),
 asserting the receiver snapshot shows the peer source with RTT > 0 and the
 sender snapshot shows a connected session with RTT > 0.
 
+## Android playback (第 5 期)
+
+On `target_os = "android"` the receiver's `mix_into` pull runs on the Oboe
+backend in `crates/hb_audio_android` (AAudio, OpenSL ES fallback): shared
+low-latency output at HB_FORMAT, 5 ms callbacks, pre-zeroed buffer per the
+`mix_into` contract. The Windows path still uses `hb_audio_win` (WASAPI);
+the selection is a `cfg(target_os = "android")` switch in
+`src/session/receiver.rs` with no behavior change on Windows.
+
 ## Android platform-supplied PCM seam (第 4 期)
 
 On `target_os = "android"` the bridged `SenderSession::start` runs the

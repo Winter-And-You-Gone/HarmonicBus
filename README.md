@@ -1,10 +1,71 @@
 # HarmonicBus
 
-局域网 N→1 音频汇聚：各设备把系统声音（48kHz/立体声/无损 PCM）串流到一台接收端混音播放，耳机只连接收端。单一软件，角色可切换（采集端/接收端）。
+把局域网里多台设备的**系统声音**汇聚到一台接收端，混音后用同一副耳机/音箱播放。耳机只插接收端，电脑和手机的声音一起听。
 
-- 延迟目标：有线 ≤50ms，5GHz WiFi ≤90ms（口径见 `docs/latency-budget.md`）
-- 平台：本期 Windows + Android；鸿蒙/iOS/Linux 为后续阶段
-- 架构与技术决策：`docs/architecture.md`；线协议：`docs/protocol.md`；引擎 API：`docs/ffi.md`
-- 子 Agent 工作守则：`AGENTS.md`
+- **N → 1 混音**：最多 8 台采集端同时接入一台接收端
+- **无损传输**：48 kHz / 立体声 / f32 PCM，局域网内直传，不经过云端
+- **低延迟目标**：接收端有线 ≤ 50 ms，5 GHz Wi-Fi ≤ 90 ms
+- **单一软件、角色可切换**：同一 App 里选择采集端或接收端
+- **Windows + Android**：两个平台都可以做采集端或接收端
 
-状态：第 0 期（地基）进行中。
+```
+采集端 A ─┐
+采集端 B ─┼──▶ 接收端（混音） ──▶ 耳机 / 音箱
+采集端 C ─┘
+```
+
+## 下载与安装
+
+| 平台 | 安装包 |
+|---|---|
+| Windows 10/11（64 位） | `dist\HarmonicBus-Setup.exe` |
+| Android 10+ | `dist\HarmonicBus-Android.apk` |
+
+安装包由本仓库的发布脚本生成；详细的安装、授权、防火墙和卸载步骤见 **[用户手册](docs/user-guide.md)**。
+
+> 当前安装包使用开发签名：Windows 安装时 SmartScreen 需选择"更多信息 → 仍要运行"；Android APK 仅适合内部测试。
+
+## 三分钟上手
+
+1. 插耳机的设备打开 App → **接收端** → **启动接收**。
+2. 其他设备打开 App → **采集端** → **手动输入** 接收端 IP → **开始发送**。
+3. 在接收端混音台为每一路调音量或静音。
+
+接收端建议接网线或用 5 GHz Wi-Fi，输出优先有线耳机；蓝牙耳机自带 100 ms 以上延迟，会叠加到最终听感。防火墙需放行接收端的 **TCP 46000 / UDP 46001**（mDNS 广播另需 UDP 5353）。遇到连不上，先用「手动输入 IP」，详见[故障排查](docs/user-guide.md#7-故障排查)。
+
+## 系统要求
+
+- **Windows**：Windows 10 1809 及以上，64 位；需要默认音频输出设备（WASAPI loopback）
+- **Android**：Android 10（API 29）及以上；采集端需要系统屏幕采集授权
+- **网络**：同一局域网；接收端与采集端之间不要有 AP 隔离/访客网络隔离
+
+## 已知限制
+
+- 音频链路**没有加密和身份认证**，只应在可信局域网使用
+- 采集端暂无接收端自动发现（mDNS 接线排期第 6 期），请手动输入接收端 IP
+- Android 接收端暂无前台服务，锁屏保活能力有限
+- 设置保存在本机并在下次启动继续生效
+- 安装包/APK 为开发签名，正式发布前需替换自有证书
+
+## 从源码构建
+
+构建环境、Windows 安装包、Android APK 与签名配置见 **[构建与打包指引](scripts/README.md)**：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-android.ps1
+```
+
+产物在 `dist\`。
+
+## 开发文档
+
+- [用户手册](docs/user-guide.md)
+- [架构与分层](docs/architecture.md)
+- [线协议 v1](docs/protocol.md)
+- [引擎 API / 线程契约](docs/ffi.md)
+- [延迟预算](docs/latency-budget.md)
+- [人工实测清单](docs/manual-test-checklist.md)
+- [子 Agent 工作守则](AGENTS.md)
+
+当前为内部开发版本（UNLICENSED），尚未对外发布。

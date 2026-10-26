@@ -10,10 +10,11 @@
 //! Iron rule (docs/architecture.md): **audio data never crosses the FFI.**
 //! The bridge carries control commands and 1 Hz statistics snapshots only;
 //! PCM flows between platform capture/playback and the engine inside Rust
-//! threads. `ReceiverRt::mix_into` runs on the WASAPI playback worker;
-//! capture runs inside [`SenderSession`] (`CaptureMode::Device`) or is
-//! injected natively (`CaptureMode::None` — tests today, the Android JNI
-//! capture seam later, docs/ffi.md「未来宿主接入」).
+//! threads. `ReceiverRt::mix_into` runs on the platform playback worker
+//! (WASAPI on Windows, Oboe on Android); capture runs inside
+//! [`SenderSession`] (`CaptureMode::Device`) or is injected natively
+//! (`CaptureMode::None` — tests on every platform, and the Android JNI
+//! capture seam in production, docs/ffi.md「Android JNI」).
 //!
 //! Regenerate the FFI glue with the pinned codegen CLI (see README.md):
 //!

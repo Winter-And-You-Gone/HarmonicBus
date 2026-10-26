@@ -1,0 +1,15 @@
+[package]
+name = "hb_audio_android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hb_core = { path = "../hb_core" }
+
+# Android-only: safe bindings over Oboe (AAudio primary, OpenSL ES fallback).
+# oboe-sys compiles the bundled Oboe C++ sources with the NDK toolchain via
+# the `cc` crate (no cmake), so `cargo ndk` supplies everything it needs.
+# Other targets compile the same API surface as stubs (see lib.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+oboe = "0.6"

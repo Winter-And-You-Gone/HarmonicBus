@@ -6,8 +6,9 @@
 //! `drop_session` is followed by a ~50 ms flush margin before shutdown.
 //!
 //! Audio never crosses the FFI: `ReceiverRt::mix_into` runs either on the
-//! WASAPI playback worker ([`PlaybackMode::Device`]) or on a paced synthetic
-//! pull thread ([`PlaybackMode::Synthetic`]; tests / device-less hosts).
+//! platform playback worker ([`PlaybackMode::Device`]: WASAPI on Windows,
+//! Oboe on Android) or on a paced synthetic pull thread
+//! ([`PlaybackMode::Synthetic`]; tests / device-less hosts).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -20,7 +21,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
-use hb_audio_win::OutputHandle;
+// Platform playback backend (cfg-gated; the Windows path is unchanged).
+#[cfg(target_os = "android")]
+use hb_audio_android::OutputHandle as PlatformOutputHandle;
+#[cfg(not(target_os = "android"))]
+use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
 use hb_net::{
@@ -42,10 +47,11 @@ const BYE_FLUSH: Duration = Duration::from_millis(50);
 /// How `ReceiverRt::mix_into` is driven.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaybackMode {
-    /// Open the default output device; the WASAPI worker pulls (production).
+    /// Open the default output device; the platform worker pulls (production:
+    /// WASAPI on Windows, Oboe on Android).
     Device,
     /// A paced synthetic pull thread (tests / device-less hosts). Test-only
-    /// today: production always pulls from the WASAPI worker.
+    /// today: production always pulls from the platform worker.
     #[cfg_attr(not(test), allow(dead_code))]
     Synthetic {
         /// Wall-clock period of one pull (production callbacks are 10 ms).
@@ -95,7 +101,7 @@ enum CtrlCmd {
 struct Running {
     /// Device-mode playback worker; dropped first on teardown (host order:
     /// stop mixing before tearing the network down).
-    output: Option<OutputHandle>,
+    output: Option<PlatformOutputHandle>,
     audio: Arc<AudioSocket>,
     server: Arc<ControlServer>,
     udp_thread: JoinHandle<()>,
@@ -374,10 +380,16 @@ fn start_playback(
     opts: &ReceiverOptions,
     stop: &Arc<AtomicBool>,
     mut rt: hb_core::engine::ReceiverRt,
-) -> anyhow::Result<(Option<OutputHandle>, Option<JoinHandle<()>>)> {
+) -> anyhow::Result<(Option<PlatformOutputHandle>, Option<JoinHandle<()>>)> {
     match opts.playback {
         PlaybackMode::Device => {
-            let output = hb_audio_win::open_default_output(move |out| rt.mix_into(out))
+            // Same pull contract on both platforms: the backend pre-zeroes
+            // each period and `mix_into` fills it on the RT callback thread.
+            #[cfg(target_os = "android")]
+            let opened = hb_audio_android::open_default_output(move |out| rt.mix_into(out));
+            #[cfg(not(target_os = "android"))]
+            let opened = hb_audio_win::open_default_output(move |out| rt.mix_into(out));
+            let output = opened
                 .map_err(anyhow::Error::from)
                 .context("open default output")?;
             Ok((Some(output), None))

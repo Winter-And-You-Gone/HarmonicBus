@@ -5,10 +5,15 @@ import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
 import 'package:harmonic_bus/src/widgets/mute_button.dart';
 import 'package:harmonic_bus/src/widgets/status_badge.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 页面级走查：首页 → 接收端/采集端/设置，均由 MockBridge 驱动。
 /// 时间推进全部走 tester.pump 的虚拟时钟（MockBridge 1Hz 定时器）。
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   Future<(HarmonicBusApp, MockBridge)> pumpApp(WidgetTester tester) async {
     final bridge = MockBridge();
     addTearDown(bridge.dispose);
@@ -59,14 +64,22 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('采集端：选主机 → 开始发送 → 已连接与统计', (tester) async {
+  testWidgets('采集端：手动输入 IP → 开始发送 → 已连接与统计', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.text('采集端'));
     await tester.pumpAndSettle();
     expect(find.text('采集端 · 发送'), findsOneWidget);
     expect(find.text('未连接'), findsOneWidget);
-    expect(find.text('客厅接收机'), findsOneWidget);
+    // 空态引导文案可见（mDNS 未接线，第 6 期排期）。
+    expect(find.text('自动发现接收端将在后续版本提供，请先手动输入接收端 IP'), findsOneWidget);
 
+    await tester.tap(find.text('手动输入'));
+    await tester.pump();
+    await tester.enterText(
+      find.byType(TextField),
+      '192.168.1.20',
+    );
+    await tester.pump();
     await tester.tap(find.text('开始发送'));
     await tester.pump(); // connecting
     expect(find.text('连接中'), findsOneWidget);

@@ -6,8 +6,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 
 import 'api.dart';
+import 'gen/api/quality.dart' as gen;
 import 'gen/api/receiver.dart' as gen;
 import 'gen/api/sender.dart' as gen;
+import 'gen/api/system.dart' as gen;
 import 'gen/api/types.dart' as gen;
 import 'gen/frb_generated.dart' show RustLib;
 
@@ -37,7 +39,7 @@ class RealBridge implements HarmonicBusBridge {
       _rustLibReady = true;
     } on Object catch (error) {
       throw BridgeInitError(
-        'Rust 会话层（hb_bridge.dll）加载失败。',
+        'hb_bridge native library failed to load.',
         error,
       );
     }
@@ -80,11 +82,20 @@ class RealBridge implements HarmonicBusBridge {
 
   gen.ReceiverSession? _receiver;
   StreamSubscription<gen.ReceiverSnapshot>? _receiverSub;
+
+  /// Target of the session that is (or was last) running; what the mixer
+  /// header shows while running, and in the stopped state after a start.
   double _jitterTargetMs = JitterTier.wifi.targetMs;
+
+  /// Override written by `setJitterTargetNow` and not yet consumed by a
+  /// successful start. Rust keeps it until a start succeeds (a failed start
+  /// can retry with it), so it also wins over the caller's tier argument.
+  double? _pendingJitterTargetMs;
 
   gen.SenderSession? _sender;
   StreamSubscription<gen.SenderSnapshot>? _senderSub;
   String _senderHost = '';
+  bool _disposed = false;
 
   @override
   Stream<ReceiverSnapshot> get receiverSnapshotStream => _receiverCtrl.stream;
@@ -98,30 +109,77 @@ class RealBridge implements HarmonicBusBridge {
     required JitterTier jitterTier,
   }) async {
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
+    // Rust 的覆盖优先于本次档位参数（ReceiverSession::start 内已如此），
+    // 本地先算出同一个值，供运行态快照回填。
+    final target = _pendingJitterTargetMs ?? jitterTier.targetMs;
     await _teardownReceiver();
-    _jitterTargetMs = jitterTier.targetMs;
-    final session = await gen.ReceiverSession.start(
-      name: deviceName,
-      jitterMs: jitterTier.targetMs,
-    );
-    _receiver = session;
-    // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
-    // 起一条推送线程，多页面共用经本 broadcast 控制器分发。
-    _receiverSub = session.snapshotStream().listen(
-      (snapshot) => _receiverCtrl.add(
-        mapReceiverSnapshot(snapshot, jitterTargetMs: _jitterTargetMs),
-      ),
-      // gen 流的错误不进 UI 流：页面 StreamBuilder 用 snap.data! 取值，
-      // 错误会直接砸出异常界面。记日志即可（错误仅序列化异常等罕见路径）。
-      onError: (Object error, StackTrace stack) {
-        debugPrint('RealBridge: receiver snapshot stream error: $error');
-      },
-      onDone: _clearReceiverSub,
-    );
+    _jitterTargetMs = target;
+    try {
+      final session = await gen.ReceiverSession.start(
+        name: deviceName,
+        jitterMs: jitterTier.targetMs,
+      );
+      _pendingJitterTargetMs = null; // Rust 在 start 成功后清除覆盖
+      _receiver = session;
+      // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
+      // 起一条推送线程，多页面共用经本 broadcast 控制器分发。
+      _receiverSub = session.snapshotStream().listen(
+        (snapshot) => _receiverCtrl.add(
+          mapReceiverSnapshot(snapshot, jitterTargetMs: _jitterTargetMs),
+        ),
+        // gen 流的错误不进 UI 流：页面 StreamBuilder 用 snap.data! 取值，
+        // 错误会直接砸出异常界面。记日志即可（错误仅序列化异常等罕见路径）。
+        onError: (Object error, StackTrace stack) {
+          debugPrint('RealBridge: receiver snapshot stream error: $error');
+        },
+        onDone: _clearReceiverSub,
+      );
+    } on Object {
+      // start 失败时引擎从未运行；补一条停止快照，确保 UI 回到停止态
+      // （RealBridge 可能刚拆掉旧会话，也可能压根没有旧会话）。
+      _receiverCtrl.add(ReceiverSnapshot(
+        running: false,
+        jitterTargetMs: _jitterTargetMs,
+        sources: const [],
+      ));
+      rethrow;
+    }
   }
 
   @override
   Future<void> stopReceiver() => _teardownReceiver();
+
+  @override
+  void setJitterTargetNow(double jitterMs) {
+    if (_disposed) return;
+    gen.setJitterTargetNow(jitterMs: jitterMs);
+    final target = jitterMs.clamp(2.0, 250.0).toDouble();
+    _pendingJitterTargetMs = target;
+    // 运行中：hb_core 在会话构造期固定水位，保持当前会话的实际目标；
+    // 新档位留给下一次 start（停止时由 _teardownReceiver 切到停止态快照）。
+    if (_receiver != null) return;
+    _jitterTargetMs = target;
+    _receiverCtrl.add(ReceiverSnapshot(
+      running: false,
+      jitterTargetMs: _jitterTargetMs,
+      sources: const [],
+    ));
+  }
+
+  @override
+  LinkQuality linkQuality({
+    required double rttMs,
+    required double jitterMs,
+    required double lossPct,
+  }) =>
+      mapLinkQuality(gen.linkQuality(
+        rttMs: rttMs,
+        jitterMs: jitterMs,
+        lossPct: lossPct,
+      ));
+
+  @override
+  Future<bool> defaultOutputIsBluetooth() => gen.defaultOutputIsBluetooth();
 
   @override
   Future<void> setSourceGain(int streamId, double gainDb) async {
@@ -144,19 +202,25 @@ class RealBridge implements HarmonicBusBridge {
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
     await _teardownSender();
     _senderHost = host;
-    final session = await gen.SenderSession.start(
-      peer: withCtrlPort(host),
-      name: deviceName,
-    );
-    _sender = session;
-    _senderSub = session.snapshotStream().listen(
-      (snapshot) =>
-          _senderCtrl.add(mapSenderSnapshot(snapshot, host: _senderHost)),
-      onError: (Object error, StackTrace stack) {
-        debugPrint('RealBridge: sender snapshot stream error: $error');
-      },
-      onDone: _clearSenderSub,
-    );
+    try {
+      final session = await gen.SenderSession.start(
+        peer: withCtrlPort(host),
+        name: deviceName,
+      );
+      _sender = session;
+      _senderSub = session.snapshotStream().listen(
+        (snapshot) =>
+            _senderCtrl.add(mapSenderSnapshot(snapshot, host: _senderHost)),
+        onError: (Object error, StackTrace stack) {
+          debugPrint('RealBridge: sender snapshot stream error: $error');
+        },
+        onDone: _clearSenderSub,
+      );
+    } on Object {
+      _senderHost = '';
+      _senderCtrl.add(SenderSnapshot.idle);
+      rethrow;
+    }
   }
 
   @override
@@ -164,12 +228,19 @@ class RealBridge implements HarmonicBusBridge {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     // 抽象返回 void（对齐 MockBridge）；拆会话的 Future 不等待，
     // 优雅停止由 DesktopHost 退出流程先 await stopReceiver/stopSender。
-    unawaited(_teardownReceiver());
-    unawaited(_teardownSender());
-    unawaited(_receiverCtrl.close());
-    unawaited(_senderCtrl.close());
+    // 关闭流控制器放在 teardown 之后，避免“add after close”。
+    unawaited(_disposeAsync());
+  }
+
+  Future<void> _disposeAsync() async {
+    await _teardownReceiver();
+    await _teardownSender();
+    await _receiverCtrl.close();
+    await _senderCtrl.close();
   }
 
   // —— 拆会话 ——
@@ -178,28 +249,38 @@ class RealBridge implements HarmonicBusBridge {
   /// 这里先取消订阅再 stop，并主动补发一条停止快照，让 UI 立即回到
   /// 空态（对齐 MockBridge 的停止语义）。
   Future<void> _teardownReceiver() async {
-    await _receiverSub?.cancel();
-    _receiverSub = null;
     final session = _receiver;
     _receiver = null;
-    if (session == null) return;
-    await session.stop();
-    _receiverCtrl.add(ReceiverSnapshot(
-      running: false,
-      jitterTargetMs: _jitterTargetMs,
-      sources: const [],
-    ));
+    final sub = _receiverSub;
+    _receiverSub = null;
+    try {
+      await sub?.cancel();
+      if (session != null) await session.stop();
+    } finally {
+      // 即使 cancel/stop 报错，Dart 侧句柄也已丢弃；UI 应回到停止态。
+      // 停止态展示下一次 start 的目标：运行中切档时覆盖已记入 pending，
+      // 否则与刚结束的会话一致。
+      _jitterTargetMs = _pendingJitterTargetMs ?? _jitterTargetMs;
+      _receiverCtrl.add(ReceiverSnapshot(
+        running: false,
+        jitterTargetMs: _jitterTargetMs,
+        sources: const [],
+      ));
+    }
   }
 
   Future<void> _teardownSender() async {
-    await _senderSub?.cancel();
-    _senderSub = null;
     final session = _sender;
     _sender = null;
+    final sub = _senderSub;
+    _senderSub = null;
     _senderHost = '';
-    if (session == null) return;
-    await session.stop();
-    _senderCtrl.add(SenderSnapshot.idle);
+    try {
+      await sub?.cancel();
+      if (session != null) await session.stop();
+    } finally {
+      _senderCtrl.add(SenderSnapshot.idle);
+    }
   }
 
   void _clearReceiverSub() {
@@ -219,6 +300,14 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   // —— gen → UI 快照映射（纯函数，供单测覆盖） ——
+
+  /// Rust `LinkQuality` → UI 分档（字段语义一致，仅解耦生成代码）。
+  @visibleForTesting
+  static LinkQuality mapLinkQuality(gen.LinkQuality quality) => switch (quality) {
+        gen.LinkQuality.good => LinkQuality.good,
+        gen.LinkQuality.fair => LinkQuality.fair,
+        gen.LinkQuality.poor => LinkQuality.poor,
+      };
 
   @visibleForTesting
   static SourceSnapshot mapSourceSnapshot(gen.SourceSnapshot s) =>

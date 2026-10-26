@@ -7,8 +7,27 @@ import 'api.dart';
 ///
 /// 模拟输出由正弦 + 确定性 hash 噪声生成（无 Random），同一 tick 序列恒可复现，
 /// 便于测试断言。第二个源在启动 3s 后"接入"，让单源态/多源态都能走查。
+///
+/// 可选注入用于 UI 测试：启动失败、蓝牙默认输出、强制链路质量。
 class MockBridge implements HarmonicBusBridge {
-  MockBridge();
+  MockBridge({
+    this.receiverStartError,
+    this.senderStartError,
+    this.bluetoothOutput = false,
+    this.linkQualityOverride,
+  });
+
+  /// 非空时 `startReceiver` 抛出该错误（模拟端口占用/设备缺失）。
+  final Object? receiverStartError;
+
+  /// 非空时 `startSender` 抛出该错误（模拟地址错误/采集失败）。
+  final Object? senderStartError;
+
+  /// `defaultOutputIsBluetooth` 的返回值（模拟蓝牙默认输出）。
+  final bool bluetoothOutput;
+
+  /// 非空时 `linkQuality` 恒返回该档（UI 徽章测试）。
+  final LinkQuality? linkQualityOverride;
 
   static const _interval = Duration(seconds: 1);
 
@@ -19,6 +38,9 @@ class MockBridge implements HarmonicBusBridge {
 
   bool _receiverRunning = false;
   double _targetMs = JitterTier.wifi.targetMs;
+
+  /// 由 `setJitterTargetNow` 写入、下一次 start 消费（对齐 Rust 覆盖语义）。
+  double? _jitterOverrideMs;
   int _tick = 0;
   final _sources = <int, _MockSource>{};
 
@@ -36,8 +58,11 @@ class MockBridge implements HarmonicBusBridge {
 
   @override
   Future<void> startReceiver({required String deviceName, required JitterTier jitterTier}) async {
+    final startError = receiverStartError;
+    if (startError != null) throw startError;
     _receiverRunning = true;
-    _targetMs = jitterTier.targetMs;
+    _targetMs = _jitterOverrideMs ?? jitterTier.targetMs;
+    _jitterOverrideMs = null; // 覆盖只消费一次（Rust 在 start 成功后清除）
     _tick = 0;
     // 模拟两个采集端；名称即 hello.name 回填后的展示名（mock 固定值）。
     _sources
@@ -55,8 +80,48 @@ class MockBridge implements HarmonicBusBridge {
     _receiverTimer?.cancel();
     _receiverTimer = null;
     _sources.clear();
+    // 与 RealBridge 同语义：停止态展示下一次 start 将采用的目标水位
+    // （运行中切档时覆盖尚未消费）。
+    _targetMs = _jitterOverrideMs ?? _targetMs;
     _emitReceiver();
   }
+
+  @override
+  void setJitterTargetNow(double jitterMs) {
+    if (!jitterMs.isFinite) return;
+    final target = jitterMs.clamp(2.0, 250.0).toDouble();
+    _jitterOverrideMs = target;
+    // 未运行时立刻反映到停止态快照（页面顶部的目标水位）；运行中保持
+    // 当前会话水位，只把覆盖留给下一次 start。
+    if (!_receiverRunning) {
+      _targetMs = target;
+      _emitReceiver();
+    }
+  }
+
+  /// 与 `crates/hb_bridge/src/api/quality.rs` 同阈值；生产走 Rust 函数，
+  /// 这里只为 Mock/测试提供确定性分档。
+  @override
+  LinkQuality linkQuality({
+    required double rttMs,
+    required double jitterMs,
+    required double lossPct,
+  }) {
+    final override = linkQualityOverride;
+    if (override != null) return override;
+    if (!rttMs.isFinite || !jitterMs.isFinite || !lossPct.isFinite) {
+      return LinkQuality.poor;
+    }
+    final rtt = rttMs < 0 ? 0.0 : rttMs;
+    final jitter = jitterMs < 0 ? 0.0 : jitterMs;
+    final loss = lossPct < 0 ? 0.0 : lossPct;
+    if (loss <= 0.5 && rtt <= 30 && jitter <= 8) return LinkQuality.good;
+    if (loss <= 2 && rtt <= 80 && jitter <= 20) return LinkQuality.fair;
+    return LinkQuality.poor;
+  }
+
+  @override
+  Future<bool> defaultOutputIsBluetooth() async => bluetoothOutput;
 
   @override
   Future<void> setSourceGain(int streamId, double gainDb) async {
@@ -76,6 +141,8 @@ class MockBridge implements HarmonicBusBridge {
 
   @override
   Future<void> startSender({required String host, required String deviceName}) async {
+    final startError = senderStartError;
+    if (startError != null) throw startError;
     _senderRunning = true;
     _host = host;
     _senderAge = 0;

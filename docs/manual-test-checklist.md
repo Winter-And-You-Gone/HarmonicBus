@@ -141,3 +141,119 @@
   2. 展开常驻通知 → 点「电池优化设置」→ 应跳到系统电池优化列表页；将本应用改为"不允许优化"后重开会话，通知上该按钮消失
   3. 未豁免状态锁屏 10 分钟，观察是否断流/掉线（各 ROM 省电策略差异如实记录）
 - 预期：1 不断流；2 跳转正确、按钮随豁免状态消失；3 记录实际表现（国产 ROM 可能需手动白名单，如实记录现象）
+
+## M-13 安卓接收端 Oboe 混音播放（第 5 期，需真机/人耳）
+
+- 设备：Android 10 (API 29)+ 真机（arm64-v8a 优先）+ 有线耳机；同局域网采集端（Windows 或安卓，5GHz 更佳）
+- 前置：`cargo ndk` 重新构建三 ABI 的 `libhb_bridge.so` 并放入 `app/android/app/src/main/jniLibs/`，再 `flutter build apk --release` 安装；确认 APK 内 `libhb_bridge.so` 已包含 Oboe 播放后端（本机无 adb 设备，构建由 CI/开发机完成）
+- 步骤：
+  1. 启动 App：首页采集端/接收端两张卡均为可点状态，接收端卡无「下期开放」角标；点接收端能进入混音台
+  2. 接收端页点「开始接收」：状态徽章变「运行中」，无 Dart 红屏/进程崩溃；Windows 采集端填入本机 IP 并开始发送，手机扬声器或**有线耳机**应出声
+  3. 单源播放 5 分钟：拖动该源增益（-60..+12 dB）、点静音，音量/静音即时生效且无爆音；电平条随音乐起伏；「欠载」计数保持 0
+  4. 端到端延迟主观核对：采集端播放节拍器/视频，手机有线耳机听感与源画面/节拍对齐；记录大致延迟量级（有线目标 ≤50ms、5GHz WiFi ≤90ms，见 docs/latency-budget.md；Oboe 低延迟共享流回调 5ms）
+  5. 双源混音：两台采集端同时推流，两路可同时听清、各自增益/静音独立有效
+  6. 锁屏/切后台 1 分钟再回前台：记录声音是否继续（当前接收端**未**启用前台服务/WifiLock，Doze/厂商省电可能暂停网络；如断流请记录机型与 ROM，后续期处理）
+  7. 输出路由切换：扬声器 ↔ 有线耳机 ↔ 蓝牙耳机，记录是否自动切换/断流；拔掉耳机或切换设备后流应优雅结束、进程不崩溃，停止后重新「开始接收」可恢复；蓝牙延迟单独记录（SBC/AAC 通常 100ms+）
+  8. 点「停止接收」：≤1s 回到未运行态；采集端显示断线/bye；再次开始接收可正常重新混音
+- 预期：1-3、5、8 必过；4 记录实测延迟；6-7 记录实际表现（接收端前台服务/设备热切换为已知后续项，不阻塞本期）
+
+## M-14 Windows 安装包走查（第 6 期打包，需真机；本机已做静默安装/启动/卸载冒烟，见构建报告）
+
+- 设备：Windows 10 1809+ / Windows 11 x64 真机（建议一台未装过本软件的机器）
+- 前置：`scripts\build-windows.ps1` 产出 `dist\HarmonicBus-Setup.exe`
+- 步骤：
+  1. 双击安装包：SmartScreen 提示时选「更多信息 → 仍要运行」；安装向导应为**中文**，可改安装目录
+  2. 默认勾选创建桌面快捷方式 → 完成页勾选「立即运行」：主窗口出现（非白屏/非「核心会话组件缺失」错误页）
+  3. 开始菜单出现 `HarmonicBus` 程序组（主程序 + 卸载）；桌面出现快捷方式；任务栏/托盘出现图标
+  4. 关闭主窗口（×）→ 窗口消失、托盘图标仍在、进程驻留；托盘右键「显示主窗口」可恢复，「退出」结束进程
+  5. 控制面板 → 应用 → 卸载 HarmonicBus（或开始菜单卸载项）：卸载完成，安装目录与快捷方式被清除，用户设置不被误删
+  6. 覆盖升级：装旧版后直接运行新版安装包，应提示已安装并覆盖升级，而不是并存两份
+- 预期：1-5 全过；6 覆盖升级正常，AppId 保持 `{E395DF7E-62AB-4CF1-A686-F2D661F27868}` 不变
+
+## M-15 Android 签名 APK 安装与证书核对（第 6 期打包，需真机；本机无 adb 设备未执行）
+
+- 设备：Android 10+ 真机（arm64-v8a 或 armeabi-v7a）
+- 前置：`scripts\build-android.ps1` 产出 `dist\HarmonicBus-Android.apk`；`app\android\key.properties` 指向占位或自有 keystore
+- 步骤：
+  1. 在电脑执行 `%ANDROID_HOME%\build-tools\<版本>\apksigner.bat verify --print-certs dist\HarmonicBus-Android.apk`：应显示 `Verifies`，证书 DN 与 `key.properties` 对应 keystore 一致（占位证书为 `CN=HarmonicBus Placeholder`）
+  2. 真机安装 APK（允许未知来源）：安装成功，图标/名称正常；Android 13+ 首次启动按需授予通知权限
+  3. 打开 App → 首页两张角色卡均可点 → 接收端页可启动（Oboe 播放）、采集端页可发起 MediaProjection 授权
+  4. 若设备已装过旧签名的同包名 APK：直接覆盖安装应失败并提示签名冲突；卸载旧版后可正常安装（验证换签流程）
+- 预期：1 证书指纹与 keystore 一致；2-3 正常；4 行为符合 Android 签名规则（换签必须卸载重装）
+
+
+## M-16 长稳 soak 8 小时（第 5 期出口，自动化命令，无人值守；本机 10 分钟门禁版已跑）
+
+- 设备：任意 Windows 开发/接收机；无需音频设备（8 路仿真源，走 127.0.0.1 UDP）
+- 前置：仓库根 `cargo build --release -p hb_host`
+- 步骤：`cargo run --release -p hb_host -- selftest --soak --sources 8 --minutes 480`（夜间执行；10 分钟门禁版把 `--minutes` 改为 10）
+- 预期：退出码 0，末行 `SOAK PASS`；无 panic；每源 underrun ≤ 10 + 2×minutes；工作集自预热基线增长 ≤64 MiB、回归斜率 ≤2 MiB/min；分配速率末段/首段 ≤2×（+100/s 容差）
+- 备注：8 小时版用于验证长时间资源稳定性；10 分钟版已纳入第 5 期自动化门禁；判定标准已由总指挥裁定入档（latency-budget.md「soak 长稳判定标准」）。8 小时版须独占机器且禁睡眠（共享机器的全局停顿会同时命中多源、系统睡眠停产会撞吞吐断言）
+
+## M-17 默认输出蓝牙检测（第 5 期，需蓝牙默认输出设备）
+
+- 设备：Windows 接收机 + 蓝牙耳机/音箱（设为默认播放设备）；另一轮换有线/HDMI 默认输出
+- 前置：Flutter UI 已接入桥函数 `defaultOutputIsBluetooth()`（本期只提供 Rust/Dart 桥，UI 接线后执行）
+- 步骤：分别在蓝牙、有线默认输出下调用该桥函数，观察返回值与接收端页黄条提示
+- 预期：蓝牙设备名含 Bluetooth/蓝牙/Hands-Free/A2DP/AirPods 时返回 true 并出现延迟黄条；有线/HDMI 返回 false、无黄条
+- 已知局限：检测按设备友好名匹配，手工改名的端点可能漏报（见桥函数文档）
+
+## M-18 Windows 安装包"干净机器"首启（第 6 期打包，需一台未装过 VC++ 运行库的机器）
+
+- 设备：一台未安装过 Microsoft Visual C++ 2015-2022 Redistributable 的 Windows 10 1809+ x64 机器（虚拟机快照最理想）
+- 前置：`scripts\build-windows.ps1` 产出 `dist\HarmonicBus-Setup.exe`，且构建日志中出现 `VC runtime : ...\Microsoft.VC143.CRT`（不是在打包时打印警告的包）
+- 步骤：
+  1. 确认目标机 `C:\Windows\System32` 下**没有** `msvcp140.dll` / `vcruntime140.dll` / `vcruntime140_1.dll`（若已存在，本项退回为普通安装走查）
+  2. 安装包默认"仅为我安装"或"为所有用户安装"，中文向导中选其一完成安装
+  3. 启动 App，观察是否出现系统级"计算机中丢失 VCRUNTIME140.dll"弹窗
+  4. 接收端启动接收 → 采集端连接 → 出声
+- 预期：第 3 步无任何缺失 DLL 弹窗；App 正常进入主界面并可完成第 4 步。若出现缺失 DLL，说明打包机 VC 运行库缺失导致未随包部署（见 scripts\README.md 常见问题最后一条）
+- 备注：本机 2026-10-26 静默安装已验证安装目录内含这三个 DLL，App 可启动；但本机 System32 本就有 VC 运行库，无法证明"干净机器"路径
+
+## M-19 Android APK 覆盖升级与签名一致性（第 6 期打包，需真机）
+
+- 设备：Android 10+ 真机
+- 前置：先用占位 keystore 签名的 APK 安装并保留；再按 docs/user-guide.md 第 10 节换成自有 keystore 重新构建
+- 步骤：
+  1. 直接安装"自有证书"版本：预期安装失败（`INSTALL_FAILED_UPDATE_INCOMPATIBLE` / 提示签名不一致）
+  2. 卸载旧版后安装新版：预期成功
+  3. 后续用同一自有 keystore 再出一版覆盖安装：预期直接成功
+- 预期：1 必须失败、2-3 必须成功。若 1 成功覆盖，说明两次构建实际用了同一份证书，检查 `app\android\key.properties` 是否真的被替换
+- 备注：证书指纹核对可用 `%ANDROID_HOME%\build-tools\36.0.0\apksigner.bat verify --print-certs dist\HarmonicBus-Android.apk`（本机已跑：占位证书 DN 为 `CN=HarmonicBus Placeholder`，SHA-256 `9ed6962368c3cc65c1f1be4b40379a0d1ceafd1c0cf11c30e6d8422bdf1d7fbe`）
+
+## M-20 设置持久化 / 启动错误反馈 / 蓝牙黄条与链路徽章 / 托盘双语（第 5 期 UI 打磨，需真机窗口）
+
+- 设备：Windows 桌面；Android 10+ 真机（第 1、3、4 步的移动端路径）；蓝牙项需 Windows 默认输出为蓝牙耳机/音箱
+- 前置：Windows `cargo build --release -p hb_bridge` 后 `flutter build windows --release`；Android 按第 4 期流程重建三 ABI `libhb_bridge.so` 后 `flutter build apk --release`。`flutter test` 已用 MockBridge + shared_preferences 测试替身覆盖持久化与错误映射，本项只验证真机落盘/托盘/真实设备
+- 步骤：
+  1. Windows 打开 App → 设置 → 设备名改为"客厅电脑"、抖动档切"有线 · 15 ms"、语言切 English → 托盘"退出"完全退出 → 重启：界面应为英文，设置页设备名与有线档保持；若上次进入的是接收端页，重启应直接进入 Receive · Mixer（返回键可回角色选择）
+  2. 托盘右键：中文时菜单为"显示主窗口 / 退出"；在设置页切 English 后不重启，再右键托盘，菜单应变为 "Show main window / Quit"
+  3. 启动第二个实例并点"启动接收"（或先用其他程序占用 TCP 46000）：应弹 SnackBar"控制端口 46000 已被占用…"，按钮回到"启动接收"、页面回到"接收端未运行"；点"详情"应显示原始错误文本。占用 UDP 46001 时对应"音频端口 46001…"
+  4. 采集端 → 手动输入非法主机（如 `bad host`）→ 开始发送：应弹"无法解析目标主机地址…"，状态保持"未连接"；无默认播放设备时启动发送应提示"无法采集系统声音…"
+  5. 接收端默认输出设为蓝牙耳机 → 打开接收端页：顶部应出现黄色延迟提示条；切回有线/HDMI 后重新进入页面，提示条消失（M-17 的 UI 接线已完成）。注：桥函数 `default_output_is_bluetooth` 仅 Windows 检测，Android 恒为 false
+  6. 接收端运行中观察顶部"链路 好/中/差"徽章；用限速/丢包工具或弱 Wi-Fi 制造劣化，徽章应随 RTT/抖动/丢包变化（多源取最差一档）
+  7. 设置页切 15/40 ms → 下一次启动接收，顶部"目标水位"立即为新档；运行中的会话保持启动时水位（hb_core 构造期固定，UI 文案已如实说明）
+- 预期：1-5 必过；6-7 记录实际表现。设置落盘位置：Windows 为用户配置目录（shared_preferences_windows），Android 为应用 SharedPreferences XML；清除应用数据/卸载后恢复默认。若 1 失败，检查 App 是否使用了不同 Windows 用户或便携式运行导致配置目录不一致
+
+## M-21 原生桥缺失时的启动失败界面（双语，需手动改名 DLL）
+
+- 设备：Windows 桌面
+- 前置：已按 M-20 第 1 步把界面语言持久化为 English（或中文）并完全退出 App；`flutter build windows --release` 产出 `build\windows\x64\runner\Release\harmonic_bus.exe`
+- 步骤：
+  1. 将 `build\windows\x64\runner\Release\hb_bridge.dll` 临时改名（如 `hb_bridge.dll.bak`）后启动 App
+  2. 观察错误界面标题/说明/详情标签语言：持久化为 English 时应为 "HarmonicBus failed to start / Error details"，中文时应为「HarmonicBus 启动失败 / 错误详情」
+  3. 界面应展示 `cargo build --release -p hb_bridge` 命令与可复制的底层错误，且不白屏
+  4. 恢复 DLL 后重启，App 应正常进入主界面（若上次角色为接收端则直达混音台）
+- 预期：1-4 均符合；若语言不符，检查 `SettingsStore` 的 `settings.locale` 是否写入成功（本次实现：桥加载失败时直读持久化语言，读失败回退中文）
+
+## M-22 运行中切抖动档后的停止态水位显示（需真机窗口）
+
+- 设备：Windows 桌面
+- 前置：`cargo build --release -p hb_bridge` 后 `flutter build windows --release`；默认档位为 Wi-Fi（40 ms）
+- 步骤：
+  1. 接收端页点「启动接收」，顶部应显示「目标水位 40 ms」
+  2. 运行中进入设置页把档位切到「有线 · 15 ms」，返回混音台：顶部仍应为「目标水位 40 ms」（hb_core 在会话构造期固定水位，运行中的会话不变）
+  3. 点「停止接收」：顶部应变为「目标水位 15 ms」（下一次启动将采用的档位），不应停留在 40 ms
+  4. 再点「启动接收」：顶部为「目标水位 15 ms」，且多次停止/启动保持一致
+- 预期：1-4 均符合。第 3 步是本次修复点：旧实现停止后会显示刚结束会话的旧档位，与下一次启动实际采用的档位不一致
+- 备注：自动化已用 MockBridge 覆盖同一路径（`app/test/settings_persistence_test.dart`「运行中切档」），本项只验证真实 hb_bridge 下的水位回填

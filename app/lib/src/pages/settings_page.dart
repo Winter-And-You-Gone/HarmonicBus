@@ -71,6 +71,12 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: Dimens.xl),
           Text(
+            s.autoSaveHint,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: variantColor),
+          ),
+          const SizedBox(height: Dimens.sm),
+          Text(
             s.versionFooter,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: variantColor),

@@ -5,6 +5,7 @@ import '../bridge/api.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
+import '../util/start_error.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/status_badge.dart';
@@ -20,16 +21,12 @@ class SenderPage extends StatefulWidget {
 }
 
 class _SenderPageState extends State<SenderPage> {
-  /// 模拟 mDNS 发现的接收端（mock 固定名称，非本地化文案）。
-  static const _discovered = <(String, String)>[
-    ('客厅接收机', '192.168.1.20'),
-    ('书房接收机', '192.168.1.34'),
-  ];
-
+  // v1 无 mDNS 发现桥（第 6 期排期）：只有手动输入一条目标主机路径。
   static const _manual = -1;
 
-  int _selected = 0;
+  int _selected = _manual;
   final _manualCtrl = TextEditingController();
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -42,7 +39,32 @@ class _SenderPageState extends State<SenderPage> {
       final text = _manualCtrl.text.trim();
       return text.isEmpty ? null : text;
     }
-    return _discovered[_selected].$2;
+    return null;
+  }
+
+  Future<void> _toggle({required bool running}) async {
+    if (_busy) return;
+    final bridge = context.read<HarmonicBusBridge>();
+    final settings = context.read<SettingsController>();
+    final s = settings.strings;
+    final host = _chosenHost;
+    if (!running && host == null) return;
+    setState(() => _busy = true);
+    try {
+      if (running) {
+        await bridge.stopSender();
+      } else {
+        await bridge.startSender(
+          host: host!,
+          deviceName: settings.effectiveDeviceName,
+        );
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      showBridgeError(context, s, error, receiver: false, stopping: running);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -60,7 +82,7 @@ class _SenderPageState extends State<SenderPage> {
           final ss = snap.data!;
           final running = ss.running;
           // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
-          final canPress = running || _chosenHost != null;
+          final canPress = !_busy && (running || _chosenHost != null);
           return ListView(
             padding: const EdgeInsets.all(Dimens.lg),
             children: [
@@ -69,16 +91,17 @@ class _SenderPageState extends State<SenderPage> {
                   StatusBadge(label: linkStateLabel(s, ss.link), tone: _linkTone(ss.link)),
                   const Spacer(),
                   FilledButton.icon(
-                    onPressed: canPress
-                        ? () {
-                            if (running) {
-                              bridge.stopSender();
-                            } else {
-                              bridge.startSender(host: _chosenHost!, deviceName: settings.deviceName);
-                            }
-                          }
-                        : null,
-                    icon: Icon(running ? Icons.stop : Icons.play_arrow),
+                    onPressed: canPress ? () => _toggle(running: running) : null,
+                    icon: _busy
+                        ? SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Theme.of(context).colorScheme.onPrimary,
+                            ),
+                          )
+                        : Icon(running ? Icons.stop : Icons.play_arrow),
                     label: Text(running ? s.stopSending : s.startSending),
                   ),
                 ],
@@ -100,14 +123,15 @@ class _SenderPageState extends State<SenderPage> {
                           ?.copyWith(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: Dimens.xs),
-                    for (var i = 0; i < _discovered.length; i++)
-                      _HostTile(
-                        title: _discovered[i].$1,
-                        subtitle: _discovered[i].$2,
-                        selected: _selected == i,
-                        enabled: !running,
-                        onTap: () => setState(() => _selected = i),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Dimens.sm),
+                      child: Text(
+                        s.noDiscoveredHosts,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
                       ),
+                    ),
                     _HostTile(
                       title: s.hostManual,
                       selected: _selected == _manual,
@@ -188,14 +212,12 @@ class _SenderPageState extends State<SenderPage> {
 class _HostTile extends StatelessWidget {
   const _HostTile({
     required this.title,
-    this.subtitle,
     required this.selected,
     required this.enabled,
     required this.onTap,
   });
 
   final String title;
-  final String? subtitle;
   final bool selected;
   final bool enabled;
   final VoidCallback onTap;
@@ -214,15 +236,6 @@ class _HostTile extends StatelessWidget {
         size: 20,
       ),
       title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
-      subtitle: subtitle == null
-          ? null
-          : Text(
-              subtitle!,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
     );
   }
 }

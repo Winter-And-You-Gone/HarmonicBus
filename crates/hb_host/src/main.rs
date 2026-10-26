@@ -55,13 +55,13 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 )]
 struct Cli {
     /// List loopback-capturable render devices and exit.
-    #[arg(long, conflicts_with = "command")]
+    #[arg(long, exclusive = true)]
     list_devices: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Debug)]
 enum Command {
     /// Aggregate senders' audio to this machine's default output.
     Receiver {
@@ -97,6 +97,18 @@ enum Command {
         /// output, PROBE echo timing printed for manual verification.
         #[arg(long)]
         live: bool,
+        /// Multi-source long-run soak (device-free, real 127.0.0.1 UDP).
+        /// Prints working-set and allocation trends; exits non-zero on any
+        /// failed assertion. Gate invocation:
+        /// `selftest --soak --sources 8 --minutes 10`.
+        #[arg(long, conflicts_with_all = ["quick", "live"])]
+        soak: bool,
+        /// Number of concurrent simulated sources (1..=8).
+        #[arg(long, default_value_t = 8, requires = "soak")]
+        sources: usize,
+        /// Soak duration in minutes (e.g. 480 for the overnight run).
+        #[arg(long, default_value_t = 10, requires = "soak")]
+        minutes: u64,
     },
 }
 
@@ -179,7 +191,19 @@ fn main() -> ExitCode {
             Ok(p) => sender::run(p, name.as_deref(), device.as_deref(), *probe_every),
             Err(e) => Err(e),
         },
-        Some(Command::Selftest { quick, live }) => selftest::run(*quick, *live),
+        Some(Command::Selftest {
+            quick,
+            live,
+            soak,
+            sources,
+            minutes,
+        }) => {
+            if *soak {
+                selftest::run_soak(*sources, *minutes)
+            } else {
+                selftest::run(*quick, *live)
+            }
+        }
     };
     finish(res)
 }
@@ -217,5 +241,34 @@ mod tests {
     fn jitter_presets_match_contract() {
         assert_eq!(JitterPreset::Wired.target_ms(), 15.0);
         assert_eq!(JitterPreset::Wifi.target_ms(), 40.0);
+    }
+
+    #[test]
+    fn soak_gate_cli_parses_exact_invocation() {
+        let cli = Cli::try_parse_from([
+            "hb_host",
+            "selftest",
+            "--soak",
+            "--sources",
+            "8",
+            "--minutes",
+            "10",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Selftest {
+                soak,
+                sources,
+                minutes,
+                quick,
+                live,
+            }) => {
+                assert!(soak);
+                assert_eq!(sources, 8);
+                assert_eq!(minutes, 10);
+                assert!(!quick && !live);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }

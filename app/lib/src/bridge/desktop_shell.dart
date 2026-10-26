@@ -4,25 +4,29 @@ import 'package:flutter/material.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../l10n/strings.dart';
+import '../settings/settings_controller.dart';
 import 'api.dart';
 
 /// 桌面宿主集成（Windows）：窗口选项、关窗驻留托盘、托盘菜单。
 ///
 /// 托盘走 tray_manager 0.8 的 nativeapi 面（TrayIcon/Menu 直接操作）。
-/// 界面文案中文为主（zh/en 预留：本层在 Provider 树之外，
-/// 无 SettingsController，先以常量呈现，接入持久化设置时一并本地化）。
+/// 菜单文案跟随 [SettingsController.locale]（启动前已从持久化设置载入），
+/// 语言切换时重建菜单。
 class DesktopHost with WindowListener {
-  DesktopHost({required this.bridge});
+  DesktopHost({required this.bridge, required this.settings});
 
   final HarmonicBusBridge bridge;
+  final SettingsController settings;
 
   static const _windowTitle = 'HarmonicBus';
   static const _trayIconAsset = 'assets/tray_icon.ico';
-  static const _showLabel = '显示主窗口';
-  static const _quitLabel = '退出';
 
   TrayIcon? _trayIcon;
   bool _started = false;
+
+  /// 已写入原生菜单的语言；设备名等其它设置变化不需要重建菜单。
+  String? _menuLocaleName;
 
   /// true 表示用户经托盘「退出」主动退出：onWindowClose 放行真关闭；
   /// 否则关窗 = 最小化到托盘。
@@ -34,6 +38,7 @@ class DesktopHost with WindowListener {
     if (_started) return;
     _started = true;
     windowManager.addListener(this);
+    settings.addListener(_onSettingsChanged);
     try {
       await windowManager.setPreventClose(true);
     } on Object catch (error) {
@@ -53,7 +58,10 @@ class DesktopHost with WindowListener {
       icon.icon = ImageAsset.fromAsset(_trayIconAsset);
       icon.setTooltip(_windowTitle);
       final menu = _buildMenu();
-      if (menu != null) icon.setContextMenu(menu);
+      if (menu != null) {
+        icon.setContextMenu(menu);
+        _menuLocaleName = settings.locale.name;
+      }
       // Windows 默认不自动弹菜单：右键触发由这里显式指定。
       icon.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
       icon.addListener(_onTrayEvent);
@@ -64,13 +72,30 @@ class DesktopHost with WindowListener {
     }
   }
 
+  /// 语言切换后重建菜单标签；托盘尚未初始化时由 _initTray 用当前语言构建。
+  void _onSettingsChanged() {
+    final icon = _trayIcon;
+    if (icon == null) return;
+    if (_menuLocaleName == settings.locale.name) return;
+    try {
+      final menu = _buildMenu();
+      if (menu != null) {
+        icon.setContextMenu(menu);
+        _menuLocaleName = settings.locale.name;
+      }
+    } on Object catch (error) {
+      debugPrint('DesktopHost: tray menu refresh failed: $error');
+    }
+  }
+
   Menu? _buildMenu() {
+    final labels = trayMenuLabels(settings.strings);
     final menu = Menu.create();
     final showItem = MenuItem.createWithLabelAndType(
-      _showLabel,
+      labels.show,
       MenuItemType.normal,
     );
-    final quitItem = MenuItem.createWithLabelAndType(_quitLabel, MenuItemType.normal);
+    final quitItem = MenuItem.createWithLabelAndType(labels.quit, MenuItemType.normal);
     if (menu == null || showItem == null || quitItem == null) return null;
     showItem.addListener((event) {
       if (event is MenuItemClickedEvent) unawaited(showMainWindow());
@@ -83,6 +108,12 @@ class DesktopHost with WindowListener {
     return menu;
   }
 
+  /// Tray labels for a locale. Pure so the bilingual mapping is testable
+  /// without native menu handles (widget tests cannot create a tray icon).
+  @visibleForTesting
+  static ({String show, String quit}) trayMenuLabels(Strings s) =>
+      (show: s.trayShow, quit: s.trayQuit);
+
   void _onTrayEvent(TrayIconEvent event) {
     // 左键单击托盘 = 唤起主窗口。
     if (event is TrayIconClickedEvent) unawaited(showMainWindow());
@@ -93,10 +124,12 @@ class DesktopHost with WindowListener {
     await windowManager.focus();
   }
 
-  /// 优雅退出：先停收发会话（bye 帧经 50ms flush 落地），再拆托盘与窗口。
+  /// 优雅退出：先停收发会话（bye 帧经 50ms flush 落地），再落盘设置、
+  /// 拆托盘与窗口。
   Future<void> quit() async {
     if (_quitting) return;
     _quitting = true;
+    settings.removeListener(_onSettingsChanged);
     try {
       await windowManager.setPreventClose(false);
     } on Object catch (error) {
@@ -111,6 +144,14 @@ class DesktopHost with WindowListener {
       await bridge.stopSender();
     } on Object catch (error) {
       debugPrint('DesktopHost: stopSender on quit failed: $error');
+    }
+    try {
+      await settings.flush().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => debugPrint('DesktopHost: settings flush timed out'),
+      );
+    } on Object catch (error) {
+      debugPrint('DesktopHost: settings flush on quit failed: $error');
     }
     bridge.dispose();
     try {
@@ -131,14 +172,17 @@ class DesktopHost with WindowListener {
 
 /// 桌面宿主引导：窗口选项 + ready 回调里启动关窗拦截/托盘。
 /// window_manager 不可用时降级为直接启动（无托盘/无关窗拦截）。
-Future<void> initDesktopHost(HarmonicBusBridge bridge) async {
+Future<void> initDesktopHost(
+  HarmonicBusBridge bridge, {
+  required SettingsController settings,
+}) async {
   const windowOptions = WindowOptions(
     size: Size(1120, 780),
     minimumSize: Size(860, 600),
     center: true,
     title: 'HarmonicBus',
   );
-  final host = DesktopHost(bridge: bridge);
+  final host = DesktopHost(bridge: bridge, settings: settings);
   try {
     await windowManager.ensureInitialized();
     windowManager.waitUntilReadyToShow(windowOptions, host.start);
@@ -149,14 +193,24 @@ Future<void> initDesktopHost(HarmonicBusBridge bridge) async {
 }
 
 /// 桥初始化失败界面（不白屏）：说明缺什么、怎么修，并展示底层错误。
+///
+/// 文案按持久化的界面语言显示——此时 [SettingsController] 尚未创建，
+/// 调用方（main）负责先读 `SettingsStore` 再构造本界面。
 class BridgeInitErrorApp extends StatelessWidget {
-  const BridgeInitErrorApp({super.key, required this.error});
+  const BridgeInitErrorApp({
+    super.key,
+    required this.error,
+    this.locale = AppLocale.zh,
+  });
 
   final Object error;
+  final AppLocale locale;
 
   @override
   Widget build(BuildContext context) {
+    final s = Strings.of(locale);
     const detailStyle = TextStyle(fontSize: 12, fontFamily: 'monospace');
+    final scheme = Theme.of(context).colorScheme;
     return MaterialApp(
       title: 'HarmonicBus',
       debugShowCheckedModeBanner: false,
@@ -174,15 +228,12 @@ class BridgeInitErrorApp extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Icon(
-                          Icons.error_outline,
-                          color: Theme.of(context).colorScheme.error,
-                        ),
+                        Icon(Icons.error_outline, color: scheme.error),
                         const SizedBox(width: 12),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'HarmonicBus 启动失败',
-                            style: TextStyle(
+                            s.initErrorTitle,
+                            style: const TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w600,
                             ),
@@ -191,16 +242,29 @@ class BridgeInitErrorApp extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    const Text(
-                      '核心会话组件（hb_bridge.dll）未找到或无法加载。'
-                      '请确认已按仓库根目录构建 Rust 动态库：\n\n'
-                      '    cargo build --release -p hb_bridge\n\n'
-                      '然后重新启动本程序。详见仓库 README。',
+                    Text(s.initErrorLead),
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const SelectableText(
+                        'cargo build --release -p hb_bridge',
+                        style: detailStyle,
+                      ),
                     ),
+                    const SizedBox(height: 12),
+                    Text(s.initErrorHint),
                     const SizedBox(height: 16),
-                    const Text(
-                      '错误详情：',
-                      style: TextStyle(fontWeight: FontWeight.w600),
+                    Text(
+                      s.errorDetailsTitle,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 8),
                     Flexible(

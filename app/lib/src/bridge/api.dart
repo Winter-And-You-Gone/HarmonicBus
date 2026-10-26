@@ -21,6 +21,10 @@ enum JitterTier {
   final double targetMs;
 }
 
+/// 链路质量分档，对齐 `hb_bridge::api::quality::LinkQuality`（好/中/差）。
+/// 顺序即严重度：聚合多源时取枚举序号最大者。
+enum LinkQuality { good, fair, poor }
+
 /// 每源快照（对应 hb_core SourceStats）。
 class SourceSnapshot {
   const SourceSnapshot({
@@ -146,6 +150,21 @@ abstract class HarmonicBusBridge {
   Future<void> startReceiver({required String deviceName, required JitterTier jitterTier});
 
   Future<void> stopReceiver();
+
+  /// 一次性覆盖抖动目标水位（毫秒），在下一次 `startReceiver` 生效。
+  /// 引擎在会话构造期固定水位，运行中的会话不会被热改。
+  void setJitterTargetNow(double jitterMs);
+
+  /// 用接收端视角的实测值（SourceStats）做链路质量分档。
+  LinkQuality linkQuality({
+    required double rttMs,
+    required double jitterMs,
+    required double lossPct,
+  });
+
+  /// 当前默认播放设备是否疑似蓝牙（Windows 侧按端点友好名匹配；
+  /// 其他平台恒为 false）。用于接收端延迟黄条。
+  Future<bool> defaultOutputIsBluetooth();
 
   /// 范围 [minGainDb, maxGainDb]，实现方负责钳位。
   Future<void> setSourceGain(int streamId, double gainDb);

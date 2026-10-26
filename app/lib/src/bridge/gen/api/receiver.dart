@@ -10,7 +10,19 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
+// These functions are ignored because they are not marked as `pub`: `clear_jitter_override`, `jitter_override`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
+
+/// Set the jitter-buffer target used by the **next** receiver start.
+///
+/// `hb_core` fixes each `ReceiverRt`'s watermark at construction
+/// (`ReceiverEngine::new`), so a session that is already running keeps its
+/// current target; the value is stored and applied when the UI next calls
+/// [`ReceiverSession::start`]. This lets the settings page change the tier
+/// without restarting the application. Values are clamped to 2..=250 ms;
+/// non-finite input is rejected.
+void setJitterTargetNow({required double jitterMs}) =>
+    RustLib.instance.api.crateApiReceiverSetJitterTargetNow(jitterMs: jitterMs);
 
 /// 接收端会话：绑定 TCP 控制 + UDP 音频（mDNS 广播），混音播放走本机默认
 /// 输出设备（音频数据不过桥）。

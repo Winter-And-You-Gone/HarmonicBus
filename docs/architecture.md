@@ -11,8 +11,10 @@
 │  jitter：每源抖动缓冲  mix：混音+增益  resample：rubato 漂移补偿      │
 ├─ hb_net（I/O 层）───────────────────────────────────────────────────┤
 │  TCP 控制连接（长度前缀+JSON）、UDP 音频 socket、mDNS 广播/发现、重连 │
-├─ hb_audio_win（平台音频，第 1 期 A）────────────────────────────────┤
+├─ hb_audio_win（平台音频·Windows，第 1 期 A）─────────────────────────┤
 │  WASAPI loopback 采集回调 → hb_core；播放回调 ← hb_core              │
+├─ hb_audio_android（平台音频·Android，第 5 期）───────────────────────┤
+│  接收端 Oboe 播放回调 ← hb_core；采集在 Kotlin 层（第 4 期 JNI 通路）│
 ├─ hb_host（装配，总指挥维护）────────────────────────────────────────┤
 │  CLI：解析角色/参数，把 core+net+audio 的线程接起来                   │
 └──────────────────────────────────────────────────────────────────────┘
@@ -33,11 +35,12 @@
 ## 目录
 
 ```
-crates/hb_core      纯逻辑（第 1 期 Agent C）
-crates/hb_net       网络 I/O（第 1 期 Agent B）
-crates/hb_audio_win WASAPI（第 1 期 Agent A）
-crates/hb_host      装配/CLI（总指挥）
-app/                Flutter（第 3 期）
-tools/bench         延迟基准（第 2 期）
-docs/               契约（本目录）
+crates/hb_core          纯逻辑（第 1 期 Agent C）
+crates/hb_net           网络 I/O（第 1 期 Agent B）
+crates/hb_audio_win     WASAPI（第 1 期 Agent A）
+crates/hb_audio_android Oboe 接收端播放（第 5 期）
+crates/hb_host          装配/CLI（总指挥）
+app/                    Flutter（第 3 期；安卓采集壳第 4 期）
+scripts/                构建/打包脚本与 Inno Setup（第 5 期）
+docs/                   契约（本目录）
 ```

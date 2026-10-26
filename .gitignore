@@ -5,3 +5,10 @@ app/build/
 app/windows/flutter/ephemeral/
 .env
 app/android/app/src/main/jniLibs/
+# Release artifacts (installers/APKs) — rebuilt, never committed.
+/dist/
+# Signing material: never commit the keystore or its local config.
+# The placeholder keystore lives outside the repo (X:\keys by convention).
+*.jks
+*.keystore
+app/android/key.properties

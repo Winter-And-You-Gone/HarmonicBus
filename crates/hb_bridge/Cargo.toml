@@ -23,9 +23,17 @@ anyhow = "1"
 rtrb = "0.3"
 
 # Android-only: JNI exports for the Kotlin capture host (platform-supplied
-# PCM seam, docs/ffi.md「Android JNI」). Not compiled on any other target.
+# PCM seam, docs/ffi.md「Android JNI」) and the Oboe playback backend
+# (receiver mixer). Not compiled on any other target.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+hb_audio_android = { path = "../hb_audio_android" }
+
+# Windows-only: default render endpoint lookup for the Bluetooth warning
+# (default_output_is_bluetooth). Same wasapi version as hb_audio_win, so it
+# adds no new package to the graph.
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.26"
 
 [lints.rust]
 # The `frb` proc macro emits cfg(frb_expand)-gated code when the codegen
