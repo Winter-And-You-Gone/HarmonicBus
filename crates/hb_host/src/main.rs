@@ -36,6 +36,7 @@
 //! completion on its own schedule.
 
 mod alloc_counter;
+mod browse;
 mod pace;
 mod pcm_ring;
 mod receiver;
@@ -109,6 +110,13 @@ enum Command {
         /// Soak duration in minutes (e.g. 480 for the overnight run).
         #[arg(long, default_value_t = 10, requires = "soak")]
         minutes: u64,
+    },
+    /// mDNS diagnostic: browse `_harmonicbus._tcp` and print Up/Down events
+    /// (checks whether a running receiver is discoverable from this machine).
+    Browse {
+        /// How long to browse before exiting (seconds).
+        #[arg(long, default_value_t = 30)]
+        seconds: u64,
     },
 }
 
@@ -204,6 +212,7 @@ fn main() -> ExitCode {
                 selftest::run(*quick, *live)
             }
         }
+        Some(Command::Browse { seconds }) => browse::run(*seconds),
     };
     finish(res)
 }

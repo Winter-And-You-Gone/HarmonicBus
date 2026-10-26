@@ -90,6 +90,7 @@ class CaptureForegroundService : Service() {
             buildNotification(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
         )
+        Log.i(TAG, "capture: foreground service up (mediaProjection)")
 
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val proj: MediaProjection = try {
@@ -126,6 +127,7 @@ class CaptureForegroundService : Service() {
             return
         }
         audioRecord = record
+        Log.i(TAG, "capture: AudioRecord up (encoding=$activeEncoding)")
 
         // WifiLock WIFI_MODE_FULL_LOW_LATENCY（任务 3）：锁屏后维持低延迟 WiFi；
         // LockPair 保证 acquire/release 严格配对。
@@ -146,6 +148,7 @@ class CaptureForegroundService : Service() {
         running.set(true) // reader-loop gate; teardown clears it before joining
         val encoding = activeEncoding
         readerThread = thread(name = "hb-capture-read") {
+            Log.i(TAG, "capture: reader thread started (feeding Rust)")
             readLoop(record, holder, encoding)
         }
         listener()?.onCaptureReady()
@@ -260,6 +263,7 @@ class CaptureForegroundService : Service() {
     }
 
     private fun fail(reason: String) {
+        Log.w(TAG, "capture failed: $reason")
         listener()?.onCaptureFailed(reason)
         teardown()
     }

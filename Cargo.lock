@@ -561,7 +561,7 @@ checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hb_audio_android"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hb_core",
  "oboe",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "hb_audio_win"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hb_core",
  "wasapi",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "hb_bridge"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",
@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "hb_core"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "rtrb",
  "rubato",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "hb_host"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "clap",
  "ctrlc",
@@ -614,9 +614,10 @@ dependencies = [
 
 [[package]]
 name = "hb_net"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hb_core",
+ "if-addrs",
  "mdns-sd",
  "serde",
  "serde_json",

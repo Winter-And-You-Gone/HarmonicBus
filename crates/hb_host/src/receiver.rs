@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{DEFAULT_NAME, EngineConfig, EngineEvent, MAX_SOURCES, SourceId};
 use hb_net::{
-    AUDIO_PORT, AudioSocket, CTRL_PORT, ControlServer, Discovery, MdnsDiscovery, ServerConfig,
-    ServerEvent, StreamFilter,
+    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, Discovery,
+    MdnsDiscovery, ServerConfig, ServerEvent, StreamFilter,
 };
 
 /// Max UDP audio datagram: 24 B header + 120 frames × 2ch × 4 B.
@@ -49,6 +49,17 @@ pub fn run(name: Option<&str>, jitter_target_ms: f32) -> Result<(), String> {
     {
         eprintln!("warning: mDNS advertise failed: {e}");
     }
+
+    // Broadcast discovery responder (protocol.md §0.1): survives APs that
+    // filter multicast; bind failure just means mDNS-only discovery. Kept in
+    // scope so the responder lives until the receiver shuts down.
+    let _bcast = match BroadcastResponder::bind(name.clone(), CTRL_PORT) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            eprintln!("warning: broadcast discovery unavailable ({e})");
+            None
+        }
+    };
 
     let (mut engine, mut rt) = ReceiverEngine::new(EngineConfig {
         device_name: name.clone(),

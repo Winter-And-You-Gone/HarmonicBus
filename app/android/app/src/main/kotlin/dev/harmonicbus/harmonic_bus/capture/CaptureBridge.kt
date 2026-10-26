@@ -10,6 +10,7 @@ package dev.harmonicbus.harmonic_bus.capture
  */
 object CaptureBridge : NativeCaptureLink, SessionStopper {
     private const val LIB_NAME = "hb_bridge"
+    private const val TAG = "hb-capture"
 
     /** 0 = untried, 1 = loaded, 2 = failed. */
     @Volatile
@@ -23,6 +24,9 @@ object CaptureBridge : NativeCaptureLink, SessionStopper {
                     System.loadLibrary(LIB_NAME)
                     1
                 } catch (t: Throwable) {
+                    // A silent false here looks exactly like "session never
+                    // starts" downstream; surface the cause to logcat.
+                    android.util.Log.w(TAG, "libhb_bridge.so load failed; native probes disabled", t)
                     2
                 }
             }

@@ -54,6 +54,9 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var poller: java.util.concurrent.ScheduledExecutorService? = null
 
+    /** Last poller snapshot pushed to logcat (state-change logging only). */
+    private var lastLoggedState: String? = null
+
     /** Poller results hop here; service start/stop must run on the main thread. */
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -149,8 +152,10 @@ class MainActivity : FlutterFragmentActivity() {
         }
         executor.scheduleWithFixedDelay(
             {
-                machine.onTick(CaptureBridge.isSenderActive())
+                val senderActive = CaptureBridge.isSenderActive()
+                machine.onTick(senderActive)
                 val receiverActive = ReceiverBridge.isReceiverActive()
+                logStateChange(senderActive, receiverActive)
                 mainHandler.post {
                     // A posted tick can outlive the activity; applicationContext
                     // keeps the sync safe and the service is process-scoped.
@@ -164,6 +169,19 @@ class MainActivity : FlutterFragmentActivity() {
             TimeUnit.MILLISECONDS,
         )
         poller = executor
+    }
+
+    /**
+     * One logcat line per (sender, receiver, auth-state) transition — the
+     * "connected but zero packets sent" class of field reports is otherwise
+     * undiagnosable (a stuck authorization flow is invisible to the UI).
+     */
+    private fun logStateChange(senderActive: Boolean, receiverActive: Boolean) {
+        val snapshot = "sender=$senderActive receiver=$receiverActive auth=${machine.state}"
+        if (snapshot != lastLoggedState) {
+            lastLoggedState = snapshot
+            android.util.Log.i("hb-host", snapshot)
+        }
     }
 
     private fun stopPoller() {

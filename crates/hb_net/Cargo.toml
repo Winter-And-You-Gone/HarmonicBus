@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 hb_core = { path = "../hb_core" }
+if-addrs = "0.15"
 mdns-sd = "0.21.6"
 serde = { workspace = true }
 serde_json = { workspace = true }

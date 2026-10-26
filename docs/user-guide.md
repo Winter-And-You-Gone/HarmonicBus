@@ -1,6 +1,6 @@
 # HarmonicBus 用户手册
 
-适用版本：v1.1.0（Windows / Android）
+适用版本：v1.1.1（Windows / Android）
 最后更新：2026-10-26
 
 HarmonicBus 把局域网内多台设备的**系统声音**汇聚到一台接收端，混音后用接收端的耳机或音箱播放。典型用法：电脑放视频、手机放音乐，所有声音都从同一副耳机出来；耳机只插在接收端。
@@ -127,19 +127,21 @@ Windows 和 Android 都可以做接收端。Android 接收端输出到手机扬�
 |---|---|---|---|
 | 46000 | TCP | 入站（接收端） | 控制通道：握手、保活、统计 |
 | 46001 | UDP | 入站（接收端） | 音频数据 |
-| 5353 | UDP | 局域网组播 | mDNS 广播/自动发现（可选；不可用时手动输入 IP） |
+| 46002 | UDP | 入站（接收端） | 广播发现应答（自动发现兜底，与 mDNS 二选一即可用） |
+| 5353 | UDP | 局域网组播 | mDNS 自动发现（可选；被路由器/AP 过滤时走 46002 广播兜底） |
 
 ### 4.2 Windows 防火墙放行
 
 第一次开始接收/发送时若弹窗询问，勾选**专用网络**并允许即可。若当时点了"取消"或仍连不上，可手动放行：
 
-图形界面：控制面板 → 系统和安全 → Windows Defender 防火墙 → 高级设置 → 入站规则 → 新建规则 → 端口 → TCP，填入 `46000` → 允许连接 → 勾选专用/域 → 命名"HarmonicBus TCP 46000"。对 UDP `46001` 和 UDP `5353` 重复一次。
+图形界面：控制面板 → 系统和安全 → Windows Defender 防火墙 → 高级设置 → 入站规则 → 新建规则 → 端口 → TCP，填入 `46000` → 允许连接 → 勾选专用/域 → 命名"HarmonicBus TCP 46000"。对 UDP `46001`、UDP `46002` 和 UDP `5353` 重复一次。
 
 管理员 PowerShell / CMD（一条命令添加一条规则）：
 
 ```bat
 netsh advfirewall firewall add rule name="HarmonicBus TCP 46000" dir=in action=allow protocol=TCP localport=46000
 netsh advfirewall firewall add rule name="HarmonicBus UDP 46001" dir=in action=allow protocol=UDP localport=46001
+netsh advfirewall firewall add rule name="HarmonicBus UDP 46002" dir=in action=allow protocol=UDP localport=46002
 netsh advfirewall firewall add rule name="HarmonicBus mDNS 5353" dir=in action=allow protocol=UDP localport=5353
 ```
 
@@ -159,7 +161,7 @@ netsh advfirewall firewall delete rule name="HarmonicBus mDNS 5353"
 - **关闭 AP 隔离 / 客户端隔离**（AP Isolation / Client Isolation）：否则设备之间无法互访。
 - **不要用访客网络**：访客网络通常默认隔离设备。
 - 接收端尽量**接网线**；必须用 Wi-Fi 时，让接收端靠近路由器、减少隔墙。
-- 如路由器有 **IGMP Snooping / 组播** 开关，保持开启有利于 mDNS 自动发现；关闭时手动输入 IP 仍可正常使用。
+- 自动发现同时走 mDNS 组播和 UDP 广播兜底，路由器的 IGMP Snooping / 组播开关**无需调整**；关闭组播只影响 mDNS，广播兜底仍可用。
 - 2.4 GHz 延迟和抖动明显更大，不作为验收网络。
 
 ---
@@ -218,7 +220,7 @@ Android 的 Doze 和各家 ROM 的省电策略会在锁屏后限制网络、冻�
 
 ### 7.1 采集端发现不到接收端 / 连不上
 
-1. **先看自动发现**：采集端进入发送页约 1 秒后，「自动发现」列表应出现接收端；点选后点 **开始发送**。若列表为空或提示"自动发现不可用"，改用 **手动输入** 填接收端 IP。
+1. **先看自动发现**：采集端进入发送页约 1 秒后，「自动发现」列表应出现接收端；点选后点 **开始发送**。自动发现同时走 mDNS（组播）和 UDP 广播兜底，一般路由器无需任何组播设置；若列表为空或提示"自动发现不可用"，改用 **手动输入** 填接收端 IP。PC 上还可用仓库的 `hb_host.exe browse` 命令直接查看本机能发现哪些接收端（排查防火墙/网段时用）。
 2. 确认两台设备在**同一网段**：IP 前三段相同（例如都是 `192.168.1.x`），且都连在主路由器上，不是访客网络。
 3. 确认接收端已点 **启动接收**，状态为"运行中"。
 4. 在采集端用浏览器或命令行测试连通性：
@@ -270,7 +272,7 @@ Android 的 Doze 和各家 ROM 的省电策略会在锁屏后限制网络、冻�
 
 ### 7.7 其他已知限制
 
-- 自动发现依赖 mDNS 组播：跨 VLAN、AP 隔离、访客网络或禁用组播时列表可能为空；此时手动输入 IP 仍可正常连接。
+- 自动发现同时使用 mDNS（UDP 5353 组播）和 UDP 广播（UDP 46002）兜底，常见路由器/IGMP 侦听无需任何配置；两路都被过滤时（严格 AP 隔离等）请手动输入 IP。
 - 双开：第二个实例启动接收端会因端口占用失败，界面只会回到停止态，不会弹错误框。
 - 接收端异常退出后，采集端会在数秒内显示"重连中"，接收端重新启动后自动恢复。
 - 设备名重复时，接收端可能把两个来源显示为同名；请给设备起不同名字。
@@ -286,12 +288,12 @@ Android 的 Doze 和各家 ROM 的省电策略会在锁屏后限制网络、冻�
 
 ---
 
-## 9. 已知限制（v1.1.0）
+## 9. 已知限制（v1.1.1）
 
 - 音频格式固定 48 kHz / 立体声 / f32，不协商、不压缩；不支持 44.1 kHz 原生采集设备以外的特殊格式（会自动重采样）。
 - 单台接收端最多 8 路来源。
 - 发送端没有逐包 ACK，"水位/丢包"以接收端统计为准。
-- 自动发现依赖 mDNS（UDP 5353）和同一网段/组播可达；跨 VLAN、AP 隔离或禁用组播时请手动输入 IP。
+- 自动发现同时走 mDNS（UDP 5353）与 UDP 广播（UDP 46002）双通道；AP 隔离/访客网络会同时挡住两者，此时请手动输入 IP。
 - Android 接收端锁屏保活已加前台服务 + WifiLock/唤醒锁，但厂商 ROM 的深度省电仍可能中断；Android 13+ 若拒绝通知权限，前台服务仍运行但通知不可见。
 - 不支持开机自启；Windows 关闭窗口后驻留系统托盘。
 - 设置保存在本机（Windows 注册表/配置文件，Android SharedPreferences）；卸载 App 会清除。

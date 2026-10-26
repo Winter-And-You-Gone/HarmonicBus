@@ -99,6 +99,7 @@ pub mod audio_socket;
 pub mod clock;
 pub mod control_client;
 pub mod control_server;
+pub mod discovery_broadcast;
 pub mod frame;
 pub mod keepalive;
 pub mod mdns;
@@ -111,6 +112,9 @@ pub use control_client::{
     ClientConfig, ClientEvent, ClientLossReason, ClientSendError, ControlClient,
 };
 pub use control_server::{ControlServer, LeaveReason, ServerConfig, ServerEvent, ServerSendError};
+pub use discovery_broadcast::{
+    BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, probe,
+};
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
 pub use keepalive::{KeepaliveTracker, TickAction};
 pub use mdns::{

@@ -29,8 +29,8 @@ use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
 use hb_net::{
-    AUDIO_PORT, AudioSocket, CTRL_PORT, ControlServer, Discovery, MdnsDiscovery, ServerConfig,
-    ServerEvent, StreamFilter,
+    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, Discovery,
+    MdnsDiscovery, ServerConfig, ServerEvent, StreamFilter,
 };
 
 #[cfg(target_os = "android")]
@@ -111,6 +111,8 @@ struct Running {
     pull_thread: Option<JoinHandle<()>>,
     /// Dropping stops the mDNS advertise.
     _mdns: Option<MdnsDiscovery>,
+    /// Dropping stops the UDP-broadcast discovery responder (§0.1 fallback).
+    _bcast: Option<BroadcastResponder>,
 }
 
 /// Receiver session (non-RT side). All methods are `&self` and thread-safe:
@@ -164,6 +166,21 @@ impl ReceiverCore {
             None
         };
 
+        // UDP-broadcast discovery responder (protocol.md §0.1 fallback): the
+        // mDNS path can be filtered by APs / phone multicast locks; broadcast
+        // is not. Bind failure degrades to mDNS-only with a warning.
+        let bcast = if opts.advertise {
+            match BroadcastResponder::bind(opts.name.clone(), ctrl_addr.port()) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    eprintln!("hb_bridge rx: broadcast discovery unavailable ({e})");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let (mut engine, rt) = ReceiverEngine::new(EngineConfig {
             device_name: opts.name.clone(),
             jitter_target_ms: opts.jitter_target_ms,
@@ -179,6 +196,7 @@ impl ReceiverCore {
             Err(e) => {
                 server.shutdown();
                 drop(mdns);
+                drop(bcast);
                 return Err(e);
             }
         };
@@ -326,6 +344,7 @@ impl ReceiverCore {
                 owner_thread,
                 pull_thread,
                 _mdns: mdns,
+                _bcast: bcast,
             })),
         })
     }

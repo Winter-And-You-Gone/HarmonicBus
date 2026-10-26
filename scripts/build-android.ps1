@@ -7,8 +7,11 @@
     Steps (all required unless skipped):
       1. cargo ndk (arm64-v8a, armeabi-v7a, x86_64) builds libhb_bridge.so
          into app\android\app\src\main\jniLibs\<abi>\
-      2. flutter build apk --release (fat APK with all three ABIs)
-      3. copies the APK to dist\ for delivery
+      2. packages libc++_shared.so next to it (libhb_bridge.so NEEDs it; the
+         oboe C++ runtime is linked dynamically, see
+         crates\hb_audio_android\build.rs)
+      3. flutter build apk --release (fat APK with all three ABIs)
+      4. copies the APK to dist\ for delivery
 
     Release signing is read from app\android\key.properties. Without it Gradle
     falls back to the debug key (smoke tests only; never distribute).
@@ -139,13 +142,37 @@ if ($SkipRust) {
     }
 }
 
+# --- 1b. Package the C++ runtime ------------------------------------------
+# libhb_bridge.so links oboe's C++ against the NDK's shared libc++; without
+# this file in the APK dlopen fails with "library libc++_shared.so not found".
+Write-Step 'Packaging libc++_shared.so into jniLibs'
+$prebuilt = Get-ChildItem -LiteralPath (Join-Path $env:ANDROID_NDK_HOME 'toolchains\llvm\prebuilt') -Directory |
+    Select-Object -First 1
+if (-not $prebuilt) {
+    throw "No toolchain host dir under $env:ANDROID_NDK_HOME\toolchains\llvm\prebuilt."
+}
+$tripleByAbi = @{
+    'arm64-v8a'   = 'aarch64-linux-android'
+    'armeabi-v7a' = 'arm-linux-androideabi'
+    'x86_64'      = 'x86_64-linux-android'
+}
 foreach ($abi in $Abis) {
-    $so = Join-Path $JniLibsDir "$abi\libhb_bridge.so"
-    if (-not (Test-Path -LiteralPath $so)) {
-        throw "Missing native library: $so"
+    $src = Join-Path $prebuilt.FullName "sysroot\usr\lib\$($tripleByAbi[$abi])\libc++_shared.so"
+    if (-not (Test-Path -LiteralPath $src)) {
+        throw "libc++_shared.so missing in NDK sysroot: $src"
     }
-    $mb = [Math]::Round((Get-Item -LiteralPath $so).Length / 1MB, 2)
-    Write-Host ("  {0,-14} {1,7} MB" -f $abi, $mb)
+    Copy-Item -LiteralPath $src -Destination (Join-Path $JniLibsDir "$abi\libc++_shared.so") -Force
+}
+
+foreach ($abi in $Abis) {
+    foreach ($name in 'libhb_bridge.so', 'libc++_shared.so') {
+        $so = Join-Path $JniLibsDir "$abi\$name"
+        if (-not (Test-Path -LiteralPath $so)) {
+            throw "Missing native library: $so"
+        }
+        $mb = [Math]::Round((Get-Item -LiteralPath $so).Length / 1MB, 2)
+        Write-Host ("  {0,-14} {1,-20} {2,7} MB" -f $abi, $name, $mb)
+    }
 }
 
 # --- 2. Flutter APK ------------------------------------------------------
