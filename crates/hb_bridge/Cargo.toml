@@ -22,6 +22,11 @@ anyhow = "1"
 # thread — same discipline as hb_host (docs/ffi.md RT rules).
 rtrb = "0.3"
 
+# Android-only: JNI exports for the Kotlin capture host (platform-supplied
+# PCM seam, docs/ffi.md「Android JNI」). Not compiled on any other target.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
 [lints.rust]
 # The `frb` proc macro emits cfg(frb_expand)-gated code when the codegen
 # parser expands the crate (flutter_rust_bridge_codegen); register the cfg

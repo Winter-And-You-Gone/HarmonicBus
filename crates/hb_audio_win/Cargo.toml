@@ -6,7 +6,11 @@ license.workspace = true
 
 [dependencies]
 hb_core = { path = "../hb_core" }
+
 # WASAPI wrappers: loopback capture (render device + capture direction),
 # IAudioClient3 shared small periods, event handles with timeout and device
 # enumeration. Contains all COM/unsafe so this crate stays safe-code only.
+# Windows-only: mobile targets (the Android cdylib of hb_bridge) build this
+# crate's stub path instead (see lib.rs), keeping one dependency graph.
+[target.'cfg(windows)'.dependencies]
 wasapi = "0.26"

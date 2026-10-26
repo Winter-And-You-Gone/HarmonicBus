@@ -108,3 +108,36 @@
   6. 双开实例：第二实例接收端启动应失败（端口占用）——当前 UI 只回停止态，无错误弹窗（已知局限，见集成报告）
 - 预期：以上 1-4 全过；5 可选；6 记录实际表现
 
+
+## M-10 安卓壳首装走查（第 3 期安卓壳，需真机；本机无 adb 设备未执行）
+
+- 设备：Android 10 (API 29)+ 真机，arm64-v8a 或 armeabi-v7a；x86_64 包仅供模拟器（本项目不测）
+- 前置：app/ 目录 `flutter build apk --release`，产物 `build\app\outputs\flutter-apk\app-release.apk`（fat APK：arm64-v8a / armeabi-v7a / x86_64 三 ABI 均含 libhb_bridge.so）
+- 步骤：
+  1. 安装并启动：主界面出现（非白屏、非「启动失败」错误页）——libhb_bridge.so 由 FRB 默认加载器 `DynamicLibrary.open("libhb_bridge.so")` 从 APK native lib 目录加载
+  2. 首页：接收端卡整体压暗、右侧「下期开放」角标、点击不跳转；采集端卡可正常进入采集端页
+  3. 采集端页点「开始发送」（无接收端在线）：观察失败呈现方式——当前 startSender 抛错未被 sender_page 捕获（Rust 桩返回 "WASAPI loopback capture is Windows-only"，安卓采集通路第 4 期接 JNI AudioRecord），预期进程不崩溃
+  4. 设置页语言切换、设备名修改正常
+- 预期：1、2、4 必过；3 记录实际表现（报错不崩即达标，接错提示优化属第 4 期）
+
+## M-11 安卓 MediaProjection 授权流程与兜底（第 4 期采集通路，需真机）
+
+- 设备：Android 10 (API 29)+ 真机（arm64-v8a）；Windows 接收机同局域网（可选，仅影响"连接中"观感）
+- 前置：app/ 目录 `flutter build apk --release` 产物安装（apk 内已含 capture 服务声明与三 ABI libhb_bridge.so）
+- 步骤：
+  1. 采集端页输入接收机 IP → 点「开始发送」→ 约 150ms 内弹出系统「投放至其他设备/开始录制」授权框（Android 13+ 若未授予通知权限，会先弹通知权限框，拒绝后仍继续弹授权框）
+  2. 授权框点「立即开始」→ 状态栏出现常驻通知「HarmonicBus 采集运行中」（IMPORTANCE_LOW 静音）；接收端出现该设备源并出声
+  3. 拒绝路径：再次开始发送 → 授权框点「取消」→ 应弹 toast「录屏授权被拒绝，已停止发送」，UI 回空态（Rust 会话已发 bye，快照流 running=false）
+  4. 撤销路径：采集运行中从系统投屏控制停止投放 → toast「屏幕采集已被系统停止，已断开发送」，UI 回空态
+  5. 切后台/回前台/旋转屏幕，会话与采集不中断（singleTop + configChanges）
+- 预期：1-2 无崩溃无 SecurityException（服务先 startForeground(mediaProjection) 再 getMediaProjection，Android 14+ 强制顺序）；3-4 兜底生效、无 Dart 红屏；通知按钮「电池优化设置」仅在应用未被电池豁免时出现
+
+## M-12 安卓 WifiLock/电池优化/锁屏断流（第 4 期采集通路，需真机；与 M-4 配合）
+
+- 设备：Android 10+ 真机（5GHz WiFi）→ Windows 接收机；记录厂商 ROM 型号
+- 前置：M-11 全部通过（会话+采集可建立）
+- 步骤：
+  1. 采集运行中锁屏 3 分钟再亮屏：接收端音乐不断流（验证前台服务 + WifiLock WIFI_MODE_FULL_LOW_LATENCY 生效；M-4 的 5 分钟版以其为准）
+  2. 展开常驻通知 → 点「电池优化设置」→ 应跳到系统电池优化列表页；将本应用改为"不允许优化"后重开会话，通知上该按钮消失
+  3. 未豁免状态锁屏 10 分钟，观察是否断流/掉线（各 ROM 省电策略差异如实记录）
+- 预期：1 不断流；2 跳转正确、按钮随豁免状态消失；3 记录实际表现（国产 ROM 可能需手动白名单，如实记录现象）

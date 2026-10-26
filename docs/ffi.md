@@ -47,5 +47,5 @@ fn stats(&self) -> SenderStats
 ## 未来宿主接入（预告，不实现）
 
 - Flutter（flutter_rust_bridge）：包一层 `hb_receiver_start(cfg) -> Handle` 风格 API，事件经轮询/流回 Dart。
-- Android JNI：Kotlin 采集线程拿 PCM 后直接 `push_pcm`（c ABI 导出 `hb_push_pcm`），不经过 Dart。
+- Android：Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（第 4 期实现定稿，与"C ABI"原案的原理一致——音频不过 UI 层）。
 - Windows 宿主（hb_host）：直接用上述 Rust API。

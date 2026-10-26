@@ -22,12 +22,23 @@
 //! Non-goals for this layer (v1): no automatic device-switch/invalidation
 //! recovery (a removed default device ends the stream; callers re-open), no
 //! exclusive mode, no resampler quality above linear interpolation.
+//!
+//! Platform scope: the WASAPI backend exists only on Windows. Other targets
+//! (the Android cdylib of `hb_bridge`, today) compile the same API surface as
+//! stubs that return [`AudioError::Backend`] — the graph stays single-crate,
+//! and a non-Windows caller fails loudly instead of linking COM symbols.
 
+#[cfg(windows)]
 mod capture;
+#[cfg(windows)]
 mod convert;
+#[cfg(windows)]
 mod playback;
 
+#[cfg(not(windows))]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
@@ -104,6 +115,7 @@ impl Drop for OutputHandle {
 /// Duration of `frames` at the HB sample rate, rounded to ns. A single frame
 /// (20833.33… ns) is not an integral ns count; the rounding is absorbed by
 /// the capture silence pacing, which tracks the real clock.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn frame_dur_ns(frames: usize) -> u64 {
     (frames as f64 * 1e9 / f64::from(hb_core::types::HB_FORMAT.sample_rate)).round() as u64
 }
@@ -121,6 +133,7 @@ pub(crate) fn frame_dur_ns(frames: usize) -> u64 {
 /// timestamp (ns) of the chunk's capture time. While the device plays
 /// silence, the loopback stream produces no data; this layer then synthesizes
 /// silence chunks with extrapolated timestamps so the stream stays continuous.
+#[cfg(windows)]
 pub fn start_loopback_capture(
     device: Option<&str>,
     on_pcm: impl FnMut(&[f32], u64) + Send + 'static,
@@ -154,6 +167,18 @@ pub fn start_loopback_capture(
     }
 }
 
+/// Non-Windows stub: same signature, no backend. The Android capture path is
+/// the future JNI seam (`docs/ffi.md`), not WASAPI.
+#[cfg(not(windows))]
+pub fn start_loopback_capture(
+    _device: Option<&str>,
+    _on_pcm: impl FnMut(&[f32], u64) + Send + 'static,
+) -> Result<CaptureHandle, AudioError> {
+    Err(AudioError::Backend(
+        "WASAPI loopback capture is Windows-only".to_owned(),
+    ))
+}
+
 /// Open the default output device for shared-mode playback at HB_FORMAT.
 ///
 /// Prefers an `IAudioClient3` shared stream at the engine's minimum period
@@ -167,6 +192,7 @@ pub fn start_loopback_capture(
 /// lock-free per docs/ffi.md's thread-partition contract. The slice is
 /// pre-zeroed; whatever `pull` does not overwrite plays as silence, so a
 /// non-filling pull degrades to silence rather than garbage.
+#[cfg(windows)]
 pub fn open_default_output(
     pull: impl FnMut(&mut [f32]) + Send + 'static,
 ) -> Result<OutputHandle, AudioError> {
@@ -198,11 +224,22 @@ pub fn open_default_output(
     }
 }
 
+/// Non-Windows stub: same signature, no backend.
+#[cfg(not(windows))]
+pub fn open_default_output(
+    _pull: impl FnMut(&mut [f32]) + Send + 'static,
+) -> Result<OutputHandle, AudioError> {
+    Err(AudioError::Backend(
+        "WASAPI playback is Windows-only".to_owned(),
+    ))
+}
+
 /// List friendly names of active render devices (loopback-capturable sinks).
 ///
 /// Enumeration runs on a short-lived thread so the caller's COM apartment
 /// state (STA UI threads) is never touched. Returns names in endpoint order;
 /// duplicates are possible and passed through as-is.
+#[cfg(windows)]
 pub fn list_capture_devices() -> Result<Vec<String>, AudioError> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -216,6 +253,14 @@ pub fn list_capture_devices() -> Result<Vec<String>, AudioError> {
         .unwrap_or_else(|_| Err(AudioError::Backend("enum worker died".to_owned())))
 }
 
+#[cfg(not(windows))]
+pub fn list_capture_devices() -> Result<Vec<String>, AudioError> {
+    Err(AudioError::Backend(
+        "WASAPI device enumeration is Windows-only".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
 fn enumerate_render_names() -> Result<Vec<String>, AudioError> {
     let hr = wasapi::initialize_mta();
     if hr.is_err() {

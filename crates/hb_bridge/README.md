@@ -38,3 +38,27 @@ loopback test (`src/session/loopback.rs`): one process, receiver (synthetic
 playback pull, no device) + sender (no capture, PCM fed in real time),
 asserting the receiver snapshot shows the peer source with RTT > 0 and the
 sender snapshot shows a connected session with RTT > 0.
+
+## Android platform-supplied PCM seam (第 4 期)
+
+On `target_os = "android"` the bridged `SenderSession::start` runs the
+network/engine side only (`CaptureMode::None` — no WASAPI) and registers the
+session in `src/session/android_feed.rs`, a small registry plus JNI exports
+the Kotlin capture host calls directly (docs/ffi.md「Android JNI」; audio
+never crosses Dart):
+
+- `CaptureBridge.nativeSenderActive()` — session running flag (polled at
+  150 ms by the authorization state machine);
+- `CaptureBridge.nativeAttachFeed()` → raw handle / `nativeDetachFeed(handle)`
+  — the feed-side `PcmRingTx` moves to Kotlin for the capture lifetime;
+  detach is exactly-once, strictly after the reader thread joined;
+- `CaptureBridge.nativePushPcm(handle, samples, tsNs)` — RT path from the
+  AudioRecord reader thread (GetPrimitiveArrayCritical, no locks/allocs);
+- `CaptureBridge.nativeRequestStopSession()` — full stop (bye) for the
+  consent-denied / projection-revoked fallbacks.
+
+The Kotlin side lives in `app/android/app/src/main/kotlin/dev/harmonicbus/
+harmonic_bus/capture/` (authorization state machine, mediaProjection
+foreground service, AudioRecord 48 kHz stereo float-with-16-bit-fallback,
+WifiLock pairing) with JVM unit tests under `app/android/app/src/test/`.
+The `jni = "0.21"` dependency is Android-target-only.

@@ -4,3 +4,4 @@ app/.dart_tool/
 app/build/
 app/windows/flutter/ephemeral/
 .env
+app/android/app/src/main/jniLibs/

@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -24,8 +27,12 @@ Future<void> main() async {
     return;
   }
 
-  // 窗口 + 托盘宿主；失败只记日志，不阻塞 UI。
-  await initDesktopHost(bridge);
+  // 窗口 + 托盘宿主（desktop_shell）：仅 Windows 装配，安卓不加载——
+  // Dart 条件导入区分不了 windows/android（两者都有 dart:io），故用平台判断；
+  // 非 Windows 下不触碰 window_manager/tray_manager（安卓上二者无插件实现）。
+  if (!kIsWeb && Platform.isWindows) {
+    await initDesktopHost(bridge);
+  }
   runApp(HarmonicBusApp(bridge: bridge));
 }
 

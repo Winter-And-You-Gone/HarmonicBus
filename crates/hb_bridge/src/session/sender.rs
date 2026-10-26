@@ -7,8 +7,9 @@
 //!
 //! Audio never crosses the FFI. Capture runs inside this crate
 //! ([`CaptureMode::Device`], WASAPI loopback) or not at all
-//! ([`CaptureMode::None`]: PCM injected via [`SenderCore::feed_pcm`] —
-//! the test path today, the future Android JNI seam).
+//! ([`CaptureMode::None`]: PCM injected via the feed ring — tests on every
+//! platform; in production the Android Kotlin capture host through the JNI
+//! seam, `super::android_feed`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -41,10 +42,13 @@ pub(crate) enum CaptureMode {
     /// WASAPI loopback capture of a render device (production Windows path).
     /// `None` inside means the default render device; `Some(name)` matches a
     /// friendly name from `hb_audio_win::list_capture_devices`.
+    #[cfg(not(target_os = "android"))]
     Device { device: Option<String> },
-    /// No capture: PCM arrives via [`SenderCore::feed_pcm`] (non-RT
-    /// caller: tests today, the Android JNI capture seam later).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// No capture inside this crate: PCM arrives via the feed ring — tests
+    /// (any platform) and the Android production path, where the Kotlin
+    /// capture host feeds PCM through the JNI seam
+    /// (`session::android_feed`, docs/ffi.md「Android JNI」).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     None,
 }
 
@@ -129,6 +133,7 @@ impl SenderCore {
         // mode parks it behind the feed mutex for non-RT injection.
         let (feed, capture) = match &opts.capture {
             CaptureMode::None => (Some(ring_tx), None),
+            #[cfg(not(target_os = "android"))]
             CaptureMode::Device { device } => {
                 let mut tx = ring_tx;
                 let capture =
@@ -278,7 +283,9 @@ impl SenderCore {
     /// Feed-side ring producer handle (test/JNI injectors). Non-RT callers
     /// only: pushing here never happens on an audio RT thread. Chunks are
     /// dropped (and counted) when the ring is full; no-op after stop.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Production user is the Android JNI seam; dead on other non-test
+    /// targets.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn feed_handle(&self) -> Arc<Mutex<Option<PcmRingTx>>> {
         Arc::clone(&self.feed)
     }
@@ -286,6 +293,11 @@ impl SenderCore {
     /// Idempotent teardown (host order): bye (flushed) if in a session, then
     /// stop the workers and join them.
     pub(crate) fn stop(&self) {
+        // Android seam: drop the JNI registry entry if it points at this
+        // core (no-op elsewhere; Drop implies stop, so both teardown paths
+        // land here and the seam never outlives the session).
+        #[cfg(target_os = "android")]
+        super::android_feed::unregister_if(self);
         self.client.disconnect("user exit");
         self.stop.store(true, Ordering::SeqCst);
         let running = self.inner.lock().unwrap().take();

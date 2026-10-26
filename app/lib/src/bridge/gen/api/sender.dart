@@ -12,10 +12,13 @@ import 'types.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
-/// 采集端会话：向接收端发起 TCP 控制握手并串流本机系统声音（WASAPI
-/// loopback 采集在 Rust 侧完成，音频数据不过桥）。
+/// 采集端会话：向接收端发起 TCP 控制握手并串流本机系统声音。Windows 上
+/// WASAPI loopback 采集在 Rust 侧完成；Android 上会话只建网络/引擎（供源
+/// 模式），PCM 由 Kotlin 采集宿主（AudioPlaybackCapture）经 JNI 缝直喂
+/// `session::android_feed`（docs/ffi.md「Android JNI」），音频数据不过 Dart。
+/// 内核以 `Arc` 共享：JNI 注册表持 `Weak`，Dart 侧仍是唯一生命期所有者。
 class SenderSession {
-  final SenderCore field0;
+  final ArcSenderCore field0;
 
   const SenderSession({required this.field0});
 
@@ -27,7 +30,8 @@ class SenderSession {
 
   /// Start a sender toward `peer` ("host:port"; resolved synchronously so
   /// malformed addresses fail fast). `device` selects a loopback capture
-  /// device by friendly name (None = default). Reconnects with backoff
+  /// device by friendly name (None = default) — Windows only; on Android
+  /// it is ignored (platform-supplied capture). Reconnects with backoff
   /// until `stop`.
   static Future<SenderSession> start({
     required String peer,

@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -18,6 +20,9 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final bridge = context.read<HarmonicBusBridge>();
     final s = context.watch<SettingsController>().strings;
+    // 平台能力开关（第 3 期安卓壳）：安卓暂只开放采集端，接收端置灰待下期
+    // （AudioPlaybackCapture 采集通路 + 接收端混音为第 4 期范围）。
+    final receiverLocked = Platform.isAndroid;
     return Scaffold(
       appBar: AppBar(
         title: const Text('HarmonicBus'),
@@ -62,6 +67,8 @@ class HomePage extends StatelessWidget {
                   icon: Icons.speaker,
                   title: s.roleReceive,
                   subtitle: s.roleReceiveDesc,
+                  enabled: !receiverLocked,
+                  lockedNote: s.roleReceiveLocked,
                   status: StreamBuilder<ReceiverSnapshot>(
                     stream: bridge.receiverSnapshotStream,
                     initialData: ReceiverSnapshot.idle,
@@ -96,6 +103,8 @@ class _RoleCard extends StatelessWidget {
     required this.subtitle,
     required this.status,
     required this.onTap,
+    this.enabled = true,
+    this.lockedNote,
   });
 
   final IconData icon;
@@ -104,11 +113,15 @@ class _RoleCard extends StatelessWidget {
   final Widget status;
   final VoidCallback onTap;
 
+  /// 平台能力开关：false 时卡片不可点、整卡压暗，[lockedNote] 替代状态区。
+  final bool enabled;
+  final String? lockedNote;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return HbCard(
-      onTap: onTap,
+    final card = HbCard(
+      onTap: enabled ? onTap : null,
       padding: const EdgeInsets.all(Dimens.lg),
       child: Row(
         children: [
@@ -144,10 +157,37 @@ class _RoleCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Dimens.sm),
-          status,
+          if (enabled) status else _LockedBadge(note: lockedNote ?? ''),
           const SizedBox(width: Dimens.xs),
-          Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+          if (enabled) Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
         ],
+      ),
+    );
+    return enabled ? card : Opacity(opacity: 0.55, child: card);
+  }
+}
+
+/// 角色锁定角标：描边小胶囊，说明该角色暂不可用。
+class _LockedBadge extends StatelessWidget {
+  const _LockedBadge({required this.note});
+
+  final String note;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Dimens.sm, vertical: 4),
+      decoration: BoxDecoration(
+        border: Border.all(color: scheme.outlineVariant),
+        borderRadius: BorderRadius.circular(Dimens.radiusSm),
+      ),
+      child: Text(
+        note,
+        style: Theme.of(context)
+            .textTheme
+            .labelSmall
+            ?.copyWith(color: scheme.onSurfaceVariant),
       ),
     );
   }

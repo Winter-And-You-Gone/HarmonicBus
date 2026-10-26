@@ -9,6 +9,11 @@ pub(crate) mod receiver;
 pub(crate) mod sender;
 pub(crate) mod snapshot;
 
+// Android platform-supplied PCM seam: JNI exports + live-session registry
+// (docs/ffi.md「Android JNI」; only the Android cdylib carries it).
+#[cfg(target_os = "android")]
+pub(crate) mod android_feed;
+
 #[cfg(test)]
 mod loopback;
 

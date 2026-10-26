@@ -10,6 +10,7 @@ class Strings {
     required this.roleReceive,
     required this.roleCaptureDesc,
     required this.roleReceiveDesc,
+    required this.roleReceiveLocked,
     required this.settings,
     required this.mixerTitle,
     required this.startReceiver,
@@ -60,6 +61,9 @@ class Strings {
   final String roleReceive;
   final String roleCaptureDesc;
   final String roleReceiveDesc;
+
+  /// 平台能力开关：安卓上接收端角色置灰时的说明（第 3 期仅开放采集端）。
+  final String roleReceiveLocked;
   final String settings;
   final String mixerTitle;
   final String startReceiver;
@@ -120,6 +124,7 @@ class Strings {
     roleReceive: '接收端',
     roleCaptureDesc: '采集本机系统声音，发送给接收端混音播放',
     roleReceiveDesc: '接收多路采集端声音，混音后本机播放',
+    roleReceiveLocked: '下期开放',
     settings: '设置',
     mixerTitle: '接收端 · 混音台',
     startReceiver: '启动接收',
@@ -171,6 +176,7 @@ class Strings {
     roleReceive: 'Receive',
     roleCaptureDesc: 'Capture system audio on this device and stream it to the receiver',
     roleReceiveDesc: 'Receive multiple capture streams, mix and play them locally',
+    roleReceiveLocked: 'Next release',
     settings: 'Settings',
     mixerTitle: 'Receive · Mixer',
     startReceiver: 'Start receiving',
