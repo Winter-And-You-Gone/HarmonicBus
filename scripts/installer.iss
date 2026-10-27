@@ -128,3 +128,64 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait po
 ; Flutter may leave crash dumps or generated cache next to the exe; do not
 ; touch %APPDATA% settings on uninstall.
 Type: filesandordirs; Name: "{app}\data\flutter_assets"
+
+[Code]
+// Inbound firewall rules are part of "it just works": the receiver must
+// accept TCP 46000 (control), UDP 46001 (audio), UDP 46002 (broadcast
+// discovery) and UDP 5353 (mDNS) from other LAN devices. Windows requires
+// elevation for this, and the installer already has it — adding the rules
+// here means the user never runs netsh or answers a second UAC prompt.
+// Rule names are fixed so upgrades replace instead of accumulate; uninstall
+// removes exactly these four.
+const
+  FwTcpControl = 'HarmonicBus TCP 46000';
+  FwUdpAudio = 'HarmonicBus UDP 46001';
+  FwUdpDiscovery = 'HarmonicBus UDP 46002';
+  FwUdpMdns = 'HarmonicBus mDNS 5353';
+
+procedure ExecNetsh(Params: String);
+var
+  ResultCode: Integer;
+begin
+  // Failure (e.g. a per-user install without elevation) is non-fatal: the
+  // app still works when Windows prompts on first listen, or when the user
+  // later runs scripts\diagnose.ps1 -Fix.
+  Exec(ExpandConstant('{sys}\netsh.exe'), Params, '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure AddFirewallRule(Name, Proto: String; Port: Integer);
+begin
+  ExecNetsh('advfirewall firewall delete rule name="' + Name + '"');
+  ExecNetsh('advfirewall firewall add rule name="' + Name +
+    '" dir=in action=allow protocol=' + Proto + ' localport=' + IntToStr(Port) +
+    ' profile=any');
+end;
+
+procedure AddFirewallRules();
+begin
+  AddFirewallRule(FwTcpControl, 'TCP', 46000);
+  AddFirewallRule(FwUdpAudio, 'UDP', 46001);
+  AddFirewallRule(FwUdpDiscovery, 'UDP', 46002);
+  AddFirewallRule(FwUdpMdns, 'UDP', 5353);
+end;
+
+procedure RemoveFirewallRules();
+begin
+  ExecNetsh('advfirewall firewall delete rule name="' + FwTcpControl + '"');
+  ExecNetsh('advfirewall firewall delete rule name="' + FwUdpAudio + '"');
+  ExecNetsh('advfirewall firewall delete rule name="' + FwUdpDiscovery + '"');
+  ExecNetsh('advfirewall firewall delete rule name="' + FwUdpMdns + '"');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    AddFirewallRules();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemoveFirewallRules();
+end;

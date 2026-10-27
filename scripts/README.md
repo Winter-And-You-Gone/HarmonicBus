@@ -111,10 +111,10 @@ storeFile=X:/keys/harmonicbus-release.jks
 
 | 文件 | 说明 |
 |---|---|
-| `dist\HarmonicBus-Setup.exe` | Windows 安装包（中文向导、快捷方式、卸载） |
+| `dist\HarmonicBus-Setup.exe` | Windows 安装包（中文向导、快捷方式、卸载；安装时自动写入防火墙入站规则） |
 | `dist\HarmonicBus-Android.apk` | Android fat APK（arm64-v8a / armeabi-v7a / x86_64） |
 
-两者都由本目录脚本生成，可随时删除后重建。
+两者都由本目录脚本生成，可随时删除后重建。Windows 安装器在 `installer.iss` 的 `[Code]` 里用 `netsh` 自动添加 TCP 46000 / UDP 46001 / UDP 46002 / UDP 5353 入站规则（`profile=any`），升级时先删后加避免重复，卸载时删除；非管理员安装失败会被忽略，届时可用 `diagnose.ps1 -Fix` 补齐。
 
 ## 连接诊断（真机联调先用它）
 

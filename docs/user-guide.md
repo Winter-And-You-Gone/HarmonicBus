@@ -132,6 +132,8 @@ Windows 和 Android 都可以做接收端。Android 接收端输出到手机扬�
 
 ### 4.2 Windows 防火墙放行
 
+**安装包会自动添加所需入站规则**（TCP 46000、UDP 46001/46002/5353，安装时那一次 UAC 之后无需任何操作）。只有以下情况才需要手动处理：使用便携版/解压运行、安装时选择了"仅为我安装"（无管理员权限）、或企业组策略阻止了规则写入。手动放行方式：
+
 第一次开始接收/发送时若弹窗询问，勾选**专用网络**并允许即可。若当时点了"取消"或仍连不上，可手动放行：
 
 图形界面：控制面板 → 系统和安全 → Windows Defender 防火墙 → 高级设置 → 入站规则 → 新建规则 → 端口 → TCP，填入 `46000` → 允许连接 → 勾选专用/域 → 命名"HarmonicBus TCP 46000"。对 UDP `46001`、UDP `46002` 和 UDP `5353` 重复一次。
@@ -144,6 +146,8 @@ netsh advfirewall firewall add rule name="HarmonicBus UDP 46001" dir=in action=a
 netsh advfirewall firewall add rule name="HarmonicBus UDP 46002" dir=in action=allow protocol=UDP localport=46002
 netsh advfirewall firewall add rule name="HarmonicBus mDNS 5353" dir=in action=allow protocol=UDP localport=5353
 ```
+
+或者直接以管理员运行仓库里的 `scripts\diagnose.ps1 -Fix`，它会补规则并打印当前网络状态。
 
 删除规则：
 
