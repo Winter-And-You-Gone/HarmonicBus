@@ -105,6 +105,9 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "diagnostics" -> result.success(buildDiagnostics())
+                    "captureStatus" -> result.success(
+                        "${machine.state} frames=${CaptureForegroundService.framesRead.get()}",
+                    )
                     "senderActive" -> {
                         val active = call.arguments as? Boolean
                         if (active == null) {
@@ -136,6 +139,8 @@ class MainActivity : FlutterFragmentActivity() {
             appendLine("android:")
             appendLine("  captureAuth=${machine.state}")
             appendLine("  bridgeAvailable=${CaptureBridge.available}")
+            appendLine("  captureService=${CaptureForegroundService.isRunning}")
+            appendLine("  captureFrames=${CaptureForegroundService.framesRead.get()}")
             appendLine("  notificationsEnabled=$notifications")
             appendLine("  multicastLock=${MulticastLockController.isHeld()}")
             appendLine("  receiverService=${ReceiverForegroundService.isRunning}")

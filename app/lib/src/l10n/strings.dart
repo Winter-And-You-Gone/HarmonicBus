@@ -60,6 +60,7 @@ class Strings {
     required this.autoSaveHint,
     required this.versionFooter,
     required this.connectionIssue,
+    required this.captureState,
     required this.diagnostics,
     required this.diagnosticsHint,
     required this.diagnosticsRefresh,
@@ -171,6 +172,9 @@ class Strings {
   /// 发送端连接问题提示前缀（后接 Rust 给出的原因）。
   final String connectionIssue;
 
+  /// Android 采集状态行（授权状态 + AudioRecord 帧数）。
+  final String captureState;
+
   /// 设置页诊断信息面板。
   final String diagnostics;
   final String diagnosticsHint;
@@ -268,8 +272,9 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.1.3',
+    versionFooter: 'HarmonicBus v1.1.4',
     connectionIssue: '连接问题',
+    captureState: '采集状态',
     diagnostics: '诊断信息',
     diagnosticsHint: '开发/排障用：本机网卡、接收端/采集端状态、发现通道健康度；出问题时点复制发给开发者。',
     diagnosticsRefresh: '刷新',
@@ -360,8 +365,9 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.1.3',
+    versionFooter: 'HarmonicBus v1.1.4',
     connectionIssue: 'Connection problem',
+    captureState: 'Capture',
     diagnostics: 'Diagnostics',
     diagnosticsHint: 'Development aid: local interfaces, receiver/sender state and discovery health. Copy this and send it when something fails.',
     diagnosticsRefresh: 'Refresh',

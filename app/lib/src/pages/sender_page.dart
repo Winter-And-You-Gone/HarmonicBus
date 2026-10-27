@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
+import '../bridge/platform_channel.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
@@ -25,6 +27,10 @@ class SenderPage extends StatefulWidget {
 class _SenderPageState extends State<SenderPage> {
   late final HarmonicBusBridge _bridge;
   StreamSubscription<List<DiscoveredHost>>? _discoverySub;
+
+  /// Android 采集状态（授权状态机 + AudioRecord 帧数），1s 轮询显示。
+  Timer? _captureTimer;
+  String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
 
@@ -53,10 +59,21 @@ class _SenderPageState extends State<SenderPage> {
     // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
     unawaited(_startDiscovery());
+    // Android：采集授权/帧数状态轮询（"已连接但没声音"时直接看这里）。
+    if (Platform.isAndroid) {
+      _captureTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+        final status = await captureStatus();
+        if (mounted && status.isNotEmpty) {
+          setState(() => _captureStatus = status);
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    _captureTimer?.cancel();
+    _captureTimer = null;
     _discoverySub?.cancel();
     _discoverySub = null;
     // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
@@ -248,6 +265,15 @@ class _SenderPageState extends State<SenderPage> {
                         ),
                       ),
                     ],
+                  ),
+                ),
+              if (running && Platform.isAndroid && _captureStatus.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: Dimens.xs),
+                  child: Text(
+                    '${s.captureState}：$_captureStatus',
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),
               const SizedBox(height: Dimens.lg),

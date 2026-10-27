@@ -45,3 +45,15 @@ Future<void> setSenderActive({required bool active}) async {
     debugPrint('platform_channel: senderActive($active) failed: $error');
   }
 }
+
+/// Android 采集状态（授权状态机 + AudioRecord 已读帧数），例如
+/// `CAPTURING frames=12345`。非 Android 或异常时返回空串。
+Future<String> captureStatus() async {
+  if (!Platform.isAndroid) return '';
+  try {
+    return await platformChannel.invokeMethod<String>('captureStatus') ?? '';
+  } on Object catch (error) {
+    debugPrint('platform_channel: captureStatus failed: $error');
+    return '';
+  }
+}

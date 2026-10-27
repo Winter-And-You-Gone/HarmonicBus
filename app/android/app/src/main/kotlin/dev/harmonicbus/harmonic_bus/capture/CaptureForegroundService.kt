@@ -22,8 +22,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -146,12 +148,28 @@ class CaptureForegroundService : Service() {
 
         capturing = true
         running.set(true) // reader-loop gate; teardown clears it before joining
+        isRunning = true
+        framesRead.set(0)
         val encoding = activeEncoding
         readerThread = thread(name = "hb-capture-read") {
             Log.i(TAG, "capture: reader thread started (feeding Rust)")
             readLoop(record, holder, encoding)
         }
         listener()?.onCaptureReady()
+        // Field reports of "connected but 0 packets" need a visible signal:
+        // if the capture stream yields nothing for 3 s (some devices only
+        // deliver while media is playing), say so once. Do NOT tear the
+        // session down — silence is a legal state.
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (capturing && framesRead.get() == 0L) {
+                Log.w(TAG, "capture: no PCM after 3s (AudioRecord delivering nothing)")
+                Toast.makeText(
+                    applicationContext,
+                    "采集 3 秒无数据：请确认正在播放声音，或检查录屏授权",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }, NO_DATA_WARN_MS)
     }
 
     /**
@@ -202,8 +220,13 @@ class CaptureForegroundService : Service() {
         val floats = FloatArray(CaptureStreamSpec.chunkSamples())
         val shorts = ShortArray(CaptureStreamSpec.chunkSamples())
         val floatEncoding = encoding == CaptureStreamSpec.ENCODING_FLOAT
-        if (record.state != AudioRecord.STATE_INITIALIZED) return
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            fail("AudioRecord 未初始化（state=${record.state}）")
+            return
+        }
         record.startRecording()
+        Log.i(TAG, "capture: reader loop started (encoding=$encoding)")
+        var firstChunk = true
         while (running.get()) {
             val n = if (floatEncoding) {
                 record.read(floats, 0, floats.size, AudioRecord.READ_BLOCKING)
@@ -211,8 +234,17 @@ class CaptureForegroundService : Service() {
                 val r = record.read(shorts, 0, shorts.size, AudioRecord.READ_BLOCKING)
                 if (r > 0) CaptureStreamSpec.pcm16ToFloat32(shorts, r, floats) else r
             }
-            if (n < 0) break // AudioRecord.ERROR / invalid state
+            if (n < 0) {
+                Log.w(TAG, "capture: AudioRecord.read error $n")
+                fail("AudioRecord 读取失败（$n）")
+                return
+            }
             if (n == 0) continue
+            if (firstChunk) {
+                firstChunk = false
+                Log.i(TAG, "capture: first PCM chunk ($n samples)")
+            }
+            framesRead.addAndGet((n / 2).toLong())
             // Steady state pushes the preallocated array; the rare partial
             // read pays one small copy to keep the pushed slice exact.
             val samples = if (n == floats.size) floats else floats.copyOf(n)
@@ -221,11 +253,13 @@ class CaptureForegroundService : Service() {
             holder.push(samples, tsNs) // false = dropped Rust-side (counted in pcm_drops)
         }
         record.stop()
+        Log.i(TAG, "capture: reader loop stopped (frames=${framesRead.get()})")
     }
 
     /** Full teardown; idempotent, ordering: join reader → detach → release resources. */
     private fun teardown() {
         capturing = false
+        isRunning = false
         running.set(false)
         readerThread?.let { reader ->
             try {
@@ -320,8 +354,17 @@ class CaptureForegroundService : Service() {
         private const val CHANNEL_ID = "hb_capture"
         private const val NOTIFICATION_ID = 0x4842 // "HB"
         private const val JOIN_TIMEOUT_MS = 1_000L
+        private const val NO_DATA_WARN_MS = 3_000L
         const val EXTRA_RESULT_CODE = "hb.result_code"
         const val EXTRA_RESULT_DATA = "hb.result_data"
+
+        /** Frames delivered by AudioRecord since capture start (diagnostics). */
+        val framesRead = AtomicLong(0)
+
+        /** True while the capture service is feeding PCM (diagnostics). */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
 
         @Volatile
         private var listenerRef: WeakReference<CaptureServiceEvents>? = null
