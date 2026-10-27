@@ -27,6 +27,9 @@ rtrb = "0.3"
 # (receiver mixer). Not compiled on any other target.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+# Sender thread priority (THREAD_PRIORITY_AUDIO) so video decoding cannot
+# starve packetization; already in the graph via jni/oboe.
+libc = "0.2"
 hb_audio_android = { path = "../hb_audio_android" }
 
 # Windows-only: default render endpoint lookup for the Bluetooth warning

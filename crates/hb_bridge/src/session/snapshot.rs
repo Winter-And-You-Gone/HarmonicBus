@@ -30,6 +30,9 @@ pub(crate) struct TxShared {
     pub sent_packets: AtomicU64,
     /// PCM chunks dropped because the capture→sender ring was full.
     pub pcm_drops: AtomicU64,
+    /// Frames discarded as stale backlog after a sender-thread stall (live
+    /// audio must not be replayed seconds late as a burst).
+    pub stale_drops: AtomicU64,
     /// f32 bits: capture level EWMA (dBFS).
     pub level_dbfs_bits: AtomicU32,
     /// Last connection problem (user-facing): connect failure, disconnect

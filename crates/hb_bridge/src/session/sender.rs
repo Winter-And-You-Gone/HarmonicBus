@@ -164,6 +164,11 @@ impl SenderCore {
             std::thread::Builder::new()
                 .name("hb-bridge-tx-send".into())
                 .spawn(move || {
+                    // Video decoding (Douyin etc.) can starve a normal-priority
+                    // thread for seconds; audio packetization must not be the
+                    // one that yields. Same priority Android's audio threads use.
+                    #[cfg(target_os = "android")]
+                    raise_sender_thread_priority();
                     let cfg = EngineConfig {
                         device_name: name,
                         jitter_target_ms: WIFI_TARGET_MS,
@@ -185,6 +190,23 @@ impl SenderCore {
                             } else {
                                 Some(SenderEngine::new(cfg.clone(), s))
                             };
+                        }
+                        // Live audio: after a scheduling stall (video decode
+                        // can starve this thread for seconds), discard the
+                        // stale backlog instead of dumping it at the receiver
+                        // in one burst — the FIFO would overflow (field:
+                        // 272k overruns / ~2s of audio dropped) and latency
+                        // would spike. Keep at most ~60ms queued.
+                        const MAX_BACKLOG_FRAMES: usize = 2_880;
+                        if ring_rx.pending_frames() > MAX_BACKLOG_FRAMES {
+                            let mut stale = 0u64;
+                            while ring_rx.pending_frames() > MAX_BACKLOG_FRAMES {
+                                match ring_rx.pop(&mut scratch) {
+                                    Some((_, frames)) => stale += frames as u64,
+                                    None => break,
+                                }
+                            }
+                            shared.stale_drops.fetch_add(stale, Ordering::Relaxed);
                         }
                         if let Some((ts, _frames)) = ring_rx.pop(&mut scratch) {
                             if let Some(e) = &mut engine {
@@ -367,7 +389,7 @@ pub(crate) fn diagnostics_line() -> String {
         .clone()
         .unwrap_or_else(|| "none".to_owned());
     format!(
-        "sender: target={} running={} connected={} session={} sent={} rtt={:.1}ms pcm_drops={} last_error={}",
+        "sender: target={} running={} connected={} session={} sent={} rtt={:.1}ms pcm_drops={} stale_drops={} last_error={}",
         core.peer,
         s.running.load(Ordering::SeqCst),
         s.connected.load(Ordering::SeqCst),
@@ -375,6 +397,18 @@ pub(crate) fn diagnostics_line() -> String {
         s.sent_packets.load(Ordering::Relaxed),
         f32::from_bits(s.rtt_bits.load(Ordering::Relaxed)),
         s.pcm_drops.load(Ordering::Relaxed),
+        s.stale_drops.load(Ordering::Relaxed),
         err
     )
+}
+
+/// Android: raise the calling thread to `THREAD_PRIORITY_AUDIO` (-16), the
+/// same value `android.os.Process.setThreadPriority` uses. `setpriority` on
+/// the thread id is allowed for an app's own threads and needs no permission.
+#[cfg(target_os = "android")]
+fn raise_sender_thread_priority() {
+    unsafe {
+        let tid = libc::gettid();
+        let _ = libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, -16);
+    }
 }

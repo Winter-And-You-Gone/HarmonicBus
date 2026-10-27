@@ -87,6 +87,13 @@ impl PcmRingRx {
         Some((ts, frames))
     }
 
+    /// Frames currently queued (consumer view). The sender thread uses this
+    /// to discard stale backlog after a scheduling stall instead of dumping
+    /// seconds of audio at the receiver in one burst.
+    pub(crate) fn pending_frames(&self) -> usize {
+        self.data.slots() / 2
+    }
+
     /// Chunks dropped by the producer (ring full or malformed).
     pub(crate) fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
@@ -117,6 +124,17 @@ mod tests {
         let (_, f2) = rx.pop(&mut out).unwrap();
         assert_eq!(f2, 480);
         assert_eq!(out[0], 0.5);
+    }
+
+    #[test]
+    fn pending_frames_tracks_queued_frames() {
+        let (mut tx, mut rx) = pcm_ring(480);
+        assert_eq!(rx.pending_frames(), 0);
+        assert!(tx.push(&[0.0; 960], 1));
+        assert_eq!(rx.pending_frames(), 480);
+        let mut out = Vec::with_capacity(2048);
+        assert!(rx.pop(&mut out).is_some());
+        assert_eq!(rx.pending_frames(), 0);
     }
 
     #[test]

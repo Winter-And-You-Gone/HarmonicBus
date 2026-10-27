@@ -224,6 +224,9 @@ class CaptureForegroundService : Service() {
 
     /** Reader loop: blocking 10 ms reads → (16→f32 when needed) → JNI push. */
     private fun readLoop(record: AudioRecord, holder: FeedHandleHolder, encoding: Int) {
+        // Audio priority: video decoding must not starve the capture reader
+        // (a stalled reader makes the sender replay seconds of backlog later).
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
         val floats = FloatArray(CaptureStreamSpec.chunkSamples())
         val shorts = ShortArray(CaptureStreamSpec.chunkSamples())
         val floatEncoding = encoding == CaptureStreamSpec.ENCODING_FLOAT
