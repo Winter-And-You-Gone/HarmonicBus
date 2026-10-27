@@ -8,6 +8,10 @@ pub enum ControlMsg {
     Hello {
         name: String,
         proto: u16,
+        /// 要加入的群组名；`None`/缺省 = 默认群组（v1 客户端不发此字段，
+        /// serde default 保证向后兼容；docs/protocol.md §1「群组」）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
     },
     Welcome {
         session_id: u32,
@@ -15,6 +19,15 @@ pub enum ControlMsg {
     },
     Busy {
         reason: String,
+    },
+    /// S→C：接收端设了群组口令时的质询（16 字节一次性 nonce，hex）。
+    /// 只在 hello 已声明同名群组后发送；v1 客户端永远收不到。
+    Challenge {
+        nonce: String,
+    },
+    /// C→S：对 Challenge 的应答（HMAC-SHA256(key, nonce) 的 hex）。
+    Auth {
+        proof: String,
     },
     Ping {
         t1_ns: u64,

@@ -187,7 +187,9 @@ fn receiver_and_sender_sessions_interoperate_over_udp_loopback() {
     );
 
     // (5) Keep streaming briefly, then stop the feeder and check the
-    // capture→sender ring never dropped under real-time pacing.
+    // capture→sender ring never dropped under real-time pacing. Also assert
+    // the per-packet arrival-gap stats were collected (AudioRelay-style
+    // latency metric): packet interval ≈ 2.5–10 ms on loopback.
     std::thread::sleep(SOAK);
     feeder_stop.store(true, Ordering::SeqCst);
     feeder.join().expect("feeder thread joins");
@@ -195,6 +197,16 @@ fn receiver_and_sender_sessions_interoperate_over_udp_loopback() {
         tx_shared.pcm_drops.load(Ordering::Relaxed),
         0,
         "capture→sender ring must not drop under real-time test pacing"
+    );
+    let max_gap_ms = rx_shared.max_arrival_gap_us.load(Ordering::Relaxed) as f32 / 1000.0;
+    let avg_gap_ms = rx_shared.avg_arrival_gap_us.load(Ordering::Relaxed) as f32 / 1000.0;
+    assert!(
+        max_gap_ms > 0.0 && max_gap_ms < 200.0,
+        "arrival-gap stats must be collected with a sane max, got max {max_gap_ms} ms"
+    );
+    assert!(
+        avg_gap_ms > 0.0 && avg_gap_ms < 50.0,
+        "arrival-gap average must be sane on loopback, got {avg_gap_ms} ms"
     );
 
     // (6) Stop is idempotent on both sessions and flips `running` off.
