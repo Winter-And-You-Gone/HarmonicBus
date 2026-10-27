@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
+import '../bridge/metrics_log.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
@@ -78,6 +81,20 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: Dimens.xl),
           const _DiagnosticsCard(),
+          if (Platform.isWindows)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () async {
+                  final dir = MetricsRecorder.logDirectory();
+                  if (dir == null) return;
+                  await dir.create(recursive: true);
+                  await Process.run('explorer', [dir.path]);
+                },
+                icon: const Icon(Icons.folder_open, size: 18),
+                label: Text(s.openLogs),
+              ),
+            ),
           const SizedBox(height: Dimens.xl),
           Text(
             s.autoSaveHint,

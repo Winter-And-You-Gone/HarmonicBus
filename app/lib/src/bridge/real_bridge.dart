@@ -14,6 +14,7 @@ import 'gen/api/sender.dart' as gen;
 import 'gen/api/system.dart' as gen;
 import 'gen/api/types.dart' as gen;
 import 'gen/frb_generated.dart' show RustLib;
+import 'metrics_log.dart';
 import 'platform_channel.dart';
 
 /// hb_net CTRL_PORT（docs/protocol.md §1）：接收端 TCP 控制端口。
@@ -87,6 +88,9 @@ class RealBridge implements HarmonicBusBridge {
   gen.DiscoverySession? _discovery;
   StreamSubscription<List<gen.DiscoveredReceiver>>? _discoverySub;
 
+  /// 1 Hz 指标 CSV（Windows；失败时 no-op）。随接收会话启停。
+  MetricsRecorder? _metrics;
+
   /// 发现/接收会话的代际号：stop/dispose 递增，使仍在 await 中的 start
   /// 放弃后续副作用（避免页面快速离开再进入时，旧 start 覆盖新会话）。
   int _discoveryGeneration = 0;
@@ -131,7 +135,10 @@ class RealBridge implements HarmonicBusBridge {
   Future<String> diagnostics() async {
     final rust = gen.diagnostics();
     final platform = await platformDiagnostics();
-    return platform.isEmpty ? rust : '$rust\n$platform';
+    final logPath = _metrics?.path ?? MetricsRecorder.logDirectory()?.path;
+    final logLine = 'metrics log: ${logPath ?? 'none'}';
+    final base = platform.isEmpty ? rust : '$rust\n$platform';
+    return '$base$logLine\n';
   }
 
   @override
@@ -226,14 +233,19 @@ class RealBridge implements HarmonicBusBridge {
       }
       _pendingJitterTargetMs = null; // Rust 在 start 成功后清除覆盖
       _receiver = session;
+      // 1 Hz 指标 CSV（Windows）；失败自动 no-op，不影响音频。
+      _metrics = MetricsRecorder.start();
       // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
       // 起一条推送线程，多页面共用经本 broadcast 控制器分发。
       _receiverSub = session.snapshotStream().listen(
         (snapshot) {
           if (_disposed) return;
-          _receiverCtrl.add(
-            mapReceiverSnapshot(snapshot, jitterTargetMs: _jitterTargetMs),
+          final mapped = mapReceiverSnapshot(
+            snapshot,
+            jitterTargetMs: _jitterTargetMs,
           );
+          _receiverCtrl.add(mapped);
+          _metrics?.record(mapped);
         },
         // gen 流的错误不进 UI 流：页面 StreamBuilder 用 snap.data! 取值，
         // 错误会直接砸出异常界面。记日志即可（错误仅序列化异常等罕见路径）。
@@ -386,6 +398,8 @@ class RealBridge implements HarmonicBusBridge {
     _receiverSub = null;
     // 先释放锁再 await：旧的 teardown 不会在新 start 持锁后才释放。
     await _releaseMulticast(discovery: false);
+    await _metrics?.stop();
+    _metrics = null;
     try {
       await sub?.cancel();
       if (session != null) await session.stop();

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
+import 'package:harmonic_bus/src/widgets/metrics_chart.dart';
 import 'package:harmonic_bus/src/widgets/mute_button.dart';
 import 'package:harmonic_bus/src/widgets/status_badge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -61,6 +62,7 @@ void main() {
     expect(find.text('安卓平板'), findsOneWidget);
     expect(find.byType(LevelBar), findsNWidgets(2));
     expect(find.byType(MuteButton), findsNWidgets(2));
+    expect(find.byType(MetricsChart), findsNWidgets(2));
 
     // 测试体结束前停机：flutter_test 会检查 pending timer。
     await tester.tap(find.text('停止接收'));

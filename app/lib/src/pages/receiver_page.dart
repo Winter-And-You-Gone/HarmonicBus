@@ -10,6 +10,7 @@ import '../util/start_error.dart';
 import '../widgets/db_slider.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/level_bar.dart';
+import '../widgets/metrics_chart.dart';
 import '../widgets/mute_button.dart';
 import '../widgets/status_badge.dart';
 
@@ -385,6 +386,8 @@ class _SourceCard extends StatelessWidget {
             runSpacing: 4,
             children: [_latencyBadge(s), _lossBadge(s), _bufferBadge(s)],
           ),
+          const SizedBox(height: Dimens.sm),
+          MetricsChart(streamId: source.streamId, targetMs: targetMs),
           const SizedBox(height: Dimens.sm),
           LevelBar(dbfs: source.levelDbfs),
           const SizedBox(height: Dimens.sm),

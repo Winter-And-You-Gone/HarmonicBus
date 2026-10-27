@@ -67,6 +67,8 @@ class Strings {
     required this.diagnosticsRefresh,
     required this.diagnosticsCopy,
     required this.diagnosticsCopied,
+    required this.chartWindow,
+    required this.openLogs,
     required this.linkQualityFmt,
     required this.linkQualityGood,
     required this.linkQualityFair,
@@ -186,6 +188,12 @@ class Strings {
   final String diagnosticsCopy;
   final String diagnosticsCopied;
 
+  /// 指标折线图窗口说明（最近 5 分钟）。
+  final String chartWindow;
+
+  /// 设置页打开指标日志目录。
+  final String openLogs;
+
   /// '{q}' 为链路质量（好/中/差）。
   final String linkQualityFmt;
   final String linkQualityGood;
@@ -238,7 +246,8 @@ class Strings {
     idleNoReceiver: '接收端未运行',
     idleNoReceiverHint: '点击右上角「启动接收」开始监听',
     waitingSources: '等待采集端接入…',
-    waitingSourcesHint: '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
+    waitingSourcesHint:
+        '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
     runningSourcesFmt: '运行中 · {n} 个源',
     bufferTargetFmt: '目标水位 {ms} ms',
     latency: '延迟',
@@ -277,7 +286,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.1.9',
+    versionFooter: 'HarmonicBus v1.1.10',
     connectionIssue: '连接问题',
     captureState: '采集状态',
     diagnostics: '诊断信息',
@@ -285,6 +294,8 @@ class Strings {
     diagnosticsRefresh: '刷新',
     diagnosticsCopy: '复制',
     diagnosticsCopied: '诊断信息已复制',
+    chartWindow: '最近 5 分钟',
+    openLogs: '打开日志目录',
     linkQualityFmt: '链路 {q}',
     linkQualityGood: '好',
     linkQualityFair: '中',
@@ -371,7 +382,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.1.9',
+    versionFooter: 'HarmonicBus v1.1.10',
     connectionIssue: 'Connection problem',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',
@@ -379,6 +390,8 @@ class Strings {
     diagnosticsRefresh: 'Refresh',
     diagnosticsCopy: 'Copy',
     diagnosticsCopied: 'Diagnostics copied',
+    chartWindow: 'Last 5 min',
+    openLogs: 'Open log folder',
     linkQualityFmt: 'Link {q}',
     linkQualityGood: 'good',
     linkQualityFair: 'fair',
