@@ -41,6 +41,10 @@ const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
 /// session at a time — the UI owns it).
 #[derive(Default, Clone)]
 pub(crate) struct DiscoveryStatus {
+    /// A browsing session exists (sender side). A receiver-only process has
+    /// none — the diagnostics panel then says "not browsing" instead of the
+    /// misleading "unavailable".
+    pub active: bool,
     pub mdns_ok: bool,
     pub mdns_error: Option<String>,
     pub bcast_ok: bool,
@@ -59,6 +63,9 @@ fn status() -> &'static Mutex<DiscoveryStatus> {
 /// One-line-per-fact diagnostics text for the settings panel.
 pub(crate) fn status_text() -> String {
     let s = status().lock().unwrap().clone();
+    if !s.active {
+        return "not browsing (sender-side only)\n".to_owned();
+    }
     let mut out = String::new();
     out.push_str(&format!(
         "mdns: {} (count={}){}\n",
@@ -124,6 +131,7 @@ impl DiscoveryCore {
             return Err(e);
         }
         *status().lock().unwrap() = DiscoveryStatus {
+            active: true,
             mdns_ok: true,
             ..DiscoveryStatus::default()
         };
@@ -234,6 +242,7 @@ impl DiscoveryCore {
             return;
         }
         let _ = self.mdns.stop_browse();
+        status().lock().unwrap().active = false;
     }
 }
 

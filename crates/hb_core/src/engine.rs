@@ -42,12 +42,13 @@
 //! 引擎当前仅透传不使用（统计显示可用性留给宿主）。
 //!
 //! PI 漂移补偿（协议 §3）：误差 = 目标水位 − 实际水位，ratio = 1 + clamp(Kp·err +
-//! Ki·∫err, ±2000ppm)，rubato `SincFixedIn`（120 帧块、2ch）按该比率逐块重采样。
+//! Ki·∫err, ±1%)，rubato `SincFixedIn`（120 帧块、2ch）按该比率逐块重采样。
 //! 注意 pull 型拓扑里比率语义（ratio = 输出/输入，固定输出需求下输入消耗 = D/ratio）
 //! 与直觉相反，已实测 rubato 0.16 确认。积分器带 ±2ms 门限：大误差（预缓冲过冲、
 //! 突发丢包）只允许 P 项响应，否则积分器在暂态期绕满会把恢复拖向错误方向；
-//! 欠载时重置积分器与比率。比率钳位下水位回填速度上限 ~1ms/s（48000×2000ppm），
-//! 持续损伤下水位在目标下方锯齿属预期行为。
+//! 欠载时重置积分器与比率。±1% 钳位下水位回填速度上限 ~10ms/s（48000×1%），
+//! 持续损伤下水位在目标下方锯齿属预期行为；若时钟差超过 1%，高水位硬回拉
+//! （目标+30ms 触发，每次回调丢最多 20ms）保证延迟不钉在容量上限。
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -80,8 +81,9 @@ const REORDER_WINDOW: usize = 4;
 const RING_PKTS: usize = 256;
 /// 源静默宽限期（协议 §1：保留槽位 5s 再释放），以播放帧计。
 const GRACE_FRAMES: u64 = SR as u64 * 5;
-/// 重采样比率钳位 ±2000ppm（协议 §3）。
-const MAX_DEV: f64 = 0.002;
+/// 重采样比率钳位 ±1%（协议 §3 2026-10-27 裁定：真机两端时钟差可超过
+/// 0.2%，原 ±2000ppm 会让缓冲钉在容量上限并持续溢出）。
+const MAX_DEV: f64 = 0.01;
 /// PI 比例增益（每 ms 水位误差的 ppm 贡献）；±5ms 误差打满 ±2000ppm。
 const KP: f64 = 4.0e-4;
 /// PI 积分增益（每 ms·s 的 ppm 贡献）；持续 1ms 误差 ~10s 收敛掉 1000ppm 漂移。
@@ -91,6 +93,11 @@ const INTEG_LIMIT: f64 = MAX_DEV / KI;
 /// P 项响应，否则积分器在暂态期间绕上 ±20ms·s，恢复后会把比率拖向错误方向
 /// （实测会陷入 欠载↔重缓冲 死循环）。
 const INTEG_GATE_MS: f64 = 2.0;
+/// 高水位硬回拉：水位超过 目标+30ms 时，每次回调最多丢 20ms 最老帧。
+/// 这是 PI 钳位之外的兜底——真机时钟差可能超过 ±1%，不能让缓冲钉在容量上限
+/// （现场：buf 109ms、overruns 9840、drift 已顶到 -2000ppm）。
+const HIGH_WATER_MARGIN_MS: f32 = 30.0;
+const CATCHUP_MAX_MS: f32 = 20.0;
 /// 增益一阶平滑（每帧系数 @48k，时间常数 ~10ms），防调增益爆音。
 const GAIN_SMOOTH: f32 = 0.002;
 const GAIN_MIN_DB: f32 = -120.0;
@@ -177,8 +184,8 @@ fn build_resampler() -> SincFixedIn<f32> {
         oversampling_factor: 128,
         window: WindowFunction::BlackmanHarris2,
     };
-    // max_relative 1.004 → 允许比率 [0.996, 1.004]，覆盖 ±2000ppm 钳位域。
-    SincFixedIn::<f32>::new(1.0, 1.004, params, CHUNK_FRAMES, 2)
+    // max_relative 1.01 → 允许比率 [0.99, 1.01]，覆盖 ±1% 钳位域。
+    SincFixedIn::<f32>::new(1.0, 1.01, params, CHUNK_FRAMES, 2)
         .expect("resampler params are constant-valid")
 }
 
@@ -479,6 +486,22 @@ impl ReceiverRt {
             s.measured_frames = s.level_frames();
             if !s.active {
                 continue;
+            }
+            // Hard high-watermark correction (see HIGH_WATER_MARGIN_MS):
+            // drop the oldest frames so latency cannot pin at the FIFO
+            // capacity when the clock mismatch exceeds the PI clamp.
+            let high = s.target_frames + frames_from_ms(HIGH_WATER_MARGIN_MS);
+            if s.measured_frames > high {
+                let drop =
+                    (s.measured_frames - s.target_frames).min(frames_from_ms(CATCHUP_MAX_MS));
+                for _ in 0..drop {
+                    if s.fifo.pop_front().is_none() {
+                        break;
+                    }
+                    s.fifo.pop_front();
+                }
+                s.overruns += drop as u64;
+                s.measured_frames = s.level_frames();
             }
             // 误差 = 目标 − 实际（协议 §3 方向）
             let err_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
@@ -1399,6 +1422,42 @@ mod tests {
     }
 
     #[test]
+    fn receiver_tracks_fast_clock_beyond_old_clamp() {
+        // 真机现场：Android 采集时钟比 Windows 播放快约 0.3–0.5%。旧 ±2000ppm
+        // 钳位下缓冲钉在容量上限（buf 109ms、overruns 9840、drift 顶到 -2000）。
+        // ±1% 钳位后应跟踪到 -5000ppm 附近，水位回到目标附近，溢出有界。
+        let mut sim = Sim::new(40.0);
+        let mut feed = Feed::new(1, 0.25);
+        feed.drift_ppm = 5000.0; // 源快 0.5%
+        let mut drift_sum = 0.0f64;
+        let mut buf_sum = 0.0f32;
+        let mut n = 0usize;
+        for step in 0..4000 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+            if step >= 2500 && step % 10 == 0 {
+                let st = &sim.eng.stats()[0];
+                drift_sum += st.drift_ppm as f64;
+                buf_sum += st.buffered_ms;
+                n += 1;
+            }
+        }
+        feed.flush(&mut sim.eng);
+        let st = &sim.eng.stats()[0];
+        let drift_mean = drift_sum / n as f64;
+        let buf_mean = buf_sum / n as f32;
+        assert!(
+            (-6000.0..=-4000.0).contains(&drift_mean),
+            "漂移应跟踪源快 5000ppm，实际 {drift_mean}"
+        );
+        assert!(
+            (20.0..=60.0).contains(&buf_mean),
+            "水位应被拉回目标附近，实际均值 {buf_mean}"
+        );
+        assert!(st.overruns < 1000, "稳态溢出应有界，实际 {}", st.overruns);
+    }
+
+    #[test]
     fn receiver_survives_loss_jitter_reorder() {
         // 0.05% 随机丢包 + 3% 相邻乱序（固定种子）。扰动造成的最大交付停滞
         // （乱序窗 9 包 + 偶发换位链 ≈ 12 包 ≈ 30ms）小于 40ms（wifi 档）目标：
@@ -1794,11 +1853,19 @@ mod tests {
     #[test]
     fn drift_controller_clamps_and_integrates() {
         let mut d = DriftCtrl::new();
+        // ±1% 钳位：10ms 误差 → 4000ppm（未触顶）；30ms → 触顶 1%。
         assert!(
-            (d.update(10.0, 0.01) - 1.002).abs() < 1e-12,
-            "+10ms 误差应打满 +2000ppm"
+            (d.update(10.0, 0.01) - 1.004).abs() < 1e-12,
+            "+10ms 误差应为 +4000ppm"
         );
-        assert!((d.update(-10.0, 0.01) - 0.998).abs() < 1e-12);
+        assert!(
+            (d.update(30.0, 0.01) - 1.01).abs() < 1e-12,
+            "+30ms 应打满 +1%"
+        );
+        assert!(
+            (d.update(-30.0, 0.01) - 0.99).abs() < 1e-12,
+            "-30ms 应打满 -1%"
+        );
         d = DriftCtrl::new();
         let mut prev = 1.0;
         for _ in 0..2000 {
