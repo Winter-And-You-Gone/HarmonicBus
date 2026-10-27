@@ -72,8 +72,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-android.ps1
 
 1. `cargo ndk -P 29 -t arm64-v8a -t armeabi-v7a -t x86_64 -o app\android\app\src\main\jniLibs build --release -p hb_bridge`
    —— 三个 ABI 的 `libhb_bridge.so` 写入 `jniLibs\<abi>\`（通过 `cargo ndk` 子命令调用；直接跑 `cargo-ndk.exe` 会被拒绝）
-2. `flutter build apk --release`（fat APK，含全部三个 ABI）
-3. 复制到 `dist\HarmonicBus-Android.apk`
+2. 把 NDK 的 `libc++_shared.so` 复制进每个 ABI 目录（Oboe 是 C++，`libhb_bridge.so` 的动态依赖；缺失时手机上 `dlopen` 报 `cannot locate symbol "__cxa_pure_virtual"`）
+3. `flutter build apk --release`（fat APK，含全部三个 ABI）
+4. 复制到 `dist\HarmonicBus-Android.apk`
 
 可选参数：`-SkipRust`（复用现有 `.so`）、`-SkipApk`（只重建 native 库）。
 
@@ -114,6 +115,24 @@ storeFile=X:/keys/harmonicbus-release.jks
 | `dist\HarmonicBus-Android.apk` | Android fat APK（arm64-v8a / armeabi-v7a / x86_64） |
 
 两者都由本目录脚本生成，可随时删除后重建。
+
+## 连接诊断（真机联调先用它）
+
+接收端电脑上执行（只读，不需要管理员）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose.ps1
+```
+
+会打印网络位置、全部 IPv4（用于挑选与手机同网段的那个地址）、默认路由、46000/46001/46002/5353 监听状态、HarmonicBus 相关防火墙规则，以及手机侧逐条核对清单。确认要放行时用管理员终端执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose.ps1 -Fix
+```
+
+`-Fix` 会添加入站放行规则（TCP 46000、UDP 46001/46002/5353，全部网络位置——音频链路无加密，只应在可信局域网使用）。
+
+手机一直显示「连接中」时，按脚本第 3 节的 IP 列表核对：手机 Wi-Fi 详情里的 IP 前三段必须与 PC 的某个 IPv4 相同；不要使用 Hyper-V/VirtualBox 网卡的地址，也不要跨访客网络/AP 隔离。
 
 ## 常见构建问题
 
