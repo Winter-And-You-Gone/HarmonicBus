@@ -106,16 +106,19 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "diagnostics" -> result.success(buildDiagnostics())
                     "captureStatus" -> result.success(
-                        "${machine.state} frames=${CaptureForegroundService.framesRead.get()}",
+                        "${machine.state} frames=${CaptureForegroundService.framesRead.get()} " +
+                            "bridge=${CaptureBridge.available} active=${CaptureBridge.isSenderActive()}",
                     )
                     "senderActive" -> {
                         val active = call.arguments as? Boolean
                         if (active == null) {
                             result.error("bad_args", "senderActive expects a Boolean argument", null)
                         } else {
-                            // Authoritative Dart-side trigger (the poller is a
-                            // fallback): a fresh start must not be swallowed by
-                            // a stale dialog state from a previous attempt.
+                            // Authoritative Dart-side trigger (the poller is
+                            // diagnostics-only): a fresh start must not be
+                            // swallowed by a stale dialog state, and a false
+                            // poll tick must not cancel it.
+                            android.util.Log.i("hb-host", "senderActive channel: $active")
                             mainHandler.post { machine.onSenderActiveChanged(active) }
                             result.success(null)
                         }
@@ -177,10 +180,12 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     /**
-     * Polls the Rust session flags; the poller thread only feeds the
-     * synchronized state machine and posts the receiver keep-alive decision
-     * to the main thread, where service start/stop is ordered with the
-     * activity lifecycle callbacks.
+     * Polls the Rust session flags for diagnostics and the receiver keep-alive
+     * decision. The capture authorization flow is driven by the Dart
+     * `senderActive` channel instead: the JNI probe can legitimately return
+     * false on devices where System.loadLibrary and Dart's dlopen disagree,
+     * and a false poll tick would otherwise cancel a just-started consent
+     * request (observed as "IDLE while connected").
      */
     private fun startPoller() {
         if (poller != null) return
@@ -195,7 +200,6 @@ class MainActivity : FlutterFragmentActivity() {
                 // disable the whole capture flow.
                 try {
                     val senderActive = CaptureBridge.isSenderActive()
-                    machine.onTick(senderActive)
                     val receiverActive = ReceiverBridge.isReceiverActive()
                     logStateChange(senderActive, receiverActive)
                     mainHandler.post {

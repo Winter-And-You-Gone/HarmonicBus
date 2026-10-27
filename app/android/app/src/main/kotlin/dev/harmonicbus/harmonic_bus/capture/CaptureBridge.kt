@@ -56,7 +56,7 @@ object CaptureBridge : NativeCaptureLink, SessionStopper {
     }
 
     // Symbol names must stay in lockstep with android_feed.rs (JNI mangling:
-    // Java_dev_harmonicbus_harmonic_bus_CaptureBridge_<name>).
+    // Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_<name>).
     private external fun nativeSenderActive(): Boolean
 
     private external fun nativeAttachFeed(): Long

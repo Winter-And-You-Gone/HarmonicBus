@@ -59,7 +59,7 @@ fn stats(&self) -> SenderStats
 
 ### Android JNI（第 4/6 期）
 
-- ~~Android 采集~~：已实现（第 4 期）——Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（与"C ABI"原案的原理一致——音频不过 UI 层）。
+- ~~Android 采集~~：已实现（第 4 期）——Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_1bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（与"C ABI"原案的原理一致——音频不过 UI 层）。
 - ~~Android 接收~~：已实现（第 5 期）——hb_bridge 的 ReceiverSession 在安卓走 hb_audio_android（Oboe）播放，cfg 门控，Windows 路径零变化。
 - Android 接收保活（第 6 期）：`ReceiverSession::start` 在 Android 上把会话注册进
   `receiver_android` 弱引用表；Kotlin `ReceiverBridge` 轮询两个 JNI 探针：

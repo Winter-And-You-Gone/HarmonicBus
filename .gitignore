@@ -12,3 +12,6 @@ app/android/app/src/main/jniLibs/
 *.jks
 *.keystore
 app/android/key.properties
+
+# Agent/emulator scratch (screenshots, pulled APKs) — never commit.
+/.zcode/

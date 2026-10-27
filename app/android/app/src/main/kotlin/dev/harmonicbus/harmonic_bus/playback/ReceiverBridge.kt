@@ -45,7 +45,7 @@ object ReceiverBridge {
     }
 
     // Symbol names must stay in lockstep with receiver_android.rs (JNI
-    // mangling: Java_dev_harmonicbus_harmonic_bus_playback_ReceiverBridge_<name>).
+    // mangling: Java_dev_harmonicbus_harmonic_1bus_playback_ReceiverBridge_<name>).
     private external fun nativeReceiverActive(): Boolean
 
     private external fun nativeRequestStopReceiverSession()

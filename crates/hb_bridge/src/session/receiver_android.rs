@@ -56,7 +56,7 @@ pub(crate) fn unregister_if(core: &ReceiverCore) {
 /// Kotlin `ReceiverBridge.nativeReceiverActive()` — the keep-alive service's
 /// session probe (polled, non-RT).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_bus_playback_ReceiverBridge_nativeReceiverActive(
+pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_playback_ReceiverBridge_nativeReceiverActive(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_bus_playback_ReceiverBrid
 /// "停止接收" action: full stop path (bye flushed + worker teardown + registry
 /// clear). Idempotent; non-RT.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_bus_playback_ReceiverBridge_nativeRequestStopReceiverSession(
+pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_playback_ReceiverBridge_nativeRequestStopReceiverSession(
     _env: JNIEnv,
     _class: JClass,
 ) {
