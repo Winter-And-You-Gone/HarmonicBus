@@ -76,6 +76,8 @@ class ReceiverPage extends StatelessWidget {
                         itemBuilder: (_, i) => _SourceCard(
                           source: rs.sources[i],
                           targetMs: rs.jitterTargetMs,
+                          maxGapMs: rs.maxArrivalGapMs,
+                          avgGapMs: rs.avgArrivalGapMs,
                         ),
                       ),
               ),
@@ -334,10 +336,17 @@ class _EmptyState extends StatelessWidget {
 }
 
 class _SourceCard extends StatelessWidget {
-  const _SourceCard({required this.source, required this.targetMs});
+  const _SourceCard({
+    required this.source,
+    required this.targetMs,
+    required this.maxGapMs,
+    required this.avgGapMs,
+  });
 
   final SourceSnapshot source;
   final double targetMs;
+  final double maxGapMs;
+  final double avgGapMs;
 
   @override
   Widget build(BuildContext context) {
@@ -387,7 +396,12 @@ class _SourceCard extends StatelessWidget {
             children: [_latencyBadge(s), _lossBadge(s), _bufferBadge(s)],
           ),
           const SizedBox(height: Dimens.sm),
-          MetricsChart(streamId: source.streamId, targetMs: targetMs),
+          MetricsChart(
+            streamId: source.streamId,
+            targetMs: targetMs,
+            maxGapMs: maxGapMs,
+            avgGapMs: avgGapMs,
+          ),
           const SizedBox(height: Dimens.sm),
           LevelBar(dbfs: source.levelDbfs),
           const SizedBox(height: Dimens.sm),

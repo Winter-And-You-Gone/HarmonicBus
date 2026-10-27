@@ -1005,11 +1005,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReceiverSnapshot dco_decode_receiver_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return ReceiverSnapshot(
       running: dco_decode_bool(arr[0]),
       sources: dco_decode_list_source_snapshot(arr[1]),
+      maxArrivalGapMs: dco_decode_f_32(arr[2]),
+      avgArrivalGapMs: dco_decode_f_32(arr[3]),
     );
   }
 
@@ -1362,7 +1364,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_running = sse_decode_bool(deserializer);
     var var_sources = sse_decode_list_source_snapshot(deserializer);
-    return ReceiverSnapshot(running: var_running, sources: var_sources);
+    var var_maxArrivalGapMs = sse_decode_f_32(deserializer);
+    var var_avgArrivalGapMs = sse_decode_f_32(deserializer);
+    return ReceiverSnapshot(
+      running: var_running,
+      sources: var_sources,
+      maxArrivalGapMs: var_maxArrivalGapMs,
+      avgArrivalGapMs: var_avgArrivalGapMs,
+    );
   }
 
   @protected
@@ -1752,6 +1761,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.running, serializer);
     sse_encode_list_source_snapshot(self.sources, serializer);
+    sse_encode_f_32(self.maxArrivalGapMs, serializer);
+    sse_encode_f_32(self.avgArrivalGapMs, serializer);
   }
 
   @protected

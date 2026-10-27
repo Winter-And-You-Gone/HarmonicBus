@@ -47,6 +47,10 @@ class SettingsPage extends StatelessWidget {
                 value: JitterTier.wifi,
                 label: Text('${s.wifi} · 40 ms'),
               ),
+              ButtonSegment(
+                value: JitterTier.stable,
+                label: Text('${s.stable} · 85 ms'),
+              ),
             ],
             selected: {settings.jitterTier},
             onSelectionChanged: (selection) =>

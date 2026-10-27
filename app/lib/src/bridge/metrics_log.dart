@@ -41,7 +41,7 @@ class MetricsRecorder {
       final sink = file.openWrite(mode: FileMode.write);
       sink.writeln(
         'timestamp,elapsed_s,stream_id,name,rtt_ms,jitter_ms,buffered_ms,'
-        'loss_pct,underruns,overruns,drift_ppm,level_dbfs',
+        'loss_pct,underruns,overruns,drift_ppm,level_dbfs,max_gap_ms,avg_gap_ms',
       );
       return MetricsRecorder._(file.path, sink);
     } on Object catch (error) {
@@ -75,7 +75,9 @@ class MetricsRecorder {
           '${s.rttMs.toStringAsFixed(2)},${s.jitterMs.toStringAsFixed(2)},'
           '${s.bufferedMs.toStringAsFixed(2)},${s.lossPct.toStringAsFixed(3)},'
           '${s.underruns},${s.overruns},${s.driftPpm.toStringAsFixed(1)},'
-          '${s.levelDbfs.toStringAsFixed(2)}',
+          '${s.levelDbfs.toStringAsFixed(2)},'
+          '${snapshot.maxArrivalGapMs.toStringAsFixed(1)},'
+          '${snapshot.avgArrivalGapMs.toStringAsFixed(1)}',
         );
       }
     } on Object catch (error) {

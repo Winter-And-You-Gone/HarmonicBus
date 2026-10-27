@@ -11,10 +11,12 @@ library;
 const double minGainDb = -60.0;
 const double maxGainDb = 12.0;
 
-/// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms 目标水位）。
+/// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms / stable 85ms
+/// 目标水位）。stable 供 Wi-Fi 链路有周期性停顿（扫描/省电）时使用。
 enum JitterTier {
   wired(15),
-  wifi(40);
+  wifi(40),
+  stable(85);
 
   const JitterTier(this.targetMs);
 
@@ -85,6 +87,8 @@ class ReceiverSnapshot {
     required this.running,
     required this.jitterTargetMs,
     required this.sources,
+    this.maxArrivalGapMs = 0,
+    this.avgArrivalGapMs = 0,
   });
 
   /// 引擎未运行时的空快照。
@@ -101,6 +105,11 @@ class ReceiverSnapshot {
   final double jitterTargetMs;
 
   final List<SourceSnapshot> sources;
+
+  /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：
+  /// max 量化链路断档时长（现场 0.4–0.8s 的停顿会直接显形），avg 是常态。
+  final double maxArrivalGapMs;
+  final double avgArrivalGapMs;
 }
 
 /// 发送端链路状态。

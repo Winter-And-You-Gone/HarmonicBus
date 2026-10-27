@@ -120,6 +120,12 @@ impl ReceiverSession {
                             .iter()
                             .map(SourceSnapshot::from)
                             .collect(),
+                        max_arrival_gap_ms: shared.max_arrival_gap_us.load(Ordering::Relaxed)
+                            as f32
+                            / 1000.0,
+                        avg_arrival_gap_ms: shared.avg_arrival_gap_us.load(Ordering::Relaxed)
+                            as f32
+                            / 1000.0,
                     };
                     if sink.add(snap).is_err() {
                         return; // Dart listener closed

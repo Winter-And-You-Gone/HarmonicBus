@@ -13,6 +13,10 @@ pub(crate) struct RxShared {
     pub running: AtomicBool,
     /// Latest `ReceiverEngine::stats()` (1 Hz; empty before the first tick).
     pub sources: std::sync::Mutex<Vec<SourceStats>>,
+    /// 逐包到达间隔统计（UDP 线程更新，AudioRelay 式“延迟”指标）：
+    /// max 直接量化链路断档时长，avg 反映常态抖动。
+    pub max_arrival_gap_us: AtomicU32,
+    pub avg_arrival_gap_us: AtomicU32,
 }
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz

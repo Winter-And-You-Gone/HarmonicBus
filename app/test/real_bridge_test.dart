@@ -42,6 +42,8 @@ void main() {
     test('mapReceiverSnapshot：回填抖动目标水位，透传 running/sources', () {
       const genSnapshot = gen.ReceiverSnapshot(
         running: true,
+        maxArrivalGapMs: 412.5,
+        avgArrivalGapMs: 3.2,
         sources: [
           gen.SourceSnapshot(
             streamId: 1,
@@ -80,6 +82,8 @@ void main() {
       expect(ui.running, true);
       expect(ui.jitterTargetMs, 15);
       expect(ui.sources.map((s) => s.streamId), [1, 2]);
+      expect(ui.maxArrivalGapMs, 412.5);
+      expect(ui.avgArrivalGapMs, 3.2);
     });
 
     test('mapSenderSnapshot：连接态 → connected，streamId 取会话 id', () {

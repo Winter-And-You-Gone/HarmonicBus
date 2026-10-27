@@ -45,6 +45,10 @@ impl From<&SourceStats> for SourceSnapshot {
 pub struct ReceiverSnapshot {
     pub running: bool,
     pub sources: Vec<SourceSnapshot>,
+    /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：max 量化链路断档，
+    /// avg 反映常态抖动；单位毫秒。0 = 尚无数据。
+    pub max_arrival_gap_ms: f32,
+    pub avg_arrival_gap_ms: f32,
 }
 
 /// 1 Hz sender snapshot: connection/session view + own engine stats.

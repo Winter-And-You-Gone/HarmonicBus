@@ -946,9 +946,13 @@ impl SseDecode for crate::api::types::ReceiverSnapshot {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_running = <bool>::sse_decode(deserializer);
         let mut var_sources = <Vec<crate::api::types::SourceSnapshot>>::sse_decode(deserializer);
+        let mut var_maxArrivalGapMs = <f32>::sse_decode(deserializer);
+        let mut var_avgArrivalGapMs = <f32>::sse_decode(deserializer);
         return crate::api::types::ReceiverSnapshot {
             running: var_running,
             sources: var_sources,
+            max_arrival_gap_ms: var_maxArrivalGapMs,
+            avg_arrival_gap_ms: var_avgArrivalGapMs,
         };
     }
 }
@@ -1245,6 +1249,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ReceiverSnapshot {
         [
             self.running.into_into_dart().into_dart(),
             self.sources.into_into_dart().into_dart(),
+            self.max_arrival_gap_ms.into_into_dart().into_dart(),
+            self.avg_arrival_gap_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1544,6 +1550,8 @@ impl SseEncode for crate::api::types::ReceiverSnapshot {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.running, serializer);
         <Vec<crate::api::types::SourceSnapshot>>::sse_encode(self.sources, serializer);
+        <f32>::sse_encode(self.max_arrival_gap_ms, serializer);
+        <f32>::sse_encode(self.avg_arrival_gap_ms, serializer);
     }
 }
 

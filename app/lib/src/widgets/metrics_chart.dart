@@ -17,12 +17,18 @@ class MetricsChart extends StatefulWidget {
     super.key,
     required this.streamId,
     required this.targetMs,
+    this.maxGapMs = 0,
+    this.avgGapMs = 0,
   });
 
   final int streamId;
 
   /// 当前会话的抖动目标水位（画虚线参考线）。
   final double targetMs;
+
+  /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：max 量化链路断档。
+  final double maxGapMs;
+  final double avgGapMs;
 
   @override
   State<MetricsChart> createState() => _MetricsChartState();
@@ -102,6 +108,14 @@ class _MetricsChartState extends State<MetricsChart> {
             const SizedBox(width: 4),
             Text(
               '${last.buffer.toStringAsFixed(0)} ms',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(width: Dimens.md),
+            _LegendDot(color: scheme.onSurfaceVariant, label: s.gapLabel),
+            const SizedBox(width: 4),
+            Text(
+              '${widget.maxGapMs.toStringAsFixed(0)}/'
+              '${widget.avgGapMs.toStringAsFixed(1)} ms',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

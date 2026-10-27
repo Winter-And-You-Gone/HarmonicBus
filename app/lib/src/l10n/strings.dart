@@ -54,6 +54,8 @@ class Strings {
     required this.jitterPreset,
     required this.wired,
     required this.wifi,
+    required this.stable,
+    required this.gapLabel,
     required this.presetHint,
     required this.language,
     required this.autoStart,
@@ -172,6 +174,12 @@ class Strings {
   final String jitterPreset;
   final String wired;
   final String wifi;
+
+  /// 稳定档（85ms，Wi-Fi 有周期性停顿时用）。
+  final String stable;
+
+  /// 折线图图例：逐包到达间隔。
+  final String gapLabel;
   final String presetHint;
   final String language;
   final String autoStart;
@@ -295,7 +303,9 @@ class Strings {
     jitterPreset: '抖动缓冲档位',
     wired: '有线',
     wifi: 'Wi-Fi',
-    presetHint: '有线目标 15 ms / Wi-Fi 40 ms；切换立即写入引擎，运行中的会话沿用启动时水位',
+    stable: '稳定',
+    gapLabel: '间隔',
+    presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；切换立即写入引擎，运行中的会话沿用启动时水位',
     language: '语言 / Language',
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
@@ -398,6 +408,8 @@ class Strings {
     jitterPreset: 'Jitter buffer preset',
     wired: 'Wired',
     wifi: 'Wi-Fi',
+    stable: 'Stable',
+    gapLabel: 'Gap',
     presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms; changes are written to the engine immediately, a running session keeps its starting watermark',
     language: 'Language / 语言',
     autoStart: 'Launch at startup',

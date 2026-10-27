@@ -36,8 +36,18 @@ void main() {
     await recorder.stop();
 
     final text = await File(recorder.path!).readAsString();
-    expect(text, contains('timestamp,elapsed_s,stream_id,name'));
-    expect(text, contains('1,"客厅 PC",5.50,2.10,40.20,0.100,2,3,-12.0,-12.50'));
+    expect(
+      text,
+      contains(
+        'timestamp,elapsed_s,stream_id,name,rtt_ms,jitter_ms,'
+        'buffered_ms,loss_pct,underruns,overruns,drift_ppm,level_dbfs,'
+        'max_gap_ms,avg_gap_ms',
+      ),
+    );
+    expect(
+      text,
+      contains('1,"客厅 PC",5.50,2.10,40.20,0.100,2,3,-12.0,-12.50,0.0,0.0'),
+    );
   });
 
   test('记录器失败时静默降级（不存在的目录）', () async {

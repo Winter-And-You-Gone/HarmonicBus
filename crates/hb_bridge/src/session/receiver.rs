@@ -206,13 +206,39 @@ impl ReceiverCore {
         let udp_thread = {
             let audio = Arc::clone(&audio);
             let filter = Arc::clone(&filter);
+            let shared = Arc::clone(&shared);
             std::thread::Builder::new()
                 .name("hb-bridge-rx-udp".into())
                 .spawn(move || {
                     let mut buf = [0u8; PKT_BUF];
+                    // 逐包到达间隔统计（AudioRelay 式“延迟”指标）：
+                    // avg/max 直接量化“每 41s 停顿 0.4–0.8s”这类链路断档，
+                    // 区分发送端停顿 / 网络 / 接收端卡顿。
+                    let mut last_arrival: Option<Instant> = None;
+                    let mut gap_sum_us: u64 = 0;
+                    let mut gap_count: u64 = 0;
+                    let mut gap_max_us: u64 = 0;
                     loop {
                         match audio.recv_filtered(&mut buf, &filter) {
                             Ok(Some(p)) => {
+                                let now = Instant::now();
+                                if let Some(l) = last_arrival {
+                                    let gap_us = now.duration_since(l).as_micros() as u64;
+                                    gap_sum_us += gap_us;
+                                    gap_count += 1;
+                                    if gap_us > gap_max_us {
+                                        gap_max_us = gap_us;
+                                    }
+                                    shared.max_arrival_gap_us.store(
+                                        gap_max_us.min(u32::MAX as u64) as u32,
+                                        Ordering::Relaxed,
+                                    );
+                                    shared.avg_arrival_gap_us.store(
+                                        (gap_sum_us / gap_count.max(1)).min(u32::MAX as u64) as u32,
+                                        Ordering::Relaxed,
+                                    );
+                                }
+                                last_arrival = Some(now);
                                 if pkt_tx.send(buf[..p.packet_bytes].to_vec()).is_err() {
                                     break; // owner gone
                                 }
@@ -398,11 +424,15 @@ impl ReceiverCore {
     /// counters (underruns/overruns/drift) that the mixer card does not show —
     /// the data needed to explain "欠载持续增长" field reports.
     pub(crate) fn diagnostics_line(&self) -> String {
+        let max_gap = self.shared.max_arrival_gap_us.load(Ordering::Relaxed);
+        let avg_gap = self.shared.avg_arrival_gap_us.load(Ordering::Relaxed);
         let mut out = format!(
-            "receiver: running={} ctrl={} jitter_target={}ms\n",
+            "receiver: running={} ctrl={} jitter_target={}ms max_gap={:.1}ms avg_gap={:.1}ms\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
-            self.jitter_target_ms
+            self.jitter_target_ms,
+            max_gap as f32 / 1000.0,
+            avg_gap as f32 / 1000.0,
         );
         let sources = self.shared.sources.lock().unwrap();
         if sources.is_empty() {

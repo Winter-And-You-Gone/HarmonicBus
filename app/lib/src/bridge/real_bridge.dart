@@ -603,6 +603,8 @@ class RealBridge implements HarmonicBusBridge {
     running: s.running,
     jitterTargetMs: jitterTargetMs,
     sources: [for (final source in s.sources) mapSourceSnapshot(source)],
+    maxArrivalGapMs: s.maxArrivalGapMs,
+    avgArrivalGapMs: s.avgArrivalGapMs,
   );
 
   /// 链路态判定（hb_bridge session/sender.rs 语义）：

@@ -15,13 +15,27 @@ class ReceiverSnapshot {
   final bool running;
   final List<SourceSnapshot> sources;
 
-  const ReceiverSnapshot({required this.running, required this.sources});
+  /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：max 量化链路断档，
+  /// avg 反映常态抖动；单位毫秒。0 = 尚无数据。
+  final double maxArrivalGapMs;
+  final double avgArrivalGapMs;
+
+  const ReceiverSnapshot({
+    required this.running,
+    required this.sources,
+    required this.maxArrivalGapMs,
+    required this.avgArrivalGapMs,
+  });
 
   static Future<ReceiverSnapshot> default_() =>
       RustLib.instance.api.crateApiTypesReceiverSnapshotDefault();
 
   @override
-  int get hashCode => running.hashCode ^ sources.hashCode;
+  int get hashCode =>
+      running.hashCode ^
+      sources.hashCode ^
+      maxArrivalGapMs.hashCode ^
+      avgArrivalGapMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -29,7 +43,9 @@ class ReceiverSnapshot {
       other is ReceiverSnapshot &&
           runtimeType == other.runtimeType &&
           running == other.running &&
-          sources == other.sources;
+          sources == other.sources &&
+          maxArrivalGapMs == other.maxArrivalGapMs &&
+          avgArrivalGapMs == other.avgArrivalGapMs;
 }
 
 /// 1 Hz sender snapshot: connection/session view + own engine stats.
