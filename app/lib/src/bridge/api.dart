@@ -89,7 +89,11 @@ class ReceiverSnapshot {
 
   /// 引擎未运行时的空快照。
   // 目标水位取 wifi 档默认 40（enum 实例字段不能用于 const 表达式）。
-  static const idle = ReceiverSnapshot(running: false, jitterTargetMs: 40, sources: []);
+  static const idle = ReceiverSnapshot(
+    running: false,
+    jitterTargetMs: 40,
+    sources: [],
+  );
 
   final bool running;
 
@@ -115,6 +119,7 @@ class SenderSnapshot {
     required this.rttMs,
     required this.sentPackets,
     required this.levelDbfs,
+    this.lastError,
   });
 
   /// 引擎未运行时的空快照。
@@ -143,6 +148,9 @@ class SenderSnapshot {
 
   /// SenderStats.level_dbfs
   final double levelDbfs;
+
+  /// 最近一次连接问题（连接失败/断开/被拒），成功后清空；供页面提示与诊断。
+  final String? lastError;
 }
 
 /// 一台被 mDNS 发现的接收端（与生成代码解耦的 UI 类型）。
@@ -187,7 +195,14 @@ abstract class HarmonicBusBridge {
   /// 空列表是正常状态（尚未发现任何接收端）。
   Stream<List<DiscoveredHost>> get discoveredHostsStream;
 
-  Future<void> startReceiver({required String deviceName, required JitterTier jitterTier});
+  /// 开发/排障用诊断文本：本机网卡、接收端/采集端会话视图、发现通道健康度，
+  /// Android 上还会追加采集授权/通知权限/多播锁状态。设置页展示并可复制。
+  Future<String> diagnostics();
+
+  Future<void> startReceiver({
+    required String deviceName,
+    required JitterTier jitterTier,
+  });
 
   Future<void> stopReceiver();
 

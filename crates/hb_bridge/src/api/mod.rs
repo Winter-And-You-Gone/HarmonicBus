@@ -3,6 +3,7 @@
 //! crosses this boundary — only control commands and 1 Hz statistics
 //! snapshots.
 
+pub mod diagnostics;
 pub mod discovery;
 pub mod quality;
 pub mod receiver;

@@ -1,6 +1,7 @@
 //! Shared snapshot state between session worker threads and the FRB stream
 //! pushers / tests. Non-RT paths only (1 Hz cadence on both sides).
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 
 use hb_core::types::SourceStats;
@@ -31,4 +32,8 @@ pub(crate) struct TxShared {
     pub pcm_drops: AtomicU64,
     /// f32 bits: capture level EWMA (dBFS).
     pub level_dbfs_bits: AtomicU32,
+    /// Last connection problem (user-facing): connect failure, disconnect
+    /// reason or busy rejection. Cleared on a successful connect. Read by the
+    /// sender-page hint and the diagnostics panel.
+    pub last_error: Mutex<Option<String>>,
 }

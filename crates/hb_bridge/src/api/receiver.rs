@@ -77,6 +77,8 @@ impl ReceiverSession {
         // service + WifiLock while the receiver runs in the background).
         #[cfg(target_os = "android")]
         session::receiver_android::register(&core);
+        // Diagnostics panel: process-wide current receiver (Weak).
+        session::receiver::register_current(&core);
         clear_jitter_override();
         Ok(Self(RustAutoOpaque::new(core)))
     }

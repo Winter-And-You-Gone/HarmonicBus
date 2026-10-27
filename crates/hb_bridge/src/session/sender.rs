@@ -12,9 +12,9 @@
 //! seam, `super::android_feed`).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,8 @@ pub(crate) struct SenderCore {
     stop: Arc<AtomicBool>,
     shared: Arc<TxShared>,
     client: Arc<ControlClient>,
+    /// Receiver control endpoint; surfaced by the diagnostics panel.
+    peer: SocketAddr,
     /// `Some` only in [`CaptureMode::None`]: the feed-side ring producer.
     /// Arc-shared so non-RT injectors (tests / future JNI host) can hold a
     /// handle of their own.
@@ -112,6 +114,7 @@ impl SenderCore {
             stop,
             shared,
             client,
+            peer: opts.peer_ctrl,
             feed: Arc::new(Mutex::new(feed)),
             inner: Mutex::new(Some(running)),
         })
@@ -242,20 +245,30 @@ impl SenderCore {
                                     port_cur.store(udp_port, Ordering::SeqCst);
                                     shared.session_id.store(session_id, Ordering::SeqCst);
                                     shared.connected.store(true, Ordering::SeqCst);
+                                    *shared.last_error.lock().unwrap() = None;
                                 }
                                 // Deliberately keep session_id/udp_port: the
                                 // engine (and seq space) survive into the
                                 // grace window (protocol §1).
-                                ClientEvent::Disconnected { .. } => {
+                                ClientEvent::Disconnected { reason } => {
                                     shared.connected.store(false, Ordering::SeqCst);
+                                    *shared.last_error.lock().unwrap() =
+                                        Some(format!("连接断开：{reason:?}"));
                                 }
                                 ClientEvent::RttSample { rtt_ms } => {
                                     shared.rtt_bits.store(rtt_ms.to_bits(), Ordering::Relaxed);
                                 }
-                                ClientEvent::ConnectFailed
-                                | ClientEvent::Rejected { .. }
-                                | ClientEvent::MetaUpd { .. }
-                                | ClientEvent::Stats { .. } => {}
+                                ClientEvent::ConnectFailed => {
+                                    *shared.last_error.lock().unwrap() = Some(
+                                        "连接失败：目标未响应（检查 IP、防火墙、是否同一网段）"
+                                            .to_owned(),
+                                    );
+                                }
+                                ClientEvent::Rejected { reason } => {
+                                    *shared.last_error.lock().unwrap() =
+                                        Some(format!("接收端拒绝：{reason}"));
+                                }
+                                ClientEvent::MetaUpd { .. } | ClientEvent::Stats { .. } => {}
                             }
                         }
                         std::thread::sleep(MONITOR_TICK);
@@ -298,6 +311,7 @@ impl SenderCore {
         // land here and the seam never outlives the session).
         #[cfg(target_os = "android")]
         super::android_feed::unregister_if(self);
+        unregister_current_if(self);
         self.client.disconnect("user exit");
         self.stop.store(true, Ordering::SeqCst);
         let running = self.inner.lock().unwrap().take();
@@ -314,4 +328,53 @@ impl Drop for SenderCore {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Process-wide current sender, for the diagnostics panel (Dart owns the
+/// real lifetime; the registry holds a Weak).
+static CURRENT: OnceLock<Mutex<Option<Weak<SenderCore>>>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<Option<Weak<SenderCore>>> {
+    CURRENT.get_or_init(|| Mutex::new(None))
+}
+
+pub(crate) fn register_current(core: &Arc<SenderCore>) {
+    *registry().lock().unwrap() = Some(Arc::downgrade(core));
+}
+
+fn unregister_current_if(core: &SenderCore) {
+    let mut slot = registry().lock().unwrap();
+    let same = slot
+        .as_ref()
+        .and_then(Weak::upgrade)
+        .is_some_and(|c| Arc::as_ptr(&c) == ptr::from_ref(core));
+    if same {
+        *slot = None;
+    }
+}
+
+/// One-line sender diagnostics: target, connection view and the last
+/// connection error (what the sender page hint shows).
+pub(crate) fn diagnostics_line() -> String {
+    let Some(core) = registry().lock().unwrap().as_ref().and_then(Weak::upgrade) else {
+        return "sender: idle".to_owned();
+    };
+    let s = core.shared();
+    let err = s
+        .last_error
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| "none".to_owned());
+    format!(
+        "sender: target={} running={} connected={} session={} sent={} rtt={:.1}ms pcm_drops={} last_error={}",
+        core.peer,
+        s.running.load(Ordering::SeqCst),
+        s.connected.load(Ordering::SeqCst),
+        s.session_id.load(Ordering::SeqCst),
+        s.sent_packets.load(Ordering::Relaxed),
+        f32::from_bits(s.rtt_bits.load(Ordering::Relaxed)),
+        s.pcm_drops.load(Ordering::Relaxed),
+        err
+    )
 }

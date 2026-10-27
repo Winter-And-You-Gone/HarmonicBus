@@ -12,10 +12,10 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -120,9 +120,9 @@ struct Running {
 /// through the `inner` mutex. `Drop` runs the full stop path.
 pub(crate) struct ReceiverCore {
     /// Resolved TCP control address (test binding uses an ephemeral port).
-    /// Surfaced to tests only today; the UI may display it later.
-    #[cfg_attr(not(test), allow(dead_code))]
     ctrl_addr: SocketAddr,
+    /// Session jitter target, for the diagnostics panel.
+    jitter_target_ms: f32,
     stop: Arc<AtomicBool>,
     shared: Arc<RxShared>,
     cmd_tx: mpsc::Sender<CtrlCmd>,
@@ -331,8 +331,10 @@ impl ReceiverCore {
         };
 
         shared.running.store(true, Ordering::SeqCst);
+
         Ok(Self {
             ctrl_addr,
+            jitter_target_ms: opts.jitter_target_ms,
             stop,
             shared,
             cmd_tx,
@@ -386,14 +388,58 @@ impl ReceiverCore {
             drop(r._mdns); // stop_advertise
         }
         self.shared.running.store(false, Ordering::SeqCst);
+
+        unregister_current_if(self);
         #[cfg(target_os = "android")]
         receiver_android::unregister_if(self);
+    }
+
+    /// Diagnostics line for the settings panel (target/ctrl state; the
+    /// per-source snapshot stream carries the rest).
+    pub(crate) fn diagnostics_line(&self) -> String {
+        format!(
+            "receiver: running={} ctrl={} jitter_target={}ms",
+            self.shared.running.load(Ordering::SeqCst),
+            self.ctrl_addr,
+            self.jitter_target_ms
+        )
     }
 }
 
 impl Drop for ReceiverCore {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Process-wide current receiver, for the diagnostics panel (Dart owns the
+/// real lifetime; the registry holds a Weak).
+static CURRENT: OnceLock<Mutex<Option<Weak<ReceiverCore>>>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<Option<Weak<ReceiverCore>>> {
+    CURRENT.get_or_init(|| Mutex::new(None))
+}
+
+pub(crate) fn register_current(core: &Arc<ReceiverCore>) {
+    *registry().lock().unwrap() = Some(Arc::downgrade(core));
+}
+
+fn unregister_current_if(core: &ReceiverCore) {
+    let mut slot = registry().lock().unwrap();
+    let same = slot
+        .as_ref()
+        .and_then(Weak::upgrade)
+        .is_some_and(|c| Arc::as_ptr(&c) == ptr::from_ref(core));
+    if same {
+        *slot = None;
+    }
+}
+
+/// One-line receiver diagnostics (idle when no session is live).
+pub(crate) fn diagnostics_line() -> String {
+    match registry().lock().unwrap().as_ref().and_then(Weak::upgrade) {
+        Some(core) => core.diagnostics_line(),
+        None => "receiver: idle".to_owned(),
     }
 }
 

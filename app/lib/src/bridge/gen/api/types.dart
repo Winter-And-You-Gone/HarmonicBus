@@ -44,6 +44,10 @@ class SenderSnapshot {
   final int sentPackets;
   final double levelDbfs;
 
+  /// Last connection problem (user-facing), cleared on a successful
+  /// connect. `None` while healthy / idle.
+  final String? lastError;
+
   const SenderSnapshot({
     required this.running,
     required this.sessionId,
@@ -51,6 +55,7 @@ class SenderSnapshot {
     required this.rttMs,
     required this.sentPackets,
     required this.levelDbfs,
+    this.lastError,
   });
 
   static Future<SenderSnapshot> default_() =>
@@ -63,7 +68,8 @@ class SenderSnapshot {
       connected.hashCode ^
       rttMs.hashCode ^
       sentPackets.hashCode ^
-      levelDbfs.hashCode;
+      levelDbfs.hashCode ^
+      lastError.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -75,7 +81,8 @@ class SenderSnapshot {
           connected == other.connected &&
           rttMs == other.rttMs &&
           sentPackets == other.sentPackets &&
-          levelDbfs == other.levelDbfs;
+          levelDbfs == other.levelDbfs &&
+          lastError == other.lastError;
 }
 
 /// One mixed source's live statistics (1 Hz refresh).

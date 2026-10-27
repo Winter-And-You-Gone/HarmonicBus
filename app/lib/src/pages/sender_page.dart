@@ -226,6 +226,30 @@ class _SenderPageState extends State<SenderPage> {
                   ),
                 ],
               ),
+              if (running &&
+                  ss.link != SenderLinkState.connected &&
+                  ss.lastError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: Dimens.sm),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 18,
+                        color: scheme.error,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${s.connectionIssue}：${ss.lastError}',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.error),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               const SizedBox(height: Dimens.lg),
               HbCard(
                 padding: const EdgeInsets.symmetric(

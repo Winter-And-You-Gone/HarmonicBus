@@ -62,6 +62,9 @@ class MulticastLockController(private val ops: LockOps) {
             shared?.releaseAll()
         }
 
+        /** Diagnostics: whether any reference is currently held. */
+        fun isHeld(): Boolean = shared?.isHeld ?: false
+
         @Synchronized
         private fun sharedInstance(context: Context): MulticastLockController {
             shared?.let { return it }

@@ -13,24 +13,76 @@
 //! Merge rule: broadcast entries (keyed by IP, replaced wholesale on every
 //! probe, so a receiver that stops answering disappears on the next probe)
 //! are overlaid by mDNS entries keyed by control address — mDNS carries the
-//! canonical display name; broadcast fills the gaps.
+//! canonical display name; broadcast fills the gaps. Endpoints hosted on this
+//! machine are filtered out: a sender must not offer the local receiver to
+//! itself (visible as "HarmonicBus <own ip>" while the same PC receives).
+//!
+//! Diagnostics: a process-wide [`status_text`] snapshot (mDNS/broadcast
+//! health, last errors, counts) backs the app's settings-page panel — a field
+//! report of "discovery is empty" then says *which* channel is down.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
 use hb_net::{
     BROADCAST_PORT, BroadcastEndpoint, Discovery, DiscoveryEvent, MdnsDiscovery, ReceiverEndpoint,
-    probe,
+    local_ipv4_interfaces, probe,
 };
 
 /// How often the sender re-probes via broadcast while browsing.
 const BCAST_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 /// Reply-collection window of one probe.
 const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
+
+/// Process-wide discovery health for the diagnostics panel (one browsing
+/// session at a time — the UI owns it).
+#[derive(Default, Clone)]
+pub(crate) struct DiscoveryStatus {
+    pub mdns_ok: bool,
+    pub mdns_error: Option<String>,
+    pub bcast_ok: bool,
+    pub bcast_error: Option<String>,
+    pub mdns_count: usize,
+    pub bcast_count: usize,
+    pub last_probe_ms: Option<u128>,
+}
+
+static STATUS: OnceLock<Mutex<DiscoveryStatus>> = OnceLock::new();
+
+fn status() -> &'static Mutex<DiscoveryStatus> {
+    STATUS.get_or_init(|| Mutex::new(DiscoveryStatus::default()))
+}
+
+/// One-line-per-fact diagnostics text for the settings panel.
+pub(crate) fn status_text() -> String {
+    let s = status().lock().unwrap().clone();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "mdns: {} (count={}){}\n",
+        if s.mdns_ok { "ok" } else { "unavailable" },
+        s.mdns_count,
+        s.mdns_error
+            .as_deref()
+            .map(|e| format!(" error={e}"))
+            .unwrap_or_default()
+    ));
+    out.push_str(&format!(
+        "broadcast: {} (count={}){}\n",
+        if s.bcast_ok { "ok" } else { "unavailable" },
+        s.bcast_count,
+        s.bcast_error
+            .as_deref()
+            .map(|e| format!(" error={e}"))
+            .unwrap_or_default()
+    ));
+    if let Some(ms) = s.last_probe_ms {
+        out.push_str(&format!("last broadcast probe: {} ms ago\n", ms));
+    }
+    out
+}
 
 pub(crate) struct DiscoveryCore {
     mdns: MdnsDiscovery,
@@ -43,25 +95,49 @@ pub(crate) struct DiscoveryCore {
     bcast: Mutex<BTreeMap<IpAddr, BroadcastEndpoint>>,
     /// Last probe wall-clock (poll runs on a single pusher thread).
     last_probe: Mutex<Option<Instant>>,
+    /// This machine's IPv4 addresses: endpoints on them are the local
+    /// receiver and must not be offered to the local sender.
+    local_ips: HashSet<IpAddr>,
 }
 
 impl DiscoveryCore {
     /// Open the mDNS daemon and start browsing. Fails only on daemon/browse
     /// setup errors; "no receiver found" is an empty snapshot, not an error.
     pub(crate) fn start() -> anyhow::Result<Arc<Self>> {
-        Self::with_mdns(MdnsDiscovery::new().context("start mDNS daemon")?)
+        let mdns = match MdnsDiscovery::new() {
+            Ok(m) => m,
+            Err(e) => {
+                let e = anyhow::Error::new(e).context("start mDNS daemon");
+                status().lock().unwrap().mdns_error = Some(e.to_string());
+                return Err(e);
+            }
+        };
+        Self::with_mdns(mdns)
     }
 
     /// Wrap an existing daemon and start browsing. `start` is the production
     /// entry point; this helper keeps the daemon construction separate.
     pub(crate) fn with_mdns(mdns: MdnsDiscovery) -> anyhow::Result<Arc<Self>> {
-        mdns.browse().context("browse _harmonicbus._tcp")?;
+        if let Err(e) = mdns.browse() {
+            let e = anyhow::Error::new(e).context("browse _harmonicbus._tcp");
+            status().lock().unwrap().mdns_error = Some(e.to_string());
+            return Err(e);
+        }
+        *status().lock().unwrap() = DiscoveryStatus {
+            mdns_ok: true,
+            ..DiscoveryStatus::default()
+        };
+        let local_ips: HashSet<IpAddr> = local_ipv4_interfaces()
+            .into_iter()
+            .map(|(ip, _)| ip)
+            .collect();
         Ok(Arc::new(Self {
             mdns,
             stop: AtomicBool::new(false),
             seen: Mutex::new(BTreeMap::new()),
             bcast: Mutex::new(BTreeMap::new()),
             last_probe: Mutex::new(None),
+            local_ips,
         }))
     }
 
@@ -103,7 +179,15 @@ impl DiscoveryCore {
         let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
         match probe(target, BCAST_PROBE_WINDOW) {
             Ok(endpoints) => {
+                let count = endpoints.len();
                 let mut bcast = self.bcast.lock().unwrap();
+                {
+                    let mut st = status().lock().unwrap();
+                    st.bcast_ok = true;
+                    st.bcast_error = None;
+                    st.bcast_count = count;
+                    st.last_probe_ms = Some(0);
+                }
                 if bcast.len() == endpoints.len()
                     && endpoints
                         .iter()
@@ -118,18 +202,26 @@ impl DiscoveryCore {
                 true
             }
             Err(e) => {
-                // Probe socket setup failed (e.g. no broadcast route); keep
-                // the previous snapshot and retry on the next interval.
-                eprintln!("hb_bridge discovery: broadcast probe unavailable: {e}");
+                let mut st = status().lock().unwrap();
+                st.bcast_ok = false;
+                st.bcast_error = Some(e.to_string());
+                st.bcast_count = 0;
                 false
             }
         }
     }
 
     /// Current receivers: broadcast entries overlaid by mDNS (mDNS wins per
-    /// control address), sorted by display name then address for a stable UI.
+    /// control address), local-machine endpoints filtered out, sorted by
+    /// display name then address for a stable UI.
     pub(crate) fn snapshot(&self) -> Vec<ReceiverEndpoint> {
-        merge_snapshots(&self.bcast.lock().unwrap(), &self.seen.lock().unwrap())
+        let bcast = self.bcast.lock().unwrap();
+        let seen = self.seen.lock().unwrap();
+        {
+            let mut st = status().lock().unwrap();
+            st.mdns_count = seen.len();
+        }
+        merge_snapshots(&bcast, &seen, &self.local_ips)
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -152,14 +244,18 @@ impl Drop for DiscoveryCore {
 }
 
 /// Pure merge (unit tested): broadcast endpoints become `bcast-<ip>` pseudo
-/// instances; an mDNS endpoint with the same control address replaces them.
-/// Output is sorted by name then address.
+/// instances; an mDNS endpoint with the same control address replaces them;
+/// endpoints hosted on a local interface are dropped.
 fn merge_snapshots(
     bcast: &BTreeMap<IpAddr, BroadcastEndpoint>,
     seen: &BTreeMap<String, ReceiverEndpoint>,
+    local_ips: &HashSet<IpAddr>,
 ) -> Vec<ReceiverEndpoint> {
     let mut by_addr: HashMap<SocketAddr, ReceiverEndpoint> = HashMap::new();
     for (ip, e) in bcast {
+        if local_ips.contains(ip) {
+            continue;
+        }
         by_addr.insert(
             e.ctrl_addr,
             ReceiverEndpoint {
@@ -170,6 +266,9 @@ fn merge_snapshots(
         );
     }
     for ep in seen.values() {
+        if local_ips.contains(&ep.addr.ip()) {
+            continue;
+        }
         by_addr.insert(ep.addr, ep.clone());
     }
     let mut out: Vec<ReceiverEndpoint> = by_addr.into_values().collect();
@@ -207,7 +306,7 @@ mod tests {
             mdns("desk", "mDNS 名", [192, 168, 5, 14]),
         );
 
-        let out = merge_snapshots(&bcast, &seen);
+        let out = merge_snapshots(&bcast, &seen, &HashSet::new());
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].name, "mDNS 名");
         assert_eq!(out[0].instance, "desk");
@@ -236,11 +335,31 @@ mod tests {
             mdns("phone", "安卓接收端", [192, 168, 5, 30]),
         );
 
-        let out = merge_snapshots(&bcast, &seen);
+        let out = merge_snapshots(&bcast, &seen, &HashSet::new());
         // Sort is by Unicode code point: 书(U+4E66) < 安(U+5B89) < 客(U+5BA2).
         let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["书房接收端", "安卓接收端", "客厅接收端"]);
         // Broadcast-only receivers carry a stable pseudo instance for selection.
         assert!(out.iter().any(|e| e.instance == "bcast-192.168.5.20"));
+    }
+
+    #[test]
+    fn merge_filters_the_local_receiver() {
+        let mut bcast = BTreeMap::new();
+        bcast.insert(
+            IpAddr::from([192, 168, 5, 14]),
+            BroadcastEndpoint {
+                name: "本机".into(),
+                ctrl_addr: SocketAddr::from(([192, 168, 5, 14], 46000)),
+            },
+        );
+        let mut seen = BTreeMap::new();
+        seen.insert("self".to_owned(), mdns("self", "本机", [192, 168, 5, 14]));
+        seen.insert("peer".to_owned(), mdns("peer", "另一台", [192, 168, 5, 30]));
+
+        let local: HashSet<IpAddr> = [IpAddr::from([192, 168, 5, 14])].into_iter().collect();
+        let out = merge_snapshots(&bcast, &seen, &local);
+        let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["另一台"]);
     }
 }

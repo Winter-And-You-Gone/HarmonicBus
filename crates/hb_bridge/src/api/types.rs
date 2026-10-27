@@ -59,4 +59,7 @@ pub struct SenderSnapshot {
     pub rtt_ms: f32,
     pub sent_packets: u64,
     pub level_dbfs: f32,
+    /// Last connection problem (user-facing), cleared on a successful
+    /// connect. `None` while healthy / idle.
+    pub last_error: Option<String>,
 }

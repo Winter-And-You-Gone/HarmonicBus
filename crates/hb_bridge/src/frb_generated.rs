@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 434633984;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1025818427;
 
 // Section: executor
 
@@ -77,6 +77,35 @@ fn wire__crate__api__system__default_output_is_bluetooth_impl(
                     std::result::Result::Ok(output_ok)
                 })())
             }
+        },
+    )
+}
+fn wire__crate__api__diagnostics__diagnostics_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "diagnostics",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::diagnostics::diagnostics())?;
+                std::result::Result::Ok(output_ok)
+            })())
         },
     )
 }
@@ -941,6 +970,7 @@ impl SseDecode for crate::api::types::SenderSnapshot {
         let mut var_rttMs = <f32>::sse_decode(deserializer);
         let mut var_sentPackets = <u64>::sse_decode(deserializer);
         let mut var_levelDbfs = <f32>::sse_decode(deserializer);
+        let mut var_lastError = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::SenderSnapshot {
             running: var_running,
             session_id: var_sessionId,
@@ -948,6 +978,7 @@ impl SseDecode for crate::api::types::SenderSnapshot {
             rtt_ms: var_rttMs,
             sent_packets: var_sentPackets,
             level_dbfs: var_levelDbfs,
+            last_error: var_lastError,
         };
     }
 }
@@ -1039,72 +1070,72 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        2 => wire__crate__api__discovery__discovery_session_snapshot_stream_impl(
+        3 => wire__crate__api__discovery__discovery_session_snapshot_stream_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        3 => wire__crate__api__discovery__discovery_session_start_impl(
+        4 => wire__crate__api__discovery__discovery_session_start_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        4 => wire__crate__api__discovery__discovery_session_stop_impl(
+        5 => wire__crate__api__discovery__discovery_session_stop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        5 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__receiver__receiver_session_set_source_gain_impl(
+        6 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__receiver__receiver_session_set_source_gain_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        8 => wire__crate__api__receiver__receiver_session_set_source_mute_impl(
+        9 => wire__crate__api__receiver__receiver_session_set_source_mute_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__api__receiver__receiver_session_snapshot_stream_impl(
+        10 => wire__crate__api__receiver__receiver_session_snapshot_stream_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => wire__crate__api__receiver__receiver_session_start_impl(
+        11 => wire__crate__api__receiver__receiver_session_start_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        11 => wire__crate__api__receiver__receiver_session_stop_impl(
+        12 => wire__crate__api__receiver__receiver_session_stop_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => wire__crate__api__types__receiver_snapshot_default_impl(
+        13 => wire__crate__api__types__receiver_snapshot_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => wire__crate__api__sender__sender_session_snapshot_stream_impl(
+        14 => wire__crate__api__sender__sender_session_snapshot_stream_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        14 => {
+        15 => {
             wire__crate__api__sender__sender_session_start_impl(port, ptr, rust_vec_len, data_len)
         }
-        15 => wire__crate__api__sender__sender_session_stop_impl(port, ptr, rust_vec_len, data_len),
-        16 => {
+        16 => wire__crate__api__sender__sender_session_stop_impl(port, ptr, rust_vec_len, data_len),
+        17 => {
             wire__crate__api__types__sender_snapshot_default_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -1119,8 +1150,9 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        6 => wire__crate__api__quality__link_quality_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__receiver__set_jitter_target_now_impl(ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__diagnostics__diagnostics_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__quality__link_quality_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__receiver__set_jitter_target_now_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1255,6 +1287,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SenderSnapshot {
             self.rtt_ms.into_into_dart().into_dart(),
             self.sent_packets.into_into_dart().into_dart(),
             self.level_dbfs.into_into_dart().into_dart(),
+            self.last_error.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1530,6 +1563,7 @@ impl SseEncode for crate::api::types::SenderSnapshot {
         <f32>::sse_encode(self.rtt_ms, serializer);
         <u64>::sse_encode(self.sent_packets, serializer);
         <f32>::sse_encode(self.level_dbfs, serializer);
+        <Option<String>>::sse_encode(self.last_error, serializer);
     }
 }
 

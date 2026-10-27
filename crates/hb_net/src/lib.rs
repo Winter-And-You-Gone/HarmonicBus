@@ -113,7 +113,8 @@ pub use control_client::{
 };
 pub use control_server::{ControlServer, LeaveReason, ServerConfig, ServerEvent, ServerSendError};
 pub use discovery_broadcast::{
-    BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, probe,
+    BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, local_ipv4_interfaces,
+    probe,
 };
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
 pub use keepalive::{KeepaliveTracker, TickAction};

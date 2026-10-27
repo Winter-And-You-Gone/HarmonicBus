@@ -59,6 +59,12 @@ class Strings {
     required this.autoStartHint,
     required this.autoSaveHint,
     required this.versionFooter,
+    required this.connectionIssue,
+    required this.diagnostics,
+    required this.diagnosticsHint,
+    required this.diagnosticsRefresh,
+    required this.diagnosticsCopy,
+    required this.diagnosticsCopied,
     required this.linkQualityFmt,
     required this.linkQualityGood,
     required this.linkQualityFair,
@@ -162,6 +168,16 @@ class Strings {
   final String autoSaveHint;
   final String versionFooter;
 
+  /// 发送端连接问题提示前缀（后接 Rust 给出的原因）。
+  final String connectionIssue;
+
+  /// 设置页诊断信息面板。
+  final String diagnostics;
+  final String diagnosticsHint;
+  final String diagnosticsRefresh;
+  final String diagnosticsCopy;
+  final String diagnosticsCopied;
+
   /// '{q}' 为链路质量（好/中/差）。
   final String linkQualityFmt;
   final String linkQualityGood;
@@ -252,7 +268,13 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.1.1',
+    versionFooter: 'HarmonicBus v1.1.2',
+    connectionIssue: '连接问题',
+    diagnostics: '诊断信息',
+    diagnosticsHint: '开发/排障用：本机网卡、接收端/采集端状态、发现通道健康度；出问题时点复制发给开发者。',
+    diagnosticsRefresh: '刷新',
+    diagnosticsCopy: '复制',
+    diagnosticsCopied: '诊断信息已复制',
     linkQualityFmt: '链路 {q}',
     linkQualityGood: '好',
     linkQualityFair: '中',
@@ -263,7 +285,8 @@ class Strings {
     errControlPortBusy: '控制端口 46000 已被占用，请关闭占用该端口的程序后重试。',
     errAudioPortBusy: '音频端口 46001 已被占用，请关闭占用该端口的程序后重试。',
     errNoOutputDevice: '未找到可用的音频输出设备，请检查系统默认播放设备后重试。',
-    errAudioFormat: '当前音频输出格式不受支持（需要 48 kHz 立体声 f32，或可转换的 s16 格式），请更换输出设备或系统输出格式。',
+    errAudioFormat:
+        '当前音频输出格式不受支持（需要 48 kHz 立体声 f32，或可转换的 s16 格式），请更换输出设备或系统输出格式。',
     errSenderHost: '无法解析目标主机地址，请检查 IP 是否正确（例如 192.168.1.20）。',
     errCapture: '无法采集系统声音，请检查默认播放设备是否可用。',
     errUnsupported: '当前平台不支持该操作。',
@@ -283,8 +306,10 @@ class Strings {
     roleSelectTitle: 'Choose a role',
     roleCapture: 'Capture',
     roleReceive: 'Receive',
-    roleCaptureDesc: 'Capture system audio on this device and stream it to the receiver',
-    roleReceiveDesc: 'Receive multiple capture streams, mix and play them locally',
+    roleCaptureDesc:
+        'Capture system audio on this device and stream it to the receiver',
+    roleReceiveDesc:
+        'Receive multiple capture streams, mix and play them locally',
     settings: 'Settings',
     mixerTitle: 'Receive · Mixer',
     startReceiver: 'Start receiving',
@@ -293,10 +318,10 @@ class Strings {
     statusStopped: 'Stopped',
     statusNotRunning: 'Not running',
     idleNoReceiver: 'Receiver is not running',
-    idleNoReceiverHint: 'Tap Start receiving in the top right to begin listening',
+    idleNoReceiverHint:
+        'Tap Start receiving in the top right to begin listening',
     waitingSources: 'Waiting for capture devices…',
-    waitingSourcesHint:
-        'Advertising via mDNS (_harmonicbus._tcp); capture devices can find this machine automatically',
+    waitingSourcesHint: 'Advertising via mDNS (_harmonicbus._tcp); capture devices can find this machine automatically',
     runningSourcesFmt: 'Running · {n} sources',
     bufferTargetFmt: 'Target buffer {ms} ms',
     latency: 'Latency',
@@ -310,7 +335,8 @@ class Strings {
     discoveredHosts: 'Discovered',
     discoverySearching: 'Searching for receivers…',
     discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
-    discoveryUnavailable: 'Auto-discovery unavailable. Enter the receiver IP manually.',
+    discoveryUnavailable:
+        'Auto-discovery unavailable. Enter the receiver IP manually.',
     discoveryRetry: 'Search again',
     hostManual: 'Enter manually',
     hostManualHint: 'Receiver IP, e.g. 192.168.1.20',
@@ -329,42 +355,38 @@ class Strings {
     jitterPreset: 'Jitter buffer preset',
     wired: 'Wired',
     wifi: 'Wi-Fi',
-    presetHint:
-        'Wired targets 15 ms, Wi-Fi 40 ms; changes are written to the engine immediately, a running session keeps its starting watermark',
+    presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms; changes are written to the engine immediately, a running session keeps its starting watermark',
     language: 'Language / 语言',
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.1.1',
+    versionFooter: 'HarmonicBus v1.1.2',
+    connectionIssue: 'Connection problem',
+    diagnostics: 'Diagnostics',
+    diagnosticsHint: 'Development aid: local interfaces, receiver/sender state and discovery health. Copy this and send it when something fails.',
+    diagnosticsRefresh: 'Refresh',
+    diagnosticsCopy: 'Copy',
+    diagnosticsCopied: 'Diagnostics copied',
     linkQualityFmt: 'Link {q}',
     linkQualityGood: 'good',
     linkQualityFair: 'fair',
     linkQualityPoor: 'poor',
     linkQualityWaiting: 'Link —',
-    bluetoothWarning:
-        'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
-    errControlPortBusy:
-        'Control port 46000 is already in use. Close the program using it and try again.',
-    errAudioPortBusy:
-        'Audio port 46001 is already in use. Close the program using it and try again.',
-    errNoOutputDevice:
-        'No usable audio output device was found. Check the system default playback device and try again.',
-    errAudioFormat:
-        'The current audio output format is not supported (48 kHz stereo f32, or a convertible s16 format is required). Change the output device or the system output format.',
-    errSenderHost:
-        'Could not resolve the target host. Check the IP address (for example 192.168.1.20).',
-    errCapture:
-        'Could not capture system audio. Check that the default playback device is available.',
+    bluetoothWarning: 'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
+    errControlPortBusy: 'Control port 46000 is already in use. Close the program using it and try again.',
+    errAudioPortBusy: 'Audio port 46001 is already in use. Close the program using it and try again.',
+    errNoOutputDevice: 'No usable audio output device was found. Check the system default playback device and try again.',
+    errAudioFormat: 'The current audio output format is not supported (48 kHz stereo f32, or a convertible s16 format is required). Change the output device or the system output format.',
+    errSenderHost: 'Could not resolve the target host. Check the IP address (for example 192.168.1.20).',
+    errCapture: 'Could not capture system audio. Check that the default playback device is available.',
     errUnsupported: 'This operation is not supported on the current platform.',
     errStartFailedFmt: 'Failed to start: {detail}',
     errStopFailedFmt: 'Failed to stop: {detail}',
     errorDetails: 'Details',
     errorDetailsTitle: 'Error details',
     initErrorTitle: 'HarmonicBus failed to start',
-    initErrorLead:
-        'The core session library (the hb_bridge native library) is missing or failed to load.',
-    initErrorHint:
-        'Build the Rust library from the repository root first, then restart the app. See the README for details.',
+    initErrorLead: 'The core session library (the hb_bridge native library) is missing or failed to load.',
+    initErrorHint: 'Build the Rust library from the repository root first, then restart the app. See the README for details.',
     close: 'Close',
     trayShow: 'Show main window',
     trayQuit: 'Quit',

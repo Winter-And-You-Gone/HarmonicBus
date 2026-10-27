@@ -7,6 +7,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 
 import 'api.dart';
 import 'gen/api/discovery.dart' as gen;
+import 'gen/api/diagnostics.dart' as gen;
 import 'gen/api/quality.dart' as gen;
 import 'gen/api/receiver.dart' as gen;
 import 'gen/api/sender.dart' as gen;
@@ -125,6 +126,13 @@ class RealBridge implements HarmonicBusBridge {
   @override
   Stream<List<DiscoveredHost>> get discoveredHostsStream =>
       _discoveryCtrl.stream;
+
+  @override
+  Future<String> diagnostics() async {
+    final rust = gen.diagnostics();
+    final platform = await platformDiagnostics();
+    return platform.isEmpty ? rust : '$rust\n$platform';
+  }
 
   @override
   Future<void> startDiscovery() async {
@@ -570,6 +578,7 @@ class RealBridge implements HarmonicBusBridge {
       rttMs: s.rttMs,
       sentPackets: s.sentPackets,
       levelDbfs: s.levelDbfs,
+      lastError: s.lastError,
     );
   }
 }

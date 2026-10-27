@@ -194,4 +194,19 @@ void main() {
     expect(find.text('Wired · 15 ms'), findsOneWidget);
     expect(find.text('设置'), findsNothing);
   });
+
+  testWidgets('设置页：诊断信息可滚动查看并可复制', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('诊断信息'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(find.text('复制'), findsOneWidget);
+  });
 }

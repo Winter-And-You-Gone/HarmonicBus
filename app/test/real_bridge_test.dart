@@ -40,37 +40,43 @@ void main() {
     });
 
     test('mapReceiverSnapshot：回填抖动目标水位，透传 running/sources', () {
-      const genSnapshot = gen.ReceiverSnapshot(running: true, sources: [
-        gen.SourceSnapshot(
-          streamId: 1,
-          name: '客厅 PC',
-          gainDb: 0,
-          muted: false,
-          levelDbfs: -16,
-          bufferedMs: 40,
-          jitterMs: 2,
-          rttMs: 4,
-          lossPct: 0,
-          underruns: 0,
-          overruns: 0,
-          driftPpm: 0,
-        ),
-        gen.SourceSnapshot(
-          streamId: 2,
-          name: '安卓平板',
-          gainDb: 0,
-          muted: false,
-          levelDbfs: -24,
-          bufferedMs: 40,
-          jitterMs: 2,
-          rttMs: 6,
-          lossPct: 0,
-          underruns: 0,
-          overruns: 0,
-          driftPpm: 0,
-        ),
-      ]);
-      final ui = RealBridge.mapReceiverSnapshot(genSnapshot, jitterTargetMs: 15);
+      const genSnapshot = gen.ReceiverSnapshot(
+        running: true,
+        sources: [
+          gen.SourceSnapshot(
+            streamId: 1,
+            name: '客厅 PC',
+            gainDb: 0,
+            muted: false,
+            levelDbfs: -16,
+            bufferedMs: 40,
+            jitterMs: 2,
+            rttMs: 4,
+            lossPct: 0,
+            underruns: 0,
+            overruns: 0,
+            driftPpm: 0,
+          ),
+          gen.SourceSnapshot(
+            streamId: 2,
+            name: '安卓平板',
+            gainDb: 0,
+            muted: false,
+            levelDbfs: -24,
+            bufferedMs: 40,
+            jitterMs: 2,
+            rttMs: 6,
+            lossPct: 0,
+            underruns: 0,
+            overruns: 0,
+            driftPpm: 0,
+          ),
+        ],
+      );
+      final ui = RealBridge.mapReceiverSnapshot(
+        genSnapshot,
+        jitterTargetMs: 15,
+      );
       expect(ui.running, true);
       expect(ui.jitterTargetMs, 15);
       expect(ui.sources.map((s) => s.streamId), [1, 2]);
@@ -85,7 +91,10 @@ void main() {
         sentPackets: 800,
         levelDbfs: -14,
       );
-      final ui = RealBridge.mapSenderSnapshot(genSnapshot, host: '192.168.1.20');
+      final ui = RealBridge.mapSenderSnapshot(
+        genSnapshot,
+        host: '192.168.1.20',
+      );
       expect(ui.running, true);
       expect(ui.link, SenderLinkState.connected);
       expect(ui.streamId, 42);
@@ -93,6 +102,25 @@ void main() {
       expect(ui.rttMs, 3.5);
       expect(ui.sentPackets, 800);
       expect(ui.levelDbfs, -14);
+      expect(ui.lastError, isNull);
+    });
+
+    test('mapSenderSnapshot：透传最近一次连接错误', () {
+      const genSnapshot = gen.SenderSnapshot(
+        running: true,
+        sessionId: 0,
+        connected: false,
+        rttMs: 0,
+        sentPackets: 0,
+        levelDbfs: -60,
+        lastError: '连接失败：目标未响应',
+      );
+      final ui = RealBridge.mapSenderSnapshot(
+        genSnapshot,
+        host: '192.168.0.192',
+      );
+      expect(ui.link, SenderLinkState.connecting);
+      expect(ui.lastError, '连接失败：目标未响应');
     });
 
     test('mapSenderSnapshot：断连但保留 session_id（宽限续连）→ reconnecting', () {

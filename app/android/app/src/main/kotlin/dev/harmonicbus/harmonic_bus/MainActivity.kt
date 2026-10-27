@@ -104,9 +104,29 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(null)
                         }
                     }
+                    "diagnostics" -> result.success(buildDiagnostics())
                     else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    /**
+     * Kotlin half of the in-app diagnostics panel: capture authorization
+     * state, notification permission, multicast lock and receiver keep-alive.
+     * Rust appends interfaces/session/discovery; together they explain
+     * "connected but silent" and "discovery empty" field reports.
+     */
+    private fun buildDiagnostics(): String {
+        val notifications =
+            androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+        return buildString {
+            appendLine("android:")
+            appendLine("  captureAuth=${machine.state}")
+            appendLine("  bridgeAvailable=${CaptureBridge.available}")
+            appendLine("  notificationsEnabled=$notifications")
+            appendLine("  multicastLock=${MulticastLockController.isHeld()}")
+            appendLine("  receiverService=${ReceiverForegroundService.isRunning}")
         }
     }
 

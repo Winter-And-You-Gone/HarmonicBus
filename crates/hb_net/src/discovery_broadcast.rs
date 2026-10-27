@@ -246,15 +246,26 @@ pub fn probe(target: SocketAddr, timeout: Duration) -> io::Result<Vec<BroadcastE
 /// of every local IPv4 (loopback and the global target itself deduped).
 /// Subnet masks are not readable via std, so /24 is assumed — the dominant
 /// home-LAN layout; a wrong guess sends one datagram nobody answers.
+/// Local non-loopback IPv4 interfaces as `(address, adapter name)`, used for
+/// directed-broadcast targets and the app's diagnostics panel. Empty when the
+/// platform enumeration fails — callers treat that as "no extra targets".
+pub fn local_ipv4_interfaces() -> Vec<(IpAddr, String)> {
+    if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|iface| match iface.ip() {
+            IpAddr::V4(v4) if !v4.is_loopback() => Some((IpAddr::V4(v4), iface.name)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn probe_targets(target: SocketAddr) -> Vec<SocketAddr> {
     let mut out = vec![target];
-    for iface in if_addrs::get_if_addrs().into_iter().flatten() {
-        let IpAddr::V4(v4) = iface.ip() else {
+    for (ip, _) in local_ipv4_interfaces() {
+        let IpAddr::V4(v4) = ip else {
             continue;
         };
-        if v4.is_loopback() {
-            continue;
-        }
         let o = v4.octets();
         let directed = SocketAddr::new(
             IpAddr::V4(std::net::Ipv4Addr::new(o[0], o[1], o[2], 255)),

@@ -84,7 +84,8 @@ class MockBridge implements HarmonicBusBridge {
   Stream<SenderSnapshot> get senderSnapshotStream => _senderCtrl.stream;
 
   @override
-  Stream<List<DiscoveredHost>> get discoveredHostsStream => _discoveryCtrl.stream;
+  Stream<List<DiscoveredHost>> get discoveredHostsStream =>
+      _discoveryCtrl.stream;
 
   @override
   Future<void> startDiscovery() async {
@@ -112,7 +113,10 @@ class MockBridge implements HarmonicBusBridge {
   }
 
   @override
-  Future<void> startReceiver({required String deviceName, required JitterTier jitterTier}) async {
+  Future<void> startReceiver({
+    required String deviceName,
+    required JitterTier jitterTier,
+  }) async {
     final startError = receiverStartError;
     if (startError != null) throw startError;
     _receiverRunning = true;
@@ -179,6 +183,19 @@ class MockBridge implements HarmonicBusBridge {
   Future<bool> defaultOutputIsBluetooth() async => bluetoothOutput;
 
   @override
+  Future<String> diagnostics() async => const String.fromEnvironment(
+    'HB_MOCK_DIAGNOSTICS',
+    defaultValue:
+        'HarmonicBus v1.1.1 (mock)\n'
+        'local ipv4:\n  192.168.1.20 (mock0)\n'
+        'receiver: idle\n'
+        'discovery:\n'
+        'mdns: ok (count=2)\n'
+        'broadcast: ok (count=2)\n'
+        'sender: idle\n',
+  );
+
+  @override
   Future<void> setSourceGain(int streamId, double gainDb) async {
     final source = _sources[streamId];
     if (source == null) return;
@@ -195,7 +212,10 @@ class MockBridge implements HarmonicBusBridge {
   }
 
   @override
-  Future<void> startSender({required String host, required String deviceName}) async {
+  Future<void> startSender({
+    required String host,
+    required String deviceName,
+  }) async {
     final startError = senderStartError;
     if (startError != null) throw startError;
     _senderRunning = true;
@@ -252,7 +272,8 @@ class MockBridge implements HarmonicBusBridge {
   SenderLinkState _nextLink() {
     if (_senderAge < 2) return SenderLinkState.connecting;
     // 已连接后偶发 1 个 tick 的重连窗口（确定性噪声触发）。
-    if (_link == SenderLinkState.connected && _noise(_senderAge * 17 + 3) > 0.93) {
+    if (_link == SenderLinkState.connected &&
+        _noise(_senderAge * 17 + 3) > 0.93) {
       return SenderLinkState.reconnecting;
     }
     return SenderLinkState.connected;
@@ -260,16 +281,24 @@ class MockBridge implements HarmonicBusBridge {
 
   void _emitReceiver() {
     if (!_receiverRunning) {
-      _receiverCtrl.add(ReceiverSnapshot(running: false, jitterTargetMs: _targetMs, sources: const []));
+      _receiverCtrl.add(
+        ReceiverSnapshot(
+          running: false,
+          jitterTargetMs: _targetMs,
+          sources: const [],
+        ),
+      );
       return;
     }
     // 第二个源在第 3 个 tick 接入。
     final ids = <int>[1, if (_tick >= 3) 2];
-    _receiverCtrl.add(ReceiverSnapshot(
-      running: true,
-      jitterTargetMs: _targetMs,
-      sources: [for (final id in ids) _sourceSnapshot(id)],
-    ));
+    _receiverCtrl.add(
+      ReceiverSnapshot(
+        running: true,
+        jitterTargetMs: _targetMs,
+        sources: [for (final id in ids) _sourceSnapshot(id)],
+      ),
+    );
   }
 
   SourceSnapshot _sourceSnapshot(int streamId) {
@@ -282,16 +311,18 @@ class MockBridge implements HarmonicBusBridge {
     final level = state.muted
         ? minGainDb
         : baseLevel +
-            7.0 * math.sin(2 * math.pi * t / period + phase) +
-            (_noise(_tick * 7 + streamId) - 0.5) * 2.0;
-    final rtt = (streamId == 1 ? 4.0 : 6.5) +
+              7.0 * math.sin(2 * math.pi * t / period + phase) +
+              (_noise(_tick * 7 + streamId) - 0.5) * 2.0;
+    final rtt =
+        (streamId == 1 ? 4.0 : 6.5) +
         2.0 * math.sin(2 * math.pi * t / 17 + phase) +
         _noise(_tick * 3 + streamId) * 1.5;
     // 偶发丢包尖峰，同时累积 underrun。
     final spike = _noise(_tick * 11 + streamId * 5) > 0.88;
     if (spike) state.underruns++;
     final loss = spike ? 0.5 + _noise(_tick * 13 + streamId) * 1.5 : 0.0;
-    final buffered = _targetMs * (0.85 + 0.25 * math.sin(2 * math.pi * t / 9 + phase)) +
+    final buffered =
+        _targetMs * (0.85 + 0.25 * math.sin(2 * math.pi * t / 9 + phase)) +
         (_noise(_tick * 5 + streamId) - 0.5) * 4.0;
     return SourceSnapshot(
       streamId: streamId,
@@ -315,19 +346,25 @@ class MockBridge implements HarmonicBusBridge {
       return;
     }
     final connected = _link == SenderLinkState.connected;
-    _senderCtrl.add(SenderSnapshot(
-      running: true,
-      link: _link,
-      host: _host,
-      streamId: connected ? 7 : 0,
-      rttMs: connected
-          ? 3.5 + 1.5 * math.sin(2 * math.pi * _senderAge / 15) + _noise(_senderAge * 5)
-          : 0,
-      sentPackets: _sentPackets,
-      levelDbfs: connected
-          ? -14.0 + 6.0 * math.sin(2 * math.pi * _senderAge / 7) + (_noise(_senderAge * 9) - 0.5) * 2.0
-          : minGainDb,
-    ));
+    _senderCtrl.add(
+      SenderSnapshot(
+        running: true,
+        link: _link,
+        host: _host,
+        streamId: connected ? 7 : 0,
+        rttMs: connected
+            ? 3.5 +
+                  1.5 * math.sin(2 * math.pi * _senderAge / 15) +
+                  _noise(_senderAge * 5)
+            : 0,
+        sentPackets: _sentPackets,
+        levelDbfs: connected
+            ? -14.0 +
+                  6.0 * math.sin(2 * math.pi * _senderAge / 7) +
+                  (_noise(_senderAge * 9) - 0.5) * 2.0
+            : minGainDb,
+      ),
+    );
   }
 
   /// 确定性伪噪声 ∈ [0,1)：跨平台 sin-hash，同一整数输入恒定。

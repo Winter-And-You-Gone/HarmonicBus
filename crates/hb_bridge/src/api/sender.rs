@@ -50,6 +50,8 @@ impl SenderSession {
         })?);
         #[cfg(target_os = "android")]
         session::android_feed::register(&core);
+        // Diagnostics panel: process-wide current sender (Weak).
+        session::sender::register_current(&core);
         Ok(Self(RustAutoOpaque::new(core)))
     }
 
@@ -75,6 +77,7 @@ impl SenderSession {
                         rtt_ms: f32::from_bits(shared.rtt_bits.load(Ordering::Relaxed)),
                         sent_packets: shared.sent_packets.load(Ordering::Relaxed),
                         level_dbfs: f32::from_bits(shared.level_dbfs_bits.load(Ordering::Relaxed)),
+                        last_error: shared.last_error.lock().unwrap().clone(),
                     };
                     if sink.add(snap).is_err() {
                         return; // Dart listener closed

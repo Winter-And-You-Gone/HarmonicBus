@@ -22,3 +22,15 @@ Future<void> setMulticastLock({required bool enabled}) async {
     debugPrint('platform_channel: setMulticastLock($enabled) failed: $error');
   }
 }
+
+/// Android 侧诊断块（采集授权状态/通知权限/多播锁/接收保活服务）。
+/// 非 Android 或通道异常时返回空串——诊断面板只显示 Rust 部分。
+Future<String> platformDiagnostics() async {
+  if (!Platform.isAndroid) return '';
+  try {
+    return await platformChannel.invokeMethod<String>('diagnostics') ?? '';
+  } on Object catch (error) {
+    debugPrint('platform_channel: diagnostics failed: $error');
+    return '';
+  }
+}
