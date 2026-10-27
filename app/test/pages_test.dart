@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/widgets/diagnostics_log_card.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
 import 'package:harmonic_bus/src/widgets/metrics_chart.dart';
 import 'package:harmonic_bus/src/widgets/mute_button.dart';
@@ -152,6 +153,21 @@ void main() {
       find.ancestor(of: find.text('开始发送'), matching: find.byType(FilledButton)),
     );
     expect(button.onPressed, isNull);
+  });
+
+  testWidgets('采集端：底部显示内存诊断日志卡片', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('采集端'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.scrollUntilVisible(
+      find.byType(DiagnosticsLogCard),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(DiagnosticsLogCard), findsOneWidget);
+    expect(find.text('诊断日志（仅内存）'), findsOneWidget);
   });
 
   testWidgets('采集端：自动发现不可用时提示，手动输入仍可开始', (tester) async {

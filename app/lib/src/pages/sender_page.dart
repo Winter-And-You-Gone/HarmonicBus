@@ -10,6 +10,7 @@ import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
+import '../widgets/diagnostics_log_card.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/status_badge.dart';
@@ -436,6 +437,8 @@ class _SenderPageState extends State<SenderPage> {
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: scheme.onSurfaceVariant),
               ),
+              const SizedBox(height: Dimens.md),
+              const DiagnosticsLogCard(),
             ],
           );
         },

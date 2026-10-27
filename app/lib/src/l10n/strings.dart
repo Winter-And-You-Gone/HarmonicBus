@@ -69,6 +69,12 @@ class Strings {
     required this.diagnosticsCopied,
     required this.chartWindow,
     required this.openLogs,
+    required this.diagnosticsLog,
+    required this.diagnosticsLogHint,
+    required this.logClear,
+    required this.logCopy,
+    required this.logCopied,
+    required this.logEmpty,
     required this.linkQualityFmt,
     required this.linkQualityGood,
     required this.linkQualityFair,
@@ -194,6 +200,14 @@ class Strings {
   /// 设置页打开指标日志目录。
   final String openLogs;
 
+  /// 发送页内存诊断日志卡片。
+  final String diagnosticsLog;
+  final String diagnosticsLogHint;
+  final String logClear;
+  final String logCopy;
+  final String logCopied;
+  final String logEmpty;
+
   /// '{q}' 为链路质量（好/中/差）。
   final String linkQualityFmt;
   final String linkQualityGood;
@@ -286,7 +300,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.1.10',
+    versionFooter: 'HarmonicBus v1.1.11',
     connectionIssue: '连接问题',
     captureState: '采集状态',
     diagnostics: '诊断信息',
@@ -296,6 +310,13 @@ class Strings {
     diagnosticsCopied: '诊断信息已复制',
     chartWindow: '最近 5 分钟',
     openLogs: '打开日志目录',
+    diagnosticsLog: '诊断日志（仅内存）',
+    diagnosticsLogHint:
+        '每秒一行：dt 为距上一行的间隔，明显大于 1.2s 时行尾标 !!GAP（系统冻结/限流证据）。不保存，重启即清空。',
+    logClear: '清空',
+    logCopy: '复制',
+    logCopied: '诊断日志已复制',
+    logEmpty: '（暂无日志，开始发送后每秒生成一行）',
     linkQualityFmt: '链路 {q}',
     linkQualityGood: '好',
     linkQualityFair: '中',
@@ -382,7 +403,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.1.10',
+    versionFooter: 'HarmonicBus v1.1.11',
     connectionIssue: 'Connection problem',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',
@@ -392,6 +413,12 @@ class Strings {
     diagnosticsCopied: 'Diagnostics copied',
     chartWindow: 'Last 5 min',
     openLogs: 'Open log folder',
+    diagnosticsLog: 'Diagnostics log (memory only)',
+    diagnosticsLogHint: 'One line per second: dt is the gap since the previous line; a value well above 1.2s ends the line with !!GAP (system freeze/throttling). Not saved; cleared on restart.',
+    logClear: 'Clear',
+    logCopy: 'Copy',
+    logCopied: 'Diagnostics log copied',
+    logEmpty: '(no entries yet; one line per second after sending starts)',
     linkQualityFmt: 'Link {q}',
     linkQualityGood: 'good',
     linkQualityFair: 'fair',

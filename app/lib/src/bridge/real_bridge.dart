@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 
+import '../diagnostics/diagnostics_log.dart';
 import 'api.dart';
 import 'gen/api/discovery.dart' as gen;
 import 'gen/api/diagnostics.dart' as gen;
@@ -120,6 +121,10 @@ class RealBridge implements HarmonicBusBridge {
   StreamSubscription<gen.SenderSnapshot>? _senderSub;
   String _senderHost = '';
   bool _disposed = false;
+
+  /// 最近一帧发送快照，供内存诊断日志每秒落一行。
+  SenderSnapshot? _lastSenderSnapshot;
+  Timer? _diagTimer;
 
   @override
   Stream<ReceiverSnapshot> get receiverSnapshotStream => _receiverCtrl.stream;
@@ -341,8 +346,11 @@ class RealBridge implements HarmonicBusBridge {
       );
       _sender = session;
       _senderSub = session.snapshotStream().listen(
-        (snapshot) =>
-            _senderCtrl.add(mapSenderSnapshot(snapshot, host: _senderHost)),
+        (snapshot) {
+          final mapped = mapSenderSnapshot(snapshot, host: _senderHost);
+          _lastSenderSnapshot = mapped;
+          _senderCtrl.add(mapped);
+        },
         onError: (Object error, StackTrace stack) {
           debugPrint('RealBridge: sender snapshot stream error: $error');
         },
@@ -350,12 +358,34 @@ class RealBridge implements HarmonicBusBridge {
       );
       // Android：Dart 侧显式触发采集授权（Kotlin 轮询仍作兜底）。
       await setSenderActive(active: true);
-    } on Object {
+      DiagnosticsLog.instance.add('sender start host=$host');
+      _startDiagnosticsTimer();
+    } on Object catch (error) {
+      DiagnosticsLog.instance.add('sender start failed: $error');
       await setSenderActive(active: false);
       _senderHost = '';
       _senderCtrl.add(SenderSnapshot.idle);
       rethrow;
     }
+  }
+
+  /// 每秒把发送快照 + 采集状态写进内存诊断日志（不落盘）。
+  /// `dt` 由 DiagnosticsLog 自动计算：明显大于 1.2s 即整进程被冻结/限流。
+  void _startDiagnosticsTimer() {
+    _diagTimer?.cancel();
+    _diagTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
+      final s = _lastSenderSnapshot;
+      final cap = await captureStatus();
+      final parts = <String>[
+        'link=${s?.link.name ?? '-'}',
+        'rtt=${s?.rttMs.toStringAsFixed(1) ?? '-'}',
+        'sent=${s?.sentPackets ?? 0}',
+        'lvl=${s?.levelDbfs.toStringAsFixed(1) ?? '-'}',
+        if (cap.isNotEmpty) 'cap=$cap',
+        if (s?.lastError != null) 'err=${s!.lastError}',
+      ];
+      DiagnosticsLog.instance.add(parts.join(' '));
+    });
   }
 
   @override
@@ -426,8 +456,14 @@ class RealBridge implements HarmonicBusBridge {
     final sub = _senderSub;
     _senderSub = null;
     _senderHost = '';
+    _diagTimer?.cancel();
+    _diagTimer = null;
+    _lastSenderSnapshot = null;
     // 先通知 Kotlin 会话已停（停采集服务/授权状态回 IDLE），再拆 Rust 侧。
     await setSenderActive(active: false);
+    if (session != null) {
+      DiagnosticsLog.instance.add('sender stop');
+    }
     try {
       await sub?.cancel();
       if (session != null) await session.stop();
