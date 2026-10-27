@@ -33,7 +33,14 @@ object CaptureBridge : NativeCaptureLink, SessionStopper {
             return loadState == 1
         }
 
-    override fun isSenderActive(): Boolean = available && nativeSenderActive()
+    override fun isSenderActive(): Boolean = try {
+        available && nativeSenderActive()
+    } catch (t: Throwable) {
+        // An old/mismatched .so must degrade to "no session", never kill the
+        // poller thread that drives the whole capture flow.
+        android.util.Log.w(TAG, "nativeSenderActive failed", t)
+        false
+    }
 
     override fun attachFeed(): Long = if (available) nativeAttachFeed() else 0L
 

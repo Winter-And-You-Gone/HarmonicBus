@@ -51,6 +51,29 @@ class CaptureAuthStateMachineTest {
     }
 
     @Test
+    fun `a fresh dart start supersedes a stale consent state`() {
+        machine.onHostResumed()
+        machine.onTick(sessionActive = true)
+        assertEquals(CaptureAuthState.AWAITING_CONSENT, machine.state)
+
+        // A system dialog dismissed without a result leaves the machine in
+        // AWAITING_CONSENT; a new Dart-side start must still request consent.
+        machine.onSenderActiveChanged(active = true)
+        assertEquals(CaptureAuthState.AWAITING_CONSENT, machine.state)
+        assertEquals(2, effects.consentLaunches)
+    }
+
+    @Test
+    fun `dart stop tears the capture side down`() {
+        captureStarted()
+        machine.onSenderActiveChanged(active = false)
+        assertEquals(CaptureAuthState.IDLE, machine.state)
+        assertEquals(1, effects.serviceStops)
+        // The session was stopped from the UI already — no second stop.
+        assertEquals(0, stopper.stopRequests)
+    }
+
+    @Test
     fun `notification permission is requested first when needed and denial is non-fatal`() {
         permissionNeeded = true
         machine.onHostResumed()

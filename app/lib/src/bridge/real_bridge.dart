@@ -336,7 +336,10 @@ class RealBridge implements HarmonicBusBridge {
         },
         onDone: _clearSenderSub,
       );
+      // Android：Dart 侧显式触发采集授权（Kotlin 轮询仍作兜底）。
+      await setSenderActive(active: true);
     } on Object {
+      await setSenderActive(active: false);
       _senderHost = '';
       _senderCtrl.add(SenderSnapshot.idle);
       rethrow;
@@ -409,6 +412,8 @@ class RealBridge implements HarmonicBusBridge {
     final sub = _senderSub;
     _senderSub = null;
     _senderHost = '';
+    // 先通知 Kotlin 会话已停（停采集服务/授权状态回 IDLE），再拆 Rust 侧。
+    await setSenderActive(active: false);
     try {
       await sub?.cancel();
       if (session != null) await session.stop();

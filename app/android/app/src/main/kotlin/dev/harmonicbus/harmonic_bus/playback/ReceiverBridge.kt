@@ -29,7 +29,12 @@ object ReceiverBridge {
         }
 
     /** Mirrors the receiver session running flag (polled by MainActivity). */
-    fun isReceiverActive(): Boolean = available && nativeReceiverActive()
+    fun isReceiverActive(): Boolean = try {
+        available && nativeReceiverActive()
+    } catch (t: Throwable) {
+        android.util.Log.w("hb-receiver", "nativeReceiverActive failed", t)
+        false
+    }
 
     /**
      * Full receiver stop (bye + worker teardown + registry clear) for the

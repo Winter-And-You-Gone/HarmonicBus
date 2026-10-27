@@ -34,3 +34,14 @@ Future<String> platformDiagnostics() async {
     return '';
   }
 }
+
+/// 通知 Kotlin 采集会话已开始/已停止（权威触发，轮询只是兜底）。
+/// 非 Android 无操作；异常吞掉，避免影响发送主流程。
+Future<void> setSenderActive({required bool active}) async {
+  if (!Platform.isAndroid) return;
+  try {
+    await platformChannel.invokeMethod<void>('senderActive', active);
+  } on Object catch (error) {
+    debugPrint('platform_channel: senderActive($active) failed: $error');
+  }
+}

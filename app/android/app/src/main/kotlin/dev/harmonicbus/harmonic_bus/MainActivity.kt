@@ -105,6 +105,18 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "diagnostics" -> result.success(buildDiagnostics())
+                    "senderActive" -> {
+                        val active = call.arguments as? Boolean
+                        if (active == null) {
+                            result.error("bad_args", "senderActive expects a Boolean argument", null)
+                        } else {
+                            // Authoritative Dart-side trigger (the poller is a
+                            // fallback): a fresh start must not be swallowed by
+                            // a stale dialog state from a previous attempt.
+                            mainHandler.post { machine.onSenderActiveChanged(active) }
+                            result.success(null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -172,16 +184,24 @@ class MainActivity : FlutterFragmentActivity() {
         }
         executor.scheduleWithFixedDelay(
             {
-                val senderActive = CaptureBridge.isSenderActive()
-                machine.onTick(senderActive)
-                val receiverActive = ReceiverBridge.isReceiverActive()
-                logStateChange(senderActive, receiverActive)
-                mainHandler.post {
-                    // A posted tick can outlive the activity; applicationContext
-                    // keeps the sync safe and the service is process-scoped.
-                    if (!isFinishing && !isDestroyed) {
-                        ReceiverForegroundService.sync(applicationContext, receiverActive)
+                // One bad tick (e.g. a missing JNI symbol on an old .so) must
+                // not kill the poller: scheduleWithFixedDelay suppresses every
+                // later run after an uncaught throw, which would silently
+                // disable the whole capture flow.
+                try {
+                    val senderActive = CaptureBridge.isSenderActive()
+                    machine.onTick(senderActive)
+                    val receiverActive = ReceiverBridge.isReceiverActive()
+                    logStateChange(senderActive, receiverActive)
+                    mainHandler.post {
+                        // A posted tick can outlive the activity; applicationContext
+                        // keeps the sync safe and the service is process-scoped.
+                        if (!isFinishing && !isDestroyed) {
+                            ReceiverForegroundService.sync(applicationContext, receiverActive)
+                        }
                     }
+                } catch (t: Throwable) {
+                    android.util.Log.w("hb-host", "poll tick failed", t)
                 }
             },
             POLL_DELAY_MS,

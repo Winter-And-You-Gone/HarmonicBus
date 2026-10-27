@@ -78,6 +78,27 @@ class CaptureAuthStateMachine(
         state = CaptureAuthState.AWAITING_CONSENT
     }
 
+    /**
+     * Dart-side session transition (platform channel), the authoritative
+     * trigger in addition to the 150 ms poller. A fresh start supersedes any
+     * stale dialog state left by an earlier attempt — a dismissed system
+     * dialog without a result would otherwise swallow every later request.
+     */
+    @Synchronized
+    fun onSenderActiveChanged(active: Boolean) {
+        if (!active) {
+            onTick(sessionActive = false)
+            return
+        }
+        if (state == CaptureAuthState.AWAITING_CONSENT ||
+            state == CaptureAuthState.AWAITING_NOTIFICATION_GRANT ||
+            state == CaptureAuthState.REQUEST_DEFERRED
+        ) {
+            state = CaptureAuthState.IDLE
+        }
+        onTick(sessionActive = true)
+    }
+
     /** System consent dialog result (RESULT_OK = granted). */
     @Synchronized
     fun onConsentResult(granted: Boolean, grant: ConsentGrant) {
