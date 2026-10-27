@@ -153,7 +153,12 @@ class ReceiverForegroundService : Service() {
         )
         builder.addAction(
             Notification.Action.Builder(
-                null,
+                // Null icons are hidden by some OEM ROMs (field report: "no
+                // stop button in the notification").
+                android.graphics.drawable.Icon.createWithResource(
+                    this,
+                    android.R.drawable.ic_media_pause,
+                ),
                 ReceiverNotificationSpec.ACTION_STOP_LABEL,
                 stop,
             ).build(),
@@ -170,7 +175,10 @@ class ReceiverForegroundService : Service() {
             )
             builder.addAction(
                 Notification.Action.Builder(
-                    null,
+                    android.graphics.drawable.Icon.createWithResource(
+                        this,
+                        android.R.drawable.ic_menu_manage,
+                    ),
                     ReceiverNotificationSpec.ACTION_BATTERY_LABEL,
                     settings,
                 ).build(),

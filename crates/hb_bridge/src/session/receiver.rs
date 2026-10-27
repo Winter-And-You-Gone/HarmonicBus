@@ -394,15 +394,37 @@ impl ReceiverCore {
         receiver_android::unregister_if(self);
     }
 
-    /// Diagnostics line for the settings panel (target/ctrl state; the
-    /// per-source snapshot stream carries the rest).
+    /// Diagnostics block for the settings panel: session view plus per-source
+    /// counters (underruns/overruns/drift) that the mixer card does not show —
+    /// the data needed to explain "欠载持续增长" field reports.
     pub(crate) fn diagnostics_line(&self) -> String {
-        format!(
-            "receiver: running={} ctrl={} jitter_target={}ms",
+        let mut out = format!(
+            "receiver: running={} ctrl={} jitter_target={}ms\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
             self.jitter_target_ms
-        )
+        );
+        let sources = self.shared.sources.lock().unwrap();
+        if sources.is_empty() {
+            out.push_str("  sources: none\n");
+        } else {
+            for s in sources.iter() {
+                out.push_str(&format!(
+                    "  src {} \"{}\": buf={:.1}ms jitter={:.1}ms rtt={:.1}ms loss={:.2}% underruns={} overruns={} drift={:+.0}ppm level={:.1}dBFS\n",
+                    s.stream_id,
+                    s.name,
+                    s.buffered_ms,
+                    s.jitter_ms,
+                    s.rtt_ms,
+                    s.loss_pct,
+                    s.underruns,
+                    s.overruns,
+                    s.drift_ppm,
+                    s.level_dbfs
+                ));
+            }
+        }
+        out
     }
 }
 

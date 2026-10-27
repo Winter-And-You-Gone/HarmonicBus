@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -66,6 +67,12 @@ class CaptureForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            // Notification action: full Rust stop (bye flushed) then tear down.
+            CaptureBridge.requestStopSession()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startCapture(intent)
         return START_NOT_STICKY
     }
@@ -330,17 +337,33 @@ class CaptureForegroundService : Service() {
             .setContentText("正在发送系统声音到接收端")
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
+        // 通知栏直接停止采集（不用回 App）。Icon 不能为 null：部分厂商 ROM
+        // 会隐藏无图标的 action（真机上表现为“没有停止按钮”）。
+        val stop = PendingIntent.getService(
+            this,
+            REQUEST_STOP,
+            Intent(this, CaptureForegroundService::class.java)
+                .setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        builder.addAction(
+            Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_media_pause),
+                "停止发送",
+                stop,
+            ).build(),
+        )
         // 电池优化豁免引导（任务 3）：仍在被优化时给一个跳系统设置页的入口。
         if (BatteryOptimization.needsHint(power.isIgnoringBatteryOptimizations(packageName))) {
             val settings = PendingIntent.getActivity(
                 this,
-                0,
+                REQUEST_BATTERY,
                 Intent(BatteryOptimization.SETTINGS_ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             builder.addAction(
                 Notification.Action.Builder(
-                    null,
+                    Icon.createWithResource(this, android.R.drawable.ic_menu_manage),
                     "电池优化设置",
                     settings,
                 ).build(),
@@ -355,6 +378,9 @@ class CaptureForegroundService : Service() {
         private const val NOTIFICATION_ID = 0x4842 // "HB"
         private const val JOIN_TIMEOUT_MS = 1_000L
         private const val NO_DATA_WARN_MS = 3_000L
+        private const val ACTION_STOP = "dev.harmonicbus.harmonic_bus.action.STOP_CAPTURE"
+        private const val REQUEST_STOP = 10
+        private const val REQUEST_BATTERY = 11
         const val EXTRA_RESULT_CODE = "hb.result_code"
         const val EXTRA_RESULT_DATA = "hb.result_data"
 

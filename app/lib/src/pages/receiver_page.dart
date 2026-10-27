@@ -42,10 +42,18 @@ class ReceiverPage extends StatelessWidget {
             children: [
               _BluetoothWarning(running: rs.running),
               Padding(
-                padding: const EdgeInsets.fromLTRB(Dimens.lg, Dimens.md, Dimens.lg, Dimens.md),
+                padding: const EdgeInsets.fromLTRB(
+                  Dimens.lg,
+                  Dimens.md,
+                  Dimens.lg,
+                  Dimens.md,
+                ),
                 child: _ReceiverHeader(snapshot: rs),
               ),
-              Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant),
+              Divider(
+                height: 1,
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
               Expanded(
                 child: !rs.running
                     ? _EmptyState(
@@ -54,20 +62,21 @@ class ReceiverPage extends StatelessWidget {
                         hint: s.idleNoReceiverHint,
                       )
                     : rs.sources.isEmpty
-                        ? _EmptyState(
-                            icon: Icons.graphic_eq_outlined,
-                            title: s.waitingSources,
-                            hint: s.waitingSourcesHint,
-                          )
-                        : ListView.separated(
-                            padding: const EdgeInsets.all(Dimens.lg),
-                            itemCount: rs.sources.length,
-                            separatorBuilder: (_, _) => const SizedBox(height: Dimens.md),
-                            itemBuilder: (_, i) => _SourceCard(
-                              source: rs.sources[i],
-                              targetMs: rs.jitterTargetMs,
-                            ),
-                          ),
+                    ? _EmptyState(
+                        icon: Icons.graphic_eq_outlined,
+                        title: s.waitingSources,
+                        hint: s.waitingSourcesHint,
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(Dimens.lg),
+                        itemCount: rs.sources.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(height: Dimens.md),
+                        itemBuilder: (_, i) => _SourceCard(
+                          source: rs.sources[i],
+                          targetMs: rs.jitterTargetMs,
+                        ),
+                      ),
               ),
             ],
           );
@@ -139,7 +148,10 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                     StatusBadge(
                       label: quality == null
                           ? s.linkQualityWaiting
-                          : s.linkQualityFmt.replaceFirst('{q}', _qualityLabel(s, quality)),
+                          : s.linkQualityFmt.replaceFirst(
+                              '{q}',
+                              _qualityLabel(s, quality),
+                            ),
                       tone: _qualityTone(quality),
                     ),
                 ],
@@ -150,10 +162,9 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                   '{ms}',
                   widget.snapshot.jitterTargetMs.toStringAsFixed(0),
                 ),
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -197,17 +208,17 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
   }
 
   String _qualityLabel(Strings s, LinkQuality quality) => switch (quality) {
-        LinkQuality.good => s.linkQualityGood,
-        LinkQuality.fair => s.linkQualityFair,
-        LinkQuality.poor => s.linkQualityPoor,
-      };
+    LinkQuality.good => s.linkQualityGood,
+    LinkQuality.fair => s.linkQualityFair,
+    LinkQuality.poor => s.linkQualityPoor,
+  };
 
   BadgeTone _qualityTone(LinkQuality? quality) => switch (quality) {
-        null => BadgeTone.neutral,
-        LinkQuality.good => BadgeTone.ok,
-        LinkQuality.fair => BadgeTone.warn,
-        LinkQuality.poor => BadgeTone.bad,
-      };
+    null => BadgeTone.neutral,
+    LinkQuality.good => BadgeTone.ok,
+    LinkQuality.fair => BadgeTone.warn,
+    LinkQuality.poor => BadgeTone.bad,
+  };
 }
 
 /// 默认输出为蓝牙时的延迟提醒。开页检查一次，每次启停（设备可能切换）
@@ -270,9 +281,7 @@ class _BluetoothWarningState extends State<_BluetoothWarning> {
           Expanded(
             child: Text(
               s.bluetoothWarning,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
+              style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: HbTone.warn),
             ),
           ),
@@ -306,14 +315,13 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: Dimens.md),
             Text(
               title,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 6),
             Text(
               hint,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
+              style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
@@ -345,9 +353,7 @@ class _SourceCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   source.name,
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleSmall
+                  style: Theme.of(context).textTheme.titleSmall
                       ?.copyWith(fontWeight: FontWeight.w600),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -355,20 +361,29 @@ class _SourceCard extends StatelessWidget {
               ),
               const SizedBox(width: Dimens.sm),
               StatusBadge(
-                label: s.underrunsFmt.replaceFirst('{n}', '${source.underruns}'),
+                label: s.underrunsFmt.replaceFirst(
+                  '{n}',
+                  '${source.underruns}',
+                ),
                 tone: source.underruns > 0 ? BadgeTone.warn : BadgeTone.neutral,
               ),
+              if (source.overruns > 0) ...[
+                const SizedBox(width: Dimens.sm),
+                StatusBadge(
+                  label: s.overrunsFmt.replaceFirst(
+                    '{n}',
+                    '${source.overruns}',
+                  ),
+                  tone: BadgeTone.warn,
+                ),
+              ],
             ],
           ),
           const SizedBox(height: Dimens.sm),
           Wrap(
             spacing: Dimens.sm,
             runSpacing: 4,
-            children: [
-              _latencyBadge(s),
-              _lossBadge(s),
-              _bufferBadge(s),
-            ],
+            children: [_latencyBadge(s), _lossBadge(s), _bufferBadge(s)],
           ),
           const SizedBox(height: Dimens.sm),
           LevelBar(dbfs: source.levelDbfs),
@@ -394,9 +409,9 @@ class _SourceCard extends StatelessWidget {
                   fmtDb(source.gainDb),
                   textAlign: TextAlign.right,
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: scheme.onSurface,
-                      ),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: scheme.onSurface,
+                  ),
                 ),
               ),
             ],
@@ -410,7 +425,11 @@ class _SourceCard extends StatelessWidget {
   /// （wired ≤50ms / wifi ≤90ms，见 docs/latency-budget.md）。
   StatusBadge _latencyBadge(Strings s) {
     final ms = source.rttMs;
-    final tone = ms <= 30 ? BadgeTone.ok : ms <= 80 ? BadgeTone.warn : BadgeTone.bad;
+    final tone = ms <= 30
+        ? BadgeTone.ok
+        : ms <= 80
+        ? BadgeTone.warn
+        : BadgeTone.bad;
     return StatusBadge(label: '${s.latency} ${fmtMs(ms)}', tone: tone);
   }
 
@@ -418,7 +437,11 @@ class _SourceCard extends StatelessWidget {
   /// （loss 0.5 % / 2 % 分档），避免同一来源两个徽章结论相反。
   StatusBadge _lossBadge(Strings s) {
     final pct = source.lossPct;
-    final tone = pct <= 0.5 ? BadgeTone.ok : pct <= 2 ? BadgeTone.warn : BadgeTone.bad;
+    final tone = pct <= 0.5
+        ? BadgeTone.ok
+        : pct <= 2
+        ? BadgeTone.warn
+        : BadgeTone.bad;
     return StatusBadge(label: '${s.loss} ${fmtPct(pct)}', tone: tone);
   }
 
@@ -428,8 +451,11 @@ class _SourceCard extends StatelessWidget {
     final tone = deviation <= targetMs * 0.5
         ? BadgeTone.ok
         : deviation <= targetMs
-            ? BadgeTone.warn
-            : BadgeTone.bad;
-    return StatusBadge(label: '${s.buffer} ${fmtMs(source.bufferedMs)}', tone: tone);
+        ? BadgeTone.warn
+        : BadgeTone.bad;
+    return StatusBadge(
+      label: '${s.buffer} ${fmtMs(source.bufferedMs)}',
+      tone: tone,
+    );
   }
 }

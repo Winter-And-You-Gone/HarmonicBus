@@ -27,6 +27,7 @@ class Strings {
     required this.loss,
     required this.buffer,
     required this.underrunsFmt,
+    required this.overrunsFmt,
     required this.mute,
     required this.unmute,
     required this.senderTitle,
@@ -124,6 +125,9 @@ class Strings {
 
   /// '{n}' 为 underrun 计数占位。
   final String underrunsFmt;
+
+  /// '{n}' 为 overrun（缓冲溢出丢包）计数占位。
+  final String overrunsFmt;
   final String mute;
   final String unmute;
   final String senderTitle;
@@ -241,6 +245,7 @@ class Strings {
     loss: '丢包',
     buffer: '水位',
     underrunsFmt: '欠载 {n}',
+    overrunsFmt: '溢出 {n}',
     mute: '静音',
     unmute: '取消静音',
     senderTitle: '采集端 · 发送',
@@ -272,7 +277,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.1.6',
+    versionFooter: 'HarmonicBus v1.1.7',
     connectionIssue: '连接问题',
     captureState: '采集状态',
     diagnostics: '诊断信息',
@@ -333,6 +338,7 @@ class Strings {
     loss: 'Loss',
     buffer: 'Buffer',
     underrunsFmt: 'Underruns {n}',
+    overrunsFmt: 'Overruns {n}',
     mute: 'Mute',
     unmute: 'Unmute',
     senderTitle: 'Capture · Send',
@@ -365,7 +371,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.1.6',
+    versionFooter: 'HarmonicBus v1.1.7',
     connectionIssue: 'Connection problem',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',
