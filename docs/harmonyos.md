@@ -78,6 +78,31 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ohos.ps1
 > 里配置自动签名（Project Structure → Signing Configs → Automatically generate
 > signature），或用 `hstack` 手动签名。签名证书与账号绑定，不进仓库。
 
+## 3.1 UI 与 Flutter 端的一致性
+
+鸿蒙 UI 不是"另起一套"，而是与 Flutter 端共享一份**跨端 UI 契约**（详见
+[ui-contract.md](ui-contract.md)）：
+
+| 项目 | 来源 | 说明 |
+|---|---|---|
+| 全部用户可见文案（100 条，中/英） | `ui-contract/strings.*.json` ← 从 Flutter `strings.dart` 导出 | 鸿蒙端**零硬编码文案** |
+| 配色 / 间距 / 圆角 / 字号 / 电平表参数 | `ui-contract/tokens.json` | 两端读同一份数值 |
+| 生成方式 | `scripts/gen-arkts-ui.py` | 产出 `common/generated/{Strings,Theme}.ets` |
+
+构建脚本 `scripts/build-ohos.ps1` 会在编译前跑一次校验：zh/en 键集合必须完全一致、
+生成文件必须是最新的，否则直接失败——这样"一端改了文案另一端忘了"不会再发生。
+
+已按 Flutter 对齐的组件：
+
+- **状态徽章**（`StatusBadge`）：ok/warn/bad/info/neutral 五档语义色
+- **电平条**（`LevelBarView` + `LevelMeter`）：-60..0 dBFS 归一化、攻快释慢
+  （0.55 / 0.18）、峰值保持约 1 s，系数来自 tokens
+- **5 分钟指标折线图**（`MetricsChart`）：RTT + 抖动水位双线、目标水位虚线，
+  300 点 @1 Hz，纯 Canvas 无图表依赖
+- **诊断面板**：mDNS/广播健康度、本机网卡、会话状态，可刷新/复制
+- **内存诊断日志**（`DiagnosticsLog`）：每秒一行，`dt` 超 1.2 s 标 `!!GAP`
+  以区分"系统冻结"与"网络抖动"，固定 240 行环形缓冲
+
 ## 4. 与其它平台的行为差异
 
 | 项目 | 说明 |
@@ -110,4 +135,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ohos.ps1
 - 未做前台服务常驻通知（鸿蒙的长时任务需申请 `backgroundTaskManager` 长时任务类型，
   与 Android 的 foreground service 不是同一套 API）；当前依赖系统对音频应用的后台策略。
 - `OH_AVScreenCapture` 的授权弹窗每次冷启动都会出现（系统行为，不可绕过）。
+- 图表按 1 Hz 快照重绘（与数据同频）；Flutter 端用 20 fps 定时器平滑电平条，
+  鸿蒙端改为随快照步进以省电——观感略"跳"但有攻放系数补偿。
+- 未实现：蓝牙输出告警、CSV 落盘日志、托盘/长时任务通知（Flutter 端有，鸿蒙端待补）。
 - 群组口令与其它平台一样是**准入**而非加密：音频仍为明文 UDP。

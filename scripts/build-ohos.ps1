@@ -50,6 +50,19 @@ if (-not (Test-Path $CliDir)) {
     throw "DevEco command-line-tools not found at $CliDir (pass -HarmonyRoot)"
 }
 
+Write-Step 'Verifying UI contract (Flutter strings -> ArkTS)'
+Push-Location $RepoRoot
+try {
+    python scripts\export-ui-contract.py
+    if ($LASTEXITCODE -ne 0) { throw "UI contract export failed — run it manually to see the key mismatch" }
+    python scripts\gen-arkts-ui.py --check
+    if ($LASTEXITCODE -ne 0) {
+        throw "Generated ArkTS UI constants are stale — run: python scripts\gen-arkts-ui.py"
+    }
+} finally {
+    Pop-Location
+}
+
 if (-not $SkipRust) {
     Write-Step "Cross-compiling Rust core ($Target)"
     $env:RUSTUP_HOME = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { 'X:\rustup' }
