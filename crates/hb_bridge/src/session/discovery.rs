@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use hb_net::{
     BROADCAST_PORT, BroadcastEndpoint, Discovery, DiscoveryEvent, MdnsDiscovery, ReceiverEndpoint,
-    local_ipv4_interfaces, probe,
+    local_ipv4_interfaces, probe, probe_sweep,
 };
 
 /// How often the sender re-probes via broadcast while browsing.
@@ -203,7 +203,16 @@ impl DiscoveryCore {
             *last = Some(Instant::now());
         }
         let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
-        match probe(target, BCAST_PROBE_WINDOW, self.gid) {
+        // 一个接收端都没发现时改用单播扫描（部分手机过滤入站广播/组播，但
+        // 不滤单播）。一旦发现就退回普通广播探测，避免持续 254 包/秒。
+        let have_any =
+            !self.bcast.lock().unwrap().is_empty() || !self.seen.lock().unwrap().is_empty();
+        let probed = if have_any {
+            probe(target, BCAST_PROBE_WINDOW, self.gid)
+        } else {
+            probe_sweep(target, BCAST_PROBE_WINDOW, self.gid)
+        };
+        match probed {
             Ok(endpoints) => {
                 let count = endpoints.len();
                 let mut bcast = self.bcast.lock().unwrap();

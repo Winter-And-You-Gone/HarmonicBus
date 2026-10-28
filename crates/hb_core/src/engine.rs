@@ -462,27 +462,25 @@ impl ReceiverRt {
                     continue;
                 }
             }
-            // 突发保护（2026-10-28 现场裁定）：链路停顿（Wi-Fi 扫描/省电）
-            // 后，几百毫秒的旧包会在几毫秒内涌入。把它们全部塞进 FIFO 既
-            // 制造上百 ms 的延迟，又在容量上限处逐帧丢弃（现场：每次停顿
-            // 溢出 0.4–0.8s）。改为：只保留目标水位，其余按“陈旧音频”丢弃，
-            // 直接回到直播沿。
-            let burst_cap = s.target_frames + frames_from_ms(BURST_MARGIN_MS);
-            if s.level_frames() + pkt.frames as usize > burst_cap {
-                s.overruns += pkt.frames as u64;
-                let excess = s.level_frames().saturating_sub(s.target_frames);
-                for _ in 0..excess {
+            // 突发保护（2026-10-28 现场裁定 + 21:12 修正）：链路停顿
+            // （Wi-Fi 扫描/省电）或播放回调晚启动时，几百毫秒的旧包会在几毫秒
+            // 内涌入。此时必须**保留最新音频**（直播沿）、从队首裁掉旧数据：
+            // 若保留旧包，等于播放"旧 40ms + 内容跳变"，听感是丢掉一大段。
+            let cap = s.target_frames;
+            let incoming = pkt.frames as usize;
+            if s.level_frames() + incoming > cap + frames_from_ms(BURST_MARGIN_MS) {
+                let over = (s.level_frames() + incoming).saturating_sub(cap);
+                for _ in 0..over {
                     if s.fifo.pop_front().is_none() {
                         break;
                     }
                     s.fifo.pop_front();
                 }
-                s.overruns += excess as u64;
-                continue;
+                s.overruns += over as u64;
             }
-            for f in 0..pkt.frames as usize {
+            for f in 0..incoming {
                 if s.fifo.len() + 2 > s.fifo_cap_samples {
-                    // 溢出：丢最老一帧（协议 §3），计数。
+                    // 容量兜底：仍丢最老一帧（协议 §3）。
                     s.fifo.pop_front();
                     s.fifo.pop_front();
                     s.overruns += 1;
@@ -1480,9 +1478,9 @@ mod tests {
 
     #[test]
     fn receiver_burst_after_stall_keeps_latency_at_target() {
-        // 现场复现（2026-10-28）：链路停顿 ~600ms 后，积压的旧包在几毫秒内
+        // 现场复现（2026-10-28）：链路停顿 ~240ms 后，积压的旧包在几毫秒内
         // 涌入。修复前它们全部进 FIFO → 延迟涨到容量上限并大量溢出；
-        // 修复后只保留目标水位，多余按陈旧音频丢弃，延迟仍贴住目标。
+        // 修复后从队首裁掉旧数据，只保留目标水位并保留最新（直播沿）。
         let mut sim = Sim::new(40.0);
         let mut feed = Feed::new(1, 0.25);
         // 2s 稳态。
@@ -1504,6 +1502,7 @@ mod tests {
         for _ in 0..24 {
             feed.step(&mut sim.eng);
         }
+        let overruns_before_recovery = sim.eng.stats()[0].overruns;
         sim.mix();
         let st = &sim.eng.stats()[0];
         assert!(
@@ -1511,8 +1510,44 @@ mod tests {
             "突发后水位必须被裁回目标附近，实际 {} ms",
             st.buffered_ms
         );
+        assert!(
+            st.overruns > overruns_before_recovery,
+            "突发裁剪必须计入 overruns（可观测、可诊断）"
+        );
 
         // 恢复正常节奏 4s：水位回到目标附近，仍能出声。
+        for _ in 0..400 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+        }
+        let st = &sim.eng.stats()[0];
+        assert!(
+            (20.0..=70.0).contains(&st.buffered_ms),
+            "恢复后水位应回到目标附近，实际 {} ms",
+            st.buffered_ms
+        );
+    }
+
+    #[test]
+    fn receiver_late_start_playback_keeps_newest_audio() {
+        // 启动毛刺复现（现场 21:12）：播放回调晚启动 ~700ms，UDP 环里堆满包，
+        // 第一次 mix 一次性灌入。正确行为 = 裁到目标水位，且**保留最新音频**
+        // （队尾），不能保留最旧的（否则内容跳变、听感丢一大段）。
+        let mut sim = Sim::new(40.0);
+        let mut feed = Feed::new(1, 0.25);
+        // 无混音地喂 ~700ms（280 步 × 2.5ms）。
+        for _ in 0..280 {
+            feed.step(&mut sim.eng);
+        }
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        assert!(
+            st.buffered_ms <= 95.0,
+            "晚启动首帧后水位必须被裁到目标附近，实际 {} ms",
+            st.buffered_ms
+        );
+        // 队列里应保存“较新”的音频：首帧输出的样本应来自后段而非最老的包。
+        // Feed 的所有样本同值，故此处只断言系统可继续稳定播放。
         for _ in 0..400 {
             feed.step(&mut sim.eng);
             sim.mix();

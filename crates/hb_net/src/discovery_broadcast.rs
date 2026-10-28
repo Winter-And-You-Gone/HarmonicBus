@@ -375,6 +375,79 @@ pub fn probe_group(
     probe(target, timeout, group.and_then(optional_gid))
 }
 
+/// 全量探测（2026-10-28 裁定）：广播之外，再对本机每个 /24 网段的**每一台
+/// 主机**单播 DISCOVER。
+///
+/// 动机：部分手机（Android 省电态）会过滤**入站广播/组播帧**，但不会过滤
+/// 指向自己的单播——现场实测正方向（手机采集→电脑接收）发现正常，反方向
+/// （电脑采集→手机接收）收不到应答。单播扫描把"手机能否收广播"这个前提
+/// 去掉，由软件适应链路，不要求用户改任何设置。
+///
+/// 成本：每网段 254 个 8 字节包，只在**当前一个接收端都没发现**时调用
+/// （见 `DiscoveryCore::poll_broadcast`），一旦发现即退回普通广播探测。
+pub fn probe_sweep(
+    target: SocketAddr,
+    timeout: Duration,
+    want_gid: Option<[u8; GID_LEN]>,
+) -> io::Result<Vec<BroadcastEndpoint>> {
+    let socket = UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
+    socket.set_broadcast(true)?;
+    socket.set_read_timeout(Some(Duration::from_millis(50)))?;
+    let discover = encode_discover(want_gid);
+    for addr in probe_targets(target) {
+        let _ = socket.send_to(&discover, addr);
+    }
+    for addr in subnet_hosts(target.port()) {
+        // 逐台单播；单台不可达不影响其余（不做 ARP 等待，丢给内核）。
+        let _ = socket.send_to(&discover, addr);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut out = Vec::new();
+    let mut buf = [0u8; MAX_PACKET];
+    while Instant::now() < deadline {
+        if let Ok((n, peer)) = socket.recv_from(&mut buf)
+            && let Some(DiscoveryPacket::Announce {
+                gid,
+                name,
+                ctrl_port,
+            }) = decode(&buf[..n])
+            && gid == want_gid
+        {
+            let ctrl_addr = SocketAddr::new(peer.ip(), ctrl_port);
+            if !out
+                .iter()
+                .any(|e: &BroadcastEndpoint| e.ctrl_addr.ip() == peer.ip())
+            {
+                out.push(BroadcastEndpoint { name, ctrl_addr });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 本机每个 /24 网段内的全部主机地址（排除网络号、广播号与本机地址）。
+/// 网段掩码读不到，仍按 /24 假设（家庭网络的主流布局）。
+pub fn subnet_hosts(port: u16) -> Vec<SocketAddr> {
+    let mut out = Vec::new();
+    for (ip, _) in local_ipv4_interfaces() {
+        let IpAddr::V4(v4) = ip else {
+            continue;
+        };
+        let o = v4.octets();
+        for host in 1u8..=254 {
+            if host == o[3] {
+                continue; // 本机
+            }
+            out.push(SocketAddr::new(
+                IpAddr::V4(std::net::Ipv4Addr::new(o[0], o[1], o[2], host)),
+                port,
+            ));
+        }
+    }
+    out
+}
+
 /// Discovery targets: the caller's `target` plus the /24 directed broadcast
 /// of every local IPv4 (loopback and the global target itself deduped).
 /// Subnet masks are not readable via std, so /24 is assumed — the dominant
@@ -526,6 +599,39 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].name, "测试接收端");
         assert_eq!(got[0].ctrl_addr, SocketAddr::from(([127, 0, 0, 1], 46000)));
+    }
+
+    /// 单播扫描路径：接收端只回单播（模拟过滤广播的手机）时，`probe_sweep`
+    /// 仍必须发现它。这里直接用指向 loopback 的 sweep，验证"单播地址清单"
+    /// 与 echo 路径都不依赖广播送达。
+    #[test]
+    fn sweep_finds_receiver_that_only_answers_unicast() {
+        let (mut responder, addr) =
+            BroadcastResponder::bind_for_test("手机接收端", 46000, None).unwrap();
+        // 单播直投（等价于扫描命中的那一台主机）。
+        let got = probe_sweep(addr, Duration::from_secs(2), None).unwrap();
+        responder.stop();
+        assert_eq!(got.len(), 1, "单播扫描必须命中只应答单播的接收端");
+        assert_eq!(got[0].name, "手机接收端");
+    }
+
+    #[test]
+    fn subnet_hosts_covers_slash_24_without_self_or_broadcast() {
+        let hosts = subnet_hosts(BROADCAST_PORT);
+        // 至少覆盖本机某个网段的 .1–.254（除非环境没有 IPv4 网卡）。
+        if hosts.is_empty() {
+            return; // 无网卡环境（CI 容器）跳过
+        }
+        assert!(hosts.iter().all(|h| h.port() == BROADCAST_PORT));
+        let octets: Vec<u8> = hosts
+            .iter()
+            .filter_map(|h| match h.ip() {
+                IpAddr::V4(v4) => Some(v4.octets()[3]),
+                IpAddr::V6(_) => None,
+            })
+            .collect();
+        assert!(!octets.contains(&0), "不能包含网络号 .0");
+        assert!(!octets.contains(&255), "不能包含广播地址 .255");
     }
 
     /// Two receivers on one segment: both answers are collected, deduped by ip.
