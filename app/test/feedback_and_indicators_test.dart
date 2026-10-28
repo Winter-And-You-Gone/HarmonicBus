@@ -6,11 +6,18 @@ import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/desktop_shell.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/pages/receiver_page.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
+import 'package:harmonic_bus/src/settings/settings_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 启动错误反馈、蓝牙黄条、链路质量徽章、托盘双语文案。
 void main() {
+  // 本文件大部分用例走默认 SettingsController（不 load）；超长群组名用例
+  // 需要 load 才能预置群组，故统一装内存后端，避免卡在真实平台通道上。
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   Future<void> pumpApp(WidgetTester tester, MockBridge bridge) async {
     addTearDown(bridge.dispose);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge));
@@ -137,6 +144,35 @@ void main() {
     expect(find.text('停止接收'), findsOneWidget);
     await tester.tap(find.text('停止接收'));
     await tester.pump();
+  });
+
+  testWidgets('窄屏（360dp）+ 超长群组名：运行设置区不溢出', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    settings.groupName = '非常长的群组名称用来验证窄屏折行与省略号是否正常工作';
+    settings.groupPassword = 'pw';
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.tap(find.text('接收端'));
+    // 有界泵帧（不用 pumpAndSettle）：悬停/滚动动画在窄屏下可能持续，
+    // 这里只需要完成一帧布局，溢出会以 FlutterError 直接让测试失败。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.byKey(receiverJitterSelectorKey), findsOneWidget);
+    expect(find.byKey(receiverGroupNameFieldKey), findsOneWidget);
+    expect(find.byKey(receiverGroupPasswordFieldKey), findsOneWidget);
+    // 运行设置区与源列表同处一个滚动面：设置区滚走后源列表仍可达。
+    expect(find.byType(CustomScrollView), findsOneWidget);
   });
 
   testWidgets('原生桥加载失败界面：中英文文案与构建命令', (tester) async {

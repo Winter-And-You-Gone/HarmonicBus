@@ -204,27 +204,42 @@ void main() {
 
   group('托盘图标资产', () {
     final ico = File('assets/tray_icon.ico');
+    final appIco = File('windows/runner/resources/app_icon.ico');
 
-    test('存在且为合法 ICO（icon 类型，16+32 双尺寸 32bpp）', () {
+    test('存在且为合法 ICO（多尺寸，含 16x16 与 32x32 32bpp）', () {
       expect(ico.existsSync(), isTrue, reason: 'assets/tray_icon.ico 缺失');
       final bytes = ico.readAsBytesSync();
       expect(bytes.length, greaterThanOrEqualTo(22));
-      // ICONDIR: reserved=0, type=1(icon), count=2
+      // ICONDIR: reserved=0, type=1(icon)
       expect(bytes[0], 0);
       expect(bytes[1], 0);
       expect(bytes[2], 1);
       expect(bytes[3], 0);
-      expect(bytes[4], 2);
-      expect(bytes[5], 0);
-      // ICONDIRENTRY[0]: 16x16、planes=1、32bpp；entry[1]: 32x32
-      expect(bytes[6], 16);
-      expect(bytes[7], 16);
-      expect(bytes[10], 1);
-      expect(bytes[12], 32);
-      expect(bytes[22], 32);
-      expect(bytes[23], 32);
-      expect(bytes[26], 1);
-      expect(bytes[28], 32);
+      final count = bytes[4] | (bytes[5] << 8);
+      expect(count, greaterThanOrEqualTo(2));
+
+      /// 收集所有目录项：(宽, 高, 位深)。
+      final entries = <(int, int, int)>[];
+      for (var i = 0; i < count; i++) {
+        final off = 6 + i * 16;
+        final w = bytes[off] == 0 ? 256 : bytes[off];
+        final h = bytes[off + 1] == 0 ? 256 : bytes[off + 1];
+        final bits = bytes[off + 6] | (bytes[off + 7] << 8);
+        entries.add((w, h, bits));
+      }
+      expect(entries.any((e) => e.$1 == 16 && e.$3 == 32), isTrue,
+          reason: '需要 16x16 32bpp（任务栏小图标）');
+      expect(entries.any((e) => e.$1 == 32 && e.$3 == 32), isTrue,
+          reason: '需要 32x32 32bpp（高 DPI 托盘）');
+    });
+
+    test('托盘图标与软件图标一致（同一份 ICO，避免两套视觉）', () {
+      expect(appIco.existsSync(), isTrue, reason: 'app_icon.ico 缺失');
+      expect(
+        ico.readAsBytesSync(),
+        appIco.readAsBytesSync(),
+        reason: '托盘图标应与软件图标完全相同（现场反馈两处图标不一致）',
+      );
     });
   });
 }

@@ -6,7 +6,6 @@ import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
 import '../bridge/platform_channel.dart';
-import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
@@ -22,8 +21,12 @@ const manualHostFieldKey = Key('sender.manualHost');
 /// 群组口令文本框。
 const groupPasswordFieldKey = Key('sender.groupPassword');
 
+/// 群组名文本框。
+const groupNameFieldKey = Key('sender.groupName');
+
 /// 采集端发送页：目标主机选择、连接状态、RTT / 已发包 / 电平。
-class SenderPage extends StatefulWidget {  const SenderPage({super.key});
+class SenderPage extends StatefulWidget {
+  const SenderPage({super.key});
 
   static const routeName = '/sender';
 
@@ -41,6 +44,9 @@ class _SenderPageState extends State<SenderPage> {
   String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
+
+  /// 群组名（空 = 默认群组）。与设置共享同一个持久化值。
+  final _groupCtrl = TextEditingController();
 
   /// 手动输入的口令（群组口令；空 = 无）。与设置页共享同一个持久化值，
   /// 这里只是页面内联编辑入口。
@@ -72,8 +78,9 @@ class _SenderPageState extends State<SenderPage> {
     super.initState();
     _bridge = context.read<HarmonicBusBridge>();
     _settings = context.read<SettingsController>();
+    _groupCtrl.text = _settings.groupName;
     _passwordCtrl.text = _settings.groupPassword;
-    // 群组变化（设置页编辑/切换）需要重新浏览：不同群组的接收端互不可见。
+    // 群组变化（接收端页编辑/持久化恢复）需要重新浏览：不同群组的接收端互不可见。
     _settings.addListener(_onSettingsChanged);
     // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
@@ -100,13 +107,18 @@ class _SenderPageState extends State<SenderPage> {
     // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
     unawaited(_bridge.stopDiscovery());
     _manualCtrl.dispose();
+    _groupCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
   }
 
-  /// 群组变了：已发现的列表属于旧群组，必须重新浏览。
+  /// 群组/口令被外部改动（另一页面或持久化恢复）：回填输入框；群组变了
+  /// 还要重新浏览——已发现的列表属于旧群组。
   void _onSettingsChanged() {
     if (!mounted) return;
+    if (_groupCtrl.text != _settings.groupName) {
+      _groupCtrl.text = _settings.groupName;
+    }
     if (_passwordCtrl.text != _settings.groupPassword) {
       _passwordCtrl.text = _settings.groupPassword;
     }
@@ -313,6 +325,60 @@ class _SenderPageState extends State<SenderPage> {
                   ),
                 ),
               const SizedBox(height: Dimens.lg),
+              // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
+              // 会话不会因改名迁移到别的群组）。
+              HbCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Dimens.lg,
+                  vertical: Dimens.md,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.group,
+                      style: Theme.of(context).textTheme.labelLarge
+                          ?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: Dimens.xs),
+                    Text(
+                      s.groupHint,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: Dimens.sm),
+                    SizedBox(
+                      width: 320,
+                      child: TextField(
+                        key: groupNameFieldKey,
+                        controller: _groupCtrl,
+                        enabled: !running,
+                        decoration: InputDecoration(
+                          labelText: s.groupNameLabel,
+                          hintText: s.groupNameHint,
+                        ),
+                        onChanged: (v) => settings.groupName = v,
+                      ),
+                    ),
+                    const SizedBox(height: Dimens.sm),
+                    SizedBox(
+                      width: 320,
+                      child: TextField(
+                        key: groupPasswordFieldKey,
+                        controller: _passwordCtrl,
+                        enabled: !running,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          labelText: s.groupPassword,
+                          hintText: s.groupPasswordHint,
+                        ),
+                        onChanged: settings.setGroupPassword,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: Dimens.lg),
               HbCard(
                 padding: const EdgeInsets.symmetric(
                   horizontal: Dimens.lg,
@@ -343,23 +409,6 @@ class _SenderPageState extends State<SenderPage> {
                       s.discoveredHosts,
                       style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: Dimens.xs),
-                    // 群组：只列出同群组的接收端；改名即重新浏览。
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.groups_outlined,
-                          size: 16,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '${s.group}: ${_groupLabel(s)}',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ],
                     ),
                     const SizedBox(height: Dimens.xs),
                     if (_discoveryError)
@@ -449,25 +498,6 @@ class _SenderPageState extends State<SenderPage> {
                           ),
                         ),
                       ),
-                    // 群组口令：接收端设了密码时填这里；口令只用于计算应答，
-                    // 不上网传输（docs/protocol.md §1「群组」）。
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(Dimens.xl, 0, 0, 0),
-                      child: SizedBox(
-                        width: 280,
-                        child: TextField(
-                          key: groupPasswordFieldKey,
-                          controller: _passwordCtrl,
-                          enabled: !running,
-                          obscureText: true,
-                          decoration: InputDecoration(
-                            labelText: s.groupPassword,
-                            hintText: s.groupPasswordHint,
-                          ),
-                          onChanged: _settings.setGroupPassword,
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -524,12 +554,6 @@ class _SenderPageState extends State<SenderPage> {
     SenderLinkState.reconnecting => BadgeTone.warn,
     SenderLinkState.idle => BadgeTone.neutral,
   };
-
-  /// 群组展示名：空群组 = 默认群组。
-  String _groupLabel(Strings s) {
-    final group = _settings.effectiveGroupName;
-    return group.isEmpty ? s.defaultGroup : group;
-  }
 }
 
 class _HostTile extends StatelessWidget {

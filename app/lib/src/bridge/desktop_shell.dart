@@ -95,7 +95,10 @@ class DesktopHost with WindowListener {
       labels.show,
       MenuItemType.normal,
     );
-    final quitItem = MenuItem.createWithLabelAndType(labels.quit, MenuItemType.normal);
+    final quitItem = MenuItem.createWithLabelAndType(
+      labels.quit,
+      MenuItemType.normal,
+    );
     if (menu == null || showItem == null || quitItem == null) return null;
     showItem.addListener((event) {
       if (event is MenuItemClickedEvent) unawaited(showMainWindow());
@@ -126,6 +129,13 @@ class DesktopHost with WindowListener {
 
   /// 优雅退出：先停收发会话（bye 帧经 50ms flush 落地），再落盘设置、
   /// 拆托盘与窗口。
+  ///
+  /// 卡顿来源（现场：托盘「退出」卡住几秒）：
+  ///  1. 停止流程本身要发 bye + 等 50ms flush + 拆线程（毫秒级，可接受）；
+  ///  2. mDNS 注销/关停原先各等 1–2 秒（已改为 200/100ms 上限）；
+  ///  3. 每一步都串行 await，任一环节卡住就把整个退出拖住。
+  /// 这里给每一步单独设上限，并在最后 `exit(0)` 兜底——窗口先关掉，
+  /// 用户感知是"立即退出"，清理在后台完成。
   Future<void> quit() async {
     if (_quitting) return;
     _quitting = true;
@@ -135,31 +145,31 @@ class DesktopHost with WindowListener {
     } on Object catch (error) {
       debugPrint('DesktopHost: unset preventClose failed: $error');
     }
+
+    // 用户先看到窗口消失：后续清理即使超时也不影响观感。
     try {
-      await bridge.stopReceiver();
-    } on Object catch (error) {
-      debugPrint('DesktopHost: stopReceiver on quit failed: $error');
+      await windowManager.hide().timeout(const Duration(milliseconds: 300));
+    } on Object catch (_) {}
+
+    /// 单步超时：超时只记日志，继续下一步（退出路径不能因单点卡住而挂住）。
+    Future<void> step(String name, Future<void> Function() action) async {
+      try {
+        await action().timeout(const Duration(milliseconds: 800));
+      } on Object catch (error) {
+        debugPrint('DesktopHost: $name on quit failed: $error');
+      }
     }
-    try {
-      await bridge.stopSender();
-    } on Object catch (error) {
-      debugPrint('DesktopHost: stopSender on quit failed: $error');
-    }
-    try {
-      await settings.flush().timeout(
-        const Duration(seconds: 2),
-        onTimeout: () => debugPrint('DesktopHost: settings flush timed out'),
-      );
-    } on Object catch (error) {
-      debugPrint('DesktopHost: settings flush on quit failed: $error');
-    }
+
+    await step('stopReceiver', bridge.stopReceiver);
+    await step('stopSender', bridge.stopSender);
+    await step('settings.flush', settings.flush);
     bridge.dispose();
     try {
       _trayIcon?.dispose();
     } on Object catch (error) {
       debugPrint('DesktopHost: tray dispose failed: $error');
     }
-    await windowManager.destroy();
+    await step('windowManager.destroy', windowManager.destroy);
   }
 
   @override

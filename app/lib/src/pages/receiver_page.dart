@@ -14,6 +14,15 @@ import '../widgets/metrics_chart.dart';
 import '../widgets/mute_button.dart';
 import '../widgets/status_badge.dart';
 
+/// 接收端页抖动档位三档分段按钮（测试定位用）。
+const receiverJitterSelectorKey = Key('receiver.jitter');
+
+/// 接收端页群组名输入框。
+const receiverGroupNameFieldKey = Key('receiver.groupName');
+
+/// 接收端页群组口令输入框。
+const receiverGroupPasswordFieldKey = Key('receiver.groupPassword');
+
 /// 接收端混音台：启停接收、每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
 class ReceiverPage extends StatelessWidget {
   const ReceiverPage({super.key});
@@ -38,49 +47,61 @@ class ReceiverPage extends StatelessWidget {
         initialData: initialSnapshot,
         builder: (context, snap) {
           final rs = snap.data!;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _BluetoothWarning(running: rs.running),
-              Padding(
+          // 运行设置区较高（尤其窄屏折行后），与源列表同处一个滚动面：
+          // 设置区随列表滚走，不会把源卡片挤出视口。
+          return CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(child: _BluetoothWarning(running: rs.running)),
+              SliverPadding(
                 padding: const EdgeInsets.fromLTRB(
                   Dimens.lg,
                   Dimens.md,
                   Dimens.lg,
                   Dimens.md,
                 ),
-                child: _ReceiverHeader(snapshot: rs),
+                sliver: SliverToBoxAdapter(
+                  child: _ReceiverHeader(snapshot: rs),
+                ),
               ),
-              Divider(
-                height: 1,
-                color: Theme.of(context).colorScheme.outlineVariant,
+              SliverToBoxAdapter(
+                child: Divider(
+                  height: 1,
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
               ),
-              Expanded(
-                child: !rs.running
-                    ? _EmptyState(
-                        icon: Icons.speaker_outlined,
-                        title: s.idleNoReceiver,
-                        hint: s.idleNoReceiverHint,
-                      )
-                    : rs.sources.isEmpty
-                    ? _EmptyState(
-                        icon: Icons.graphic_eq_outlined,
-                        title: s.waitingSources,
-                        hint: s.waitingSourcesHint,
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.all(Dimens.lg),
-                        itemCount: rs.sources.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: Dimens.md),
-                        itemBuilder: (_, i) => _SourceCard(
-                          source: rs.sources[i],
-                          targetMs: rs.jitterTargetMs,
-                          maxGapMs: rs.maxArrivalGapMs,
-                          avgGapMs: rs.avgArrivalGapMs,
-                        ),
-                      ),
-              ),
+              if (!rs.running)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _EmptyState(
+                    icon: Icons.speaker_outlined,
+                    title: s.idleNoReceiver,
+                    hint: s.idleNoReceiverHint,
+                  ),
+                )
+              else if (rs.sources.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _EmptyState(
+                    icon: Icons.graphic_eq_outlined,
+                    title: s.waitingSources,
+                    hint: s.waitingSourcesHint,
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.all(Dimens.lg),
+                  sliver: SliverList.separated(
+                    itemCount: rs.sources.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: Dimens.md),
+                    itemBuilder: (_, i) => _SourceCard(
+                      source: rs.sources[i],
+                      targetMs: rs.jitterTargetMs,
+                      maxGapMs: rs.maxArrivalGapMs,
+                      avgGapMs: rs.avgArrivalGapMs,
+                    ),
+                  ),
+                ),
             ],
           );
         },
@@ -100,6 +121,37 @@ class _ReceiverHeader extends StatefulWidget {
 
 class _ReceiverHeaderState extends State<_ReceiverHeader> {
   bool _busy = false;
+
+  late final SettingsController _settings;
+  late final TextEditingController _groupCtrl;
+  late final TextEditingController _passwordCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _settings = context.read<SettingsController>();
+    _groupCtrl = TextEditingController(text: _settings.groupName);
+    _passwordCtrl = TextEditingController(text: _settings.groupPassword);
+    _settings.addListener(_syncFromSettings);
+  }
+
+  @override
+  void dispose() {
+    _settings.removeListener(_syncFromSettings);
+    _groupCtrl.dispose();
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  /// 采集端页也可能改同一个持久化值：外部变化时回填输入框。
+  void _syncFromSettings() {
+    if (_groupCtrl.text != _settings.groupName) {
+      _groupCtrl.text = _settings.groupName;
+    }
+    if (_passwordCtrl.text != _settings.groupPassword) {
+      _passwordCtrl.text = _settings.groupPassword;
+    }
+  }
 
   Future<void> _toggle({required bool running}) async {
     if (_busy) return;
@@ -134,75 +186,163 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     final s = settings.strings;
     final running = widget.snapshot.running;
     final quality = _worstLinkQuality(bridge, widget.snapshot.sources);
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final targetMs = widget.snapshot.jitterTargetMs;
+    final groupLabel = settings.effectiveGroupName.isEmpty
+        ? s.defaultGroup
+        : settings.effectiveGroupName;
+    return HbCard(
+      padding: const EdgeInsets.all(Dimens.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Wrap(
-                spacing: Dimens.sm,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  StatusBadge(
-                    label: running ? s.statusRunning : s.statusStopped,
-                    tone: running ? BadgeTone.ok : BadgeTone.neutral,
-                  ),
-                  if (running)
+              Expanded(
+                child: Wrap(
+                  spacing: Dimens.sm,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
                     StatusBadge(
-                      label: quality == null
-                          ? s.linkQualityWaiting
-                          : s.linkQualityFmt.replaceFirst(
-                              '{q}',
-                              _qualityLabel(s, quality),
-                            ),
-                      tone: _qualityTone(quality),
+                      label: running ? s.statusRunning : s.statusStopped,
+                      tone: running ? BadgeTone.ok : BadgeTone.neutral,
                     ),
-                ],
+                    if (running)
+                      StatusBadge(
+                        label: quality == null
+                            ? s.linkQualityWaiting
+                            : s.linkQualityFmt.replaceFirst(
+                                '{q}',
+                                _qualityLabel(s, quality),
+                              ),
+                        tone: _qualityTone(quality),
+                      ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                s.bufferTargetFmt.replaceFirst(
-                  '{ms}',
-                  widget.snapshot.jitterTargetMs.toStringAsFixed(0),
-                ),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              // 本接收端服务的群组：采集端必须属于同一群组才能入会。
-              Text(
-                '${s.group}: '
-                '${settings.effectiveGroupName.isEmpty ? s.defaultGroup : settings.effectiveGroupName}'
-                '${settings.groupPassword.isEmpty ? '' : ' · 🔒'}',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              const SizedBox(width: Dimens.sm),
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _toggle(running: running),
+                icon: _busy
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Theme.of(context).colorScheme.onPrimary,
+                        ),
+                      )
+                    : Icon(running ? Icons.stop : Icons.play_arrow),
+                label: Text(running ? s.stopReceiver : s.startReceiver),
               ),
             ],
           ),
-        ),
-        const SizedBox(width: Dimens.sm),
-        FilledButton.icon(
-          onPressed: _busy ? null : () => _toggle(running: running),
-          icon: _busy
-              ? SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Theme.of(context).colorScheme.onPrimary,
+          const SizedBox(height: Dimens.sm),
+          // 只读摘要：当前水位与正在服务的群组（可编辑控件在下方，不重复）。
+          Wrap(
+            spacing: Dimens.md,
+            runSpacing: 4,
+            children: [
+              _RuntimeFact(
+                icon: Icons.waterfall_chart,
+                label: s.bufferTargetFmt.replaceFirst(
+                  '{ms}',
+                  targetMs.toStringAsFixed(0),
+                ),
+              ),
+              // 本接收端服务的群组：采集端必须属于同一群组才能入会。
+              _RuntimeFact(
+                icon: Icons.groups_outlined,
+                label:
+                    '${s.group}: $groupLabel'
+                    '${settings.groupPassword.isEmpty ? '' : ' · 🔒'}',
+              ),
+            ],
+          ),
+          const SizedBox(height: Dimens.md),
+          Text(
+            s.runtimeSettings,
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: Dimens.xs),
+          // 三个可编辑控件同排（窄屏自动折行），尽量少占列表高度。
+          Wrap(
+            spacing: Dimens.sm,
+            runSpacing: Dimens.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SegmentedButton<JitterTier>(
+                key: receiverJitterSelectorKey,
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: [
+                  ButtonSegment(
+                    value: JitterTier.wired,
+                    label: Text('${s.wired} · 15'),
                   ),
-                )
-              : Icon(running ? Icons.stop : Icons.play_arrow),
-          label: Text(running ? s.stopReceiver : s.startReceiver),
-        ),
-      ],
+                  ButtonSegment(
+                    value: JitterTier.wifi,
+                    label: Text('${s.wifi} · 40'),
+                  ),
+                  ButtonSegment(
+                    value: JitterTier.stable,
+                    label: Text('${s.stable} · 85'),
+                  ),
+                ],
+                selected: {settings.jitterTier},
+                // 引擎在会话构造期固定水位：运行中改档只影响下次启动，故禁用。
+                onSelectionChanged: running
+                    ? null
+                    : (selection) => settings.jitterTier = selection.first,
+              ),
+              SizedBox(
+                width: 200,
+                child: TextField(
+                  key: receiverGroupNameFieldKey,
+                  controller: _groupCtrl,
+                  // 会话已按启动时的群组建立连接，改名不会迁移运行中的会话。
+                  enabled: !running,
+                  decoration: InputDecoration(
+                    labelText: s.groupNameLabel,
+                    hintText: s.groupNameHint,
+                  ),
+                  onChanged: (v) => settings.groupName = v,
+                ),
+              ),
+              SizedBox(
+                width: 200,
+                child: TextField(
+                  key: receiverGroupPasswordFieldKey,
+                  controller: _passwordCtrl,
+                  enabled: !running,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: s.groupPassword,
+                    hintText: s.groupPasswordHint,
+                  ),
+                  onChanged: settings.setGroupPassword,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            running
+                ? s.jitterLockedHintFmt.replaceFirst(
+                    '{ms}',
+                    targetMs.toStringAsFixed(0),
+                  )
+                : s.presetHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -235,6 +375,39 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     LinkQuality.fair => BadgeTone.warn,
     LinkQuality.poor => BadgeTone.bad,
   };
+}
+
+/// 运行设置卡片里的只读事实行（图标 + 短文案）。长度上限防止超长群组名
+/// 在窄屏撑破 Wrap（Wrap 给子项无界宽度，Row 不会自行换行）。
+class _RuntimeFact extends StatelessWidget {
+  const _RuntimeFact({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 260),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 默认输出为蓝牙时的延迟提醒。开页检查一次，每次启停（设备可能切换）

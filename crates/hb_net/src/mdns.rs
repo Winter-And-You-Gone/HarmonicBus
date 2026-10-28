@@ -264,7 +264,8 @@ impl Drop for MdnsDiscovery {
         let _ = self.stop_advertise();
         let _ = self.stop_browse();
         if let Ok(rx) = self.daemon.shutdown() {
-            let _ = rx.recv_timeout(Duration::from_secs(1));
+            // 不在析构里等满 1 秒：daemon 线程自行收尾，进程退出不受阻。
+            let _ = rx.recv_timeout(Duration::from_millis(100));
         }
     }
 }
@@ -348,7 +349,9 @@ impl Discovery for MdnsDiscovery {
         if let Some(fullname) = self.registered.lock().unwrap().take()
             && let Ok(status) = self.daemon.unregister(&fullname)
         {
-            let _ = status.recv_timeout(Duration::from_secs(2));
+            // 退出路径上不为 goodbye 报文等 2 秒（现场：托盘「退出」卡住几秒）。
+            // 200ms 足够本地栈把报文排进发送队列，剩下的交给 daemon 线程。
+            let _ = status.recv_timeout(Duration::from_millis(200));
         }
         Ok(())
     }

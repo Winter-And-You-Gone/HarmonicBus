@@ -113,20 +113,21 @@ class SettingsStore {
   }
 
   static JitterTier? _parseJitterTier(String? raw) => switch (raw) {
-        'wired' => JitterTier.wired,
-        'wifi' => JitterTier.wifi,
-        _ => null,
-      };
+    'wired' => JitterTier.wired,
+    'wifi' => JitterTier.wifi,
+    'stable' => JitterTier.stable,
+    _ => null,
+  };
 
   static AppLocale? _parseLocale(String? raw) => switch (raw) {
-        'zh' => AppLocale.zh,
-        'en' => AppLocale.en,
-        _ => null,
-      };
+    'zh' => AppLocale.zh,
+    'en' => AppLocale.en,
+    _ => null,
+  };
 
   static AppRole? _parseRole(String? raw) => switch (raw) {
-        'capture' => AppRole.capture,
-        'receive' => AppRole.receive,
-        _ => null,
-      };
+    'capture' => AppRole.capture,
+    'receive' => AppRole.receive,
+    _ => null,
+  };
 }

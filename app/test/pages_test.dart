@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
+import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/pages/receiver_page.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
+import 'package:harmonic_bus/src/l10n/strings.dart';
+import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:harmonic_bus/src/widgets/diagnostics_log_card.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
 import 'package:harmonic_bus/src/widgets/metrics_chart.dart';
@@ -202,7 +206,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('设备名'), findsOneWidget);
-    expect(find.text('有线 · 15 ms'), findsOneWidget);
+    // 群组与缓冲档位已移到运行页：设置页只保留软件本身设置。
+    expect(find.text('群组'), findsNothing);
+    expect(find.text('Group'), findsNothing);
+    expect(find.text('有线 · 15 ms'), findsNothing);
+    expect(find.text('群组与缓冲档位已移到接收端/采集端页面'), findsOneWidget);
     final sw = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
     expect(sw.onChanged, isNull); // 占位：disabled
     expect(sw.value, isFalse);
@@ -210,8 +218,155 @@ void main() {
     await tester.tap(find.text('English'));
     await tester.pump();
     expect(find.text('Launch at startup'), findsOneWidget);
-    expect(find.text('Wired · 15 ms'), findsOneWidget);
+    expect(
+      find.text('Group and buffer settings moved to the receiver/sender pages'),
+      findsOneWidget,
+    );
     expect(find.text('设置'), findsNothing);
+  });
+
+  testWidgets('运行页：接收端顶部显示三档抖动与群组输入框', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(receiverJitterSelectorKey), findsOneWidget);
+    expect(find.byKey(receiverGroupNameFieldKey), findsOneWidget);
+    expect(find.byKey(receiverGroupPasswordFieldKey), findsOneWidget);
+    expect(find.text('目标水位 40 ms'), findsOneWidget);
+    expect(find.text('群组: 默认群组'), findsOneWidget);
+  });
+
+  testWidgets('运行页：接收端可切三档抖动并持久化', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+    expect(settings.jitterTier, JitterTier.wifi);
+
+    await tester.tap(find.text('有线 · 15'));
+    await tester.pump();
+    expect(settings.jitterTier, JitterTier.wired);
+    // 未启动：目标水位跟随档位。
+    expect(find.text('目标水位 15 ms'), findsOneWidget);
+
+    await tester.tap(find.text('稳定 · 85'));
+    await tester.pump();
+    expect(settings.jitterTier, JitterTier.stable);
+    expect(find.text('目标水位 85 ms'), findsOneWidget);
+
+    await tester.tap(find.text('Wi-Fi · 40'));
+    await tester.pump();
+    expect(settings.jitterTier, JitterTier.wifi);
+    expect(find.text('目标水位 40 ms'), findsOneWidget);
+
+    await settings.flush();
+    final restored = SettingsController(bridge: bridge);
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.jitterTier, JitterTier.wifi);
+  });
+
+  testWidgets('运行页：运行中禁用抖动档与群组输入，停止后恢复', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('启动接收'));
+    await tester.pump();
+
+    final selector = tester.widget<SegmentedButton<JitterTier>>(
+      find.byKey(receiverJitterSelectorKey),
+    );
+    expect(selector.onSelectionChanged, isNull);
+    final groupField = tester.widget<TextField>(
+      find.byKey(receiverGroupNameFieldKey),
+    );
+    expect(groupField.enabled, isFalse);
+    final passwordField = tester.widget<TextField>(
+      find.byKey(receiverGroupPasswordFieldKey),
+    );
+    expect(passwordField.enabled, isFalse);
+    // 运行中提示下次启动生效 + 当前会话水位。
+    expect(find.text('下次启动生效；当前会话 40 ms'), findsOneWidget);
+
+    await tester.tap(find.text('停止接收'));
+    await tester.pump();
+    final resumed = tester.widget<SegmentedButton<JitterTier>>(
+      find.byKey(receiverJitterSelectorKey),
+    );
+    expect(resumed.onSelectionChanged, isNotNull);
+    expect(
+      tester.widget<TextField>(find.byKey(receiverGroupNameFieldKey)).enabled,
+      isTrue,
+    );
+  });
+
+  testWidgets('运行页：采集端改群组名即时持久化并触发重新浏览', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final bridge = _DiscoveryRecordingBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    expect(bridge.discoveryGroups, ['']);
+
+    await tester.enterText(find.byKey(groupNameFieldKey), '客厅');
+    await tester.pumpAndSettle();
+    expect(settings.groupName, '客厅');
+    expect(bridge.discoveryGroups, ['', '客厅']);
+
+    // 口令框与群组名框同卡；运行中禁用。
+    await tester.enterText(find.byKey(groupPasswordFieldKey), 's3cret');
+    await tester.pump();
+    expect(settings.groupPassword, 's3cret');
+
+    await settings.flush();
+    final restored = SettingsController(bridge: bridge);
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.groupName, '客厅');
+    expect(restored.groupPassword, 's3cret');
+  });
+
+  testWidgets('运行页：采集端运行中禁用群组输入', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手动输入'));
+    await tester.pump();
+    await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
+    await tester.pump();
+    await tester.tap(find.text('开始发送'));
+    await tester.pump();
+
+    expect(
+      tester.widget<TextField>(find.byKey(groupNameFieldKey)).enabled,
+      isFalse,
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(groupPasswordFieldKey)).enabled,
+      isFalse,
+    );
+
+    await tester.tap(find.text('停止发送'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byKey(groupNameFieldKey)).enabled,
+      isTrue,
+    );
+    expect(
+      tester.widget<TextField>(find.byKey(groupPasswordFieldKey)).enabled,
+      isTrue,
+    );
   });
 
   testWidgets('设置页：诊断信息可滚动查看并可复制', (tester) async {
@@ -228,4 +383,37 @@ void main() {
     expect(find.byType(SelectableText), findsOneWidget);
     expect(find.text('复制'), findsOneWidget);
   });
+
+  test('运行页新文案 zh/en 齐备且互不相同', () {
+    const zh = Strings.zh;
+    const en = Strings.en;
+    expect(zh.runtimeSettings, '运行设置');
+    expect(en.runtimeSettings, 'Runtime settings');
+    expect(zh.groupNameLabel, '群组名称');
+    expect(en.groupNameLabel, 'Group name');
+    expect(zh.groupNameHint, '留空 = 默认群组');
+    expect(en.groupNameHint, 'Empty = default group');
+    expect(zh.jitterLockedHintFmt, contains('{ms}'));
+    expect(en.jitterLockedHintFmt, contains('{ms}'));
+    expect(zh.runtimeMovedHint, contains('接收端/采集端'));
+    expect(en.runtimeMovedHint, contains('receiver/sender'));
+
+    // 成对键不得互相回退（防漏译）。
+    expect(zh.runtimeSettings, isNot(en.runtimeSettings));
+    expect(zh.groupNameLabel, isNot(en.groupNameLabel));
+    expect(zh.groupNameHint, isNot(en.groupNameHint));
+    expect(zh.jitterLockedHintFmt, isNot(en.jitterLockedHintFmt));
+    expect(zh.runtimeMovedHint, isNot(en.runtimeMovedHint));
+  });
+}
+
+/// 记录 `startDiscovery` 的群组参数；其余行为沿用 MockBridge。
+class _DiscoveryRecordingBridge extends MockBridge {
+  final discoveryGroups = <String>[];
+
+  @override
+  Future<void> startDiscovery({required String group}) {
+    discoveryGroups.add(group);
+    return super.startDiscovery(group: group);
+  }
 }

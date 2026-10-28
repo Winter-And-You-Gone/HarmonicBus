@@ -10,7 +10,9 @@ import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 
-/// 设置页：设备名、抖动档、语言（zh/en）、开机自启（占位禁用）。
+/// 设置页：设备名、语言（zh/en）、开机自启（占位禁用）、诊断信息。
+///
+/// 群组与抖动缓冲档位属于运行参数，已移到接收端/采集端页面就地编辑。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -34,62 +36,20 @@ class SettingsPage extends StatelessWidget {
             ),
             onChanged: (v) => settings.deviceName = v,
           ),
-          const SizedBox(height: Dimens.xl),
-          _SectionLabel(s.jitterPreset),
-          const SizedBox(height: Dimens.sm),
-          SegmentedButton<JitterTier>(
-            segments: [
-              ButtonSegment(
-                value: JitterTier.wired,
-                label: Text('${s.wired} · 15 ms'),
-              ),
-              ButtonSegment(
-                value: JitterTier.wifi,
-                label: Text('${s.wifi} · 40 ms'),
-              ),
-              ButtonSegment(
-                value: JitterTier.stable,
-                label: Text('${s.stable} · 85 ms'),
+          const SizedBox(height: Dimens.lg),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, size: 16, color: variantColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  s.runtimeMovedHint,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: variantColor),
+                ),
               ),
             ],
-            selected: {settings.jitterTier},
-            onSelectionChanged: (selection) =>
-                settings.jitterTier = selection.first,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            s.presetHint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: variantColor),
-          ),
-          const SizedBox(height: Dimens.xl),
-          _SectionLabel(s.group),
-          const SizedBox(height: Dimens.sm),
-          TextFormField(
-            initialValue: settings.groupName,
-            decoration: InputDecoration(
-              labelText: s.group,
-              hintText: s.defaultGroup,
-              prefixIcon: const Icon(Icons.groups_outlined, size: 20),
-            ),
-            onChanged: (v) => settings.groupName = v,
-          ),
-          const SizedBox(height: Dimens.sm),
-          TextFormField(
-            initialValue: settings.groupPassword,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: s.groupPassword,
-              hintText: s.groupPasswordHint,
-              prefixIcon: const Icon(Icons.lock_outline, size: 20),
-            ),
-            onChanged: (v) => settings.groupPassword = v,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            s.groupHint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: variantColor),
           ),
           const SizedBox(height: Dimens.xl),
           _SectionLabel(s.language),

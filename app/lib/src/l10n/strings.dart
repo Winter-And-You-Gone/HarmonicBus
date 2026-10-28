@@ -44,6 +44,8 @@ class Strings {
     required this.groupPassword,
     required this.groupPasswordHint,
     required this.groupHint,
+    required this.groupNameLabel,
+    required this.groupNameHint,
     required this.startSending,
     required this.stopSending,
     required this.linkIdle,
@@ -56,12 +58,14 @@ class Strings {
     required this.senderFootnote,
     required this.deviceName,
     required this.deviceNameHint,
-    required this.jitterPreset,
     required this.wired,
     required this.wifi,
     required this.stable,
     required this.gapLabel,
     required this.presetHint,
+    required this.runtimeSettings,
+    required this.jitterLockedHintFmt,
+    required this.runtimeMovedHint,
     required this.language,
     required this.autoStart,
     required this.autoStartHint,
@@ -165,7 +169,7 @@ class Strings {
   final String hostManual;
   final String hostManualHint;
 
-  /// 群组名标签（发送页与设置页）。
+  /// 群组名标签（发送页与接收页）。
   final String group;
 
   /// 默认群组名的展示文本。
@@ -177,8 +181,14 @@ class Strings {
   /// 群组口令输入提示。
   final String groupPasswordHint;
 
-  /// 群组说明（设置页）。
+  /// 群组说明（采集端群组卡片）。
   final String groupHint;
+
+  /// 群组名输入框标签（运行页可编辑的群组名）。
+  final String groupNameLabel;
+
+  /// 群组名输入提示（空串 = 默认群组）。
+  final String groupNameHint;
   final String startSending;
   final String stopSending;
   final String linkIdle;
@@ -191,7 +201,6 @@ class Strings {
   final String senderFootnote;
   final String deviceName;
   final String deviceNameHint;
-  final String jitterPreset;
   final String wired;
   final String wifi;
 
@@ -201,6 +210,15 @@ class Strings {
   /// 折线图图例：逐包到达间隔。
   final String gapLabel;
   final String presetHint;
+
+  /// 接收端页「运行设置」卡片标题。
+  final String runtimeSettings;
+
+  /// '{ms}' 为当前会话水位；运行中禁用档位时的说明。
+  final String jitterLockedHintFmt;
+
+  /// 设置页提示：运行相关设置已移到运行页。
+  final String runtimeMovedHint;
   final String language;
   final String autoStart;
   final String autoStartHint;
@@ -312,7 +330,9 @@ class Strings {
     defaultGroup: '默认群组',
     groupPassword: '群组口令',
     groupPasswordHint: '群组未设口令时留空',
-    groupHint: '只有同群组的设备能互相发现和连接；不同群组的设备与链路完全隔离。设了口令的群组需要采集端填写相同口令才能加入。',
+    groupHint: '只有同群组的设备能互相发现和连接；不同群组完全隔离。',
+    groupNameLabel: '群组名称',
+    groupNameHint: '留空 = 默认群组',
     startSending: '开始发送',
     stopSending: '停止发送',
     linkIdle: '未连接',
@@ -325,17 +345,19 @@ class Strings {
     senderFootnote: '水位 / 丢包以接收端视角统计为准（发送端无逐包 ACK，不可观测）',
     deviceName: '设备名',
     deviceNameHint: '在接收端混音台中显示的名字',
-    jitterPreset: '抖动缓冲档位',
     wired: '有线',
     wifi: 'Wi-Fi',
     stable: '稳定',
     gapLabel: '间隔',
-    presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；切换立即写入引擎，运行中的会话沿用启动时水位',
+    presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；运行中的会话沿用启动时水位',
+    runtimeSettings: '运行设置',
+    jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
+    runtimeMovedHint: '群组与缓冲档位已移到接收端/采集端页面',
     language: '语言 / Language',
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.3.4',
+    versionFooter: 'HarmonicBus v1.3.5',
     connectionIssue: '连接问题',
     captureState: '采集状态',
     diagnostics: '诊断信息',
@@ -422,7 +444,9 @@ class Strings {
     defaultGroup: 'Default group',
     groupPassword: 'Group password',
     groupPasswordHint: 'Leave empty if the group has no password',
-    groupHint: 'Only devices in the same group discover and connect to each other; other groups stay fully isolated. A password-protected group requires the sender to enter the same password.',
+    groupHint: 'Only devices in the same group discover and connect to each other; other groups stay isolated.',
+    groupNameLabel: 'Group name',
+    groupNameHint: 'Empty = default group',
     startSending: 'Start sending',
     stopSending: 'Stop sending',
     linkIdle: 'Offline',
@@ -435,17 +459,20 @@ class Strings {
     senderFootnote: 'Buffer and loss stats reflect the receiver side (no per-packet ACK on the sender)',
     deviceName: 'Device name',
     deviceNameHint: 'Shown in the receiver mixer',
-    jitterPreset: 'Jitter buffer preset',
     wired: 'Wired',
     wifi: 'Wi-Fi',
     stable: 'Stable',
     gapLabel: 'Gap',
-    presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms; changes are written to the engine immediately, a running session keeps its starting watermark',
+    presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
+    runtimeSettings: 'Runtime settings',
+    jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
+    runtimeMovedHint:
+        'Group and buffer settings moved to the receiver/sender pages',
     language: 'Language / 语言',
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.3.4',
+    versionFooter: 'HarmonicBus v1.3.5',
     connectionIssue: 'Connection problem',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',
