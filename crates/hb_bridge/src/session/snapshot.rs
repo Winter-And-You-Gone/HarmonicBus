@@ -14,9 +14,15 @@ pub(crate) struct RxShared {
     /// Latest `ReceiverEngine::stats()` (1 Hz; empty before the first tick).
     pub sources: std::sync::Mutex<Vec<SourceStats>>,
     /// 逐包到达间隔统计（UDP 线程更新，AudioRelay 式“延迟”指标）：
-    /// max 直接量化链路断档时长，avg 反映常态抖动。
+    /// max/avg 都是 **最近 1 秒窗口** 的值（不是会话累计），这样一次停顿
+    /// 过去后能回落，折线图/CSV 才看得出一段时期内的变化。
     pub max_arrival_gap_us: AtomicU32,
     pub avg_arrival_gap_us: AtomicU32,
+    /// 会话累计最大间隔（用于诊断“最坏情况”，不会回落）。
+    pub worst_arrival_gap_us: AtomicU32,
+    /// 突发投递包数：到达间隔 < 1ms 的包（正常 400pps 节拍为 2.5ms，
+    /// 因此这种包只可能来自“攒包后一次性投递”，即 AP/驱动缓冲）。
+    pub burst_pkts: AtomicU64,
 }
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz

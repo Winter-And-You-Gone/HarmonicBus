@@ -98,6 +98,9 @@ const INTEG_GATE_MS: f64 = 2.0;
 /// （现场：buf 109ms、overruns 9840、drift 已顶到 -2000ppm）。
 const HIGH_WATER_MARGIN_MS: f32 = 30.0;
 const CATCHUP_MAX_MS: f32 = 20.0;
+/// 突发保护：单包到来时 FIFO 水位 + 本包超过 目标+40ms 即视为“停顿后的
+/// 陈旧积压”，丢弃该包并把 FIFO 裁回目标（现场：Wi-Fi 停顿 605ms 后涌入）。
+const BURST_MARGIN_MS: f32 = 40.0;
 /// 增益一阶平滑（每帧系数 @48k，时间常数 ~10ms），防调增益爆音。
 const GAIN_SMOOTH: f32 = 0.002;
 const GAIN_MIN_DB: f32 = -120.0;
@@ -458,6 +461,24 @@ impl ReceiverRt {
                     // 槽位已回收前滞留的旧包，丢弃。
                     continue;
                 }
+            }
+            // 突发保护（2026-10-28 现场裁定）：链路停顿（Wi-Fi 扫描/省电）
+            // 后，几百毫秒的旧包会在几毫秒内涌入。把它们全部塞进 FIFO 既
+            // 制造上百 ms 的延迟，又在容量上限处逐帧丢弃（现场：每次停顿
+            // 溢出 0.4–0.8s）。改为：只保留目标水位，其余按“陈旧音频”丢弃，
+            // 直接回到直播沿。
+            let burst_cap = s.target_frames + frames_from_ms(BURST_MARGIN_MS);
+            if s.level_frames() + pkt.frames as usize > burst_cap {
+                s.overruns += pkt.frames as u64;
+                let excess = s.level_frames().saturating_sub(s.target_frames);
+                for _ in 0..excess {
+                    if s.fifo.pop_front().is_none() {
+                        break;
+                    }
+                    s.fifo.pop_front();
+                }
+                s.overruns += excess as u64;
+                continue;
             }
             for f in 0..pkt.frames as usize {
                 if s.fifo.len() + 2 > s.fifo_cap_samples {
@@ -1455,6 +1476,53 @@ mod tests {
             "水位应被拉回目标附近，实际均值 {buf_mean}"
         );
         assert!(st.overruns < 1000, "稳态溢出应有界，实际 {}", st.overruns);
+    }
+
+    #[test]
+    fn receiver_burst_after_stall_keeps_latency_at_target() {
+        // 现场复现（2026-10-28）：链路停顿 ~600ms 后，积压的旧包在几毫秒内
+        // 涌入。修复前它们全部进 FIFO → 延迟涨到容量上限并大量溢出；
+        // 修复后只保留目标水位，多余按陈旧音频丢弃，延迟仍贴住目标。
+        let mut sim = Sim::new(40.0);
+        let mut feed = Feed::new(1, 0.25);
+        // 2s 稳态。
+        for _ in 0..200 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+        }
+        let before = sim.eng.stats()[0].buffered_ms;
+        assert!(
+            (20.0..=60.0).contains(&before),
+            "稳态水位应在目标附近，实际 {before}"
+        );
+
+        // 停顿 24 步 = 240ms：只混音不喂包 → 欠载。
+        for _ in 0..24 {
+            sim.mix();
+        }
+        // 恢复：24 步的音频（240ms）在没有任何混音的情况下瞬间涌入。
+        for _ in 0..24 {
+            feed.step(&mut sim.eng);
+        }
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        assert!(
+            st.buffered_ms <= 95.0,
+            "突发后水位必须被裁回目标附近，实际 {} ms",
+            st.buffered_ms
+        );
+
+        // 恢复正常节奏 4s：水位回到目标附近，仍能出声。
+        for _ in 0..400 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+        }
+        let st = &sim.eng.stats()[0];
+        assert!(
+            (20.0..=70.0).contains(&st.buffered_ms),
+            "恢复后水位应回到目标附近，实际 {} ms",
+            st.buffered_ms
+        );
     }
 
     #[test]
