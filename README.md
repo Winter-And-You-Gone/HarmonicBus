@@ -7,7 +7,7 @@
 - **无损传输**：48 kHz / 立体声 / f32 PCM，局域网内直传，不经过云端
 - **低延迟目标**：接收端有线 ≤ 50 ms，5 GHz Wi-Fi ≤ 90 ms
 - **单一软件、角色可切换**：同一 App 里选择采集端或接收端
-- **Windows + Android**：两个平台都可以做采集端或接收端
+- **Windows + Android + HarmonyOS**：三个平台都可以做采集端或接收端（群组互通）
 
 ```
 采集端 A ─┐
@@ -21,6 +21,7 @@
 |---|---|
 | Windows 10/11（64 位） | `dist\HarmonicBus-Setup.exe` |
 | Android 10+ | `dist\HarmonicBus-Android.apk` |
+| HarmonyOS NEXT | `harmonyos/entry/build/default/outputs/default/entry-default-unsigned.hap`（需自行签名） |
 
 安装包由本仓库的发布脚本生成；详细的安装、授权、防火墙和卸载步骤见 **[用户手册](docs/user-guide.md)**。
 
@@ -38,6 +39,7 @@
 
 - **Windows**：Windows 10 1809 及以上，64 位；需要默认音频输出设备（WASAPI loopback）
 - **Android**：Android 10（API 29）及以上；采集端需要系统屏幕采集授权
+- **HarmonyOS**：HarmonyOS NEXT（API 12+）；采集端需要系统内录授权，详见 [docs/harmonyos.md](docs/harmonyos.md)
 - **网络**：同一局域网；接收端与采集端之间不要有 AP 隔离/访客网络隔离
 
 ## 已知限制

@@ -1,0 +1,226 @@
+/**
+ * Typed wrapper over the native core (libhb.so → hb_bridge C ABI).
+ *
+ * The native side speaks JSON for structured results: this module is the only
+ * place that knows that, so pages deal in typed objects. Every native handle
+ * is a `bigint`; leaking one leaks a Rust session, so each wrapper owns
+ * exactly one handle and exposes `stop()`.
+ *
+ * Audio never crosses this layer: PCM goes straight from the capture host into
+ * the native ring (`hbAttachFeed`/`hbPushPcm`), and playback happens inside
+ * the native OHAudio renderer.
+ */
+import libhb from 'libhb.so';
+
+/** One mixed source, mirroring hb_core::types::SourceStats. */
+export interface SourceStats {
+  streamId: number;
+  name: string;
+  gainDb: number;
+  muted: boolean;
+  levelDbfs: number;
+  bufferedMs: number;
+  jitterMs: number;
+  rttMs: number;
+  lossPct: number;
+  underruns: number;
+  overruns: number;
+  driftPpm: number;
+}
+
+export interface ReceiverState {
+  running: boolean;
+  sources: SourceStats[];
+  maxArrivalGapMs: number;
+  avgArrivalGapMs: number;
+}
+
+export interface SenderState {
+  running: boolean;
+  sessionId: number;
+  connected: boolean;
+  rttMs: number;
+  sentPackets: number;
+  levelDbfs: number;
+  lastError: string | null;
+}
+
+export interface DiscoveredReceiver {
+  instance: string;
+  name: string;
+  host: string;
+  port: number;
+  address: string;
+}
+
+const EMPTY_RECEIVER: ReceiverState = {
+  running: false,
+  sources: [],
+  maxArrivalGapMs: 0,
+  avgArrivalGapMs: 0,
+};
+
+const EMPTY_SENDER: SenderState = {
+  running: false,
+  sessionId: 0,
+  connected: false,
+  rttMs: 0,
+  sentPackets: 0,
+  levelDbfs: -60,
+  lastError: null,
+};
+
+function parseJson<T>(text: string, fallback: T): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch (error) {
+    console.error(`HarmonicBus: bad native JSON: ${error}`);
+    return fallback;
+  }
+}
+
+/** Native start helpers return 0 on failure; surface the reason. */
+function failText(): string {
+  const text = libhb.hbLastError();
+  return text.length > 0 ? text : 'native start failed';
+}
+
+export class ReceiverSession {
+  private handle: bigint = 0n;
+
+  private constructor(handle: bigint) {
+    this.handle = handle;
+  }
+
+  /** `jitterMs` ≤ 0 selects the Wi-Fi 40 ms tier. Empty group = default. */
+  static start(name: string, jitterMs: number, group: string, password: string): ReceiverSession {
+    const handle = libhb.hbReceiverStart(name, jitterMs, group, password);
+    if (handle === 0n) {
+      throw new Error(failText());
+    }
+    return new ReceiverSession(handle);
+  }
+
+  snapshot(): ReceiverState {
+    if (this.handle === 0n) {
+      return EMPTY_RECEIVER;
+    }
+    return parseJson<ReceiverState>(libhb.hbReceiverSnapshot(this.handle), EMPTY_RECEIVER);
+  }
+
+  setGain(streamId: number, gainDb: number): void {
+    if (this.handle !== 0n) {
+      libhb.hbReceiverSetGain(this.handle, streamId, gainDb);
+    }
+  }
+
+  setMute(streamId: number, muted: boolean): void {
+    if (this.handle !== 0n) {
+      libhb.hbReceiverSetMute(this.handle, streamId, muted);
+    }
+  }
+
+  /** Idempotent: the native stop path flushes `bye` and joins its threads. */
+  stop(): void {
+    if (this.handle !== 0n) {
+      libhb.hbReceiverStop(this.handle);
+      this.handle = 0n;
+    }
+  }
+}
+
+export class SenderSession {
+  private handle: bigint = 0n;
+
+  private constructor(handle: bigint) {
+    this.handle = handle;
+  }
+
+  /** `peer` is "ip" or "ip:port"; empty group = default group. */
+  static start(peer: string, name: string, group: string, password: string): SenderSession {
+    const handle = libhb.hbSenderStart(peer, name, group, password);
+    if (handle === 0n) {
+      throw new Error(failText());
+    }
+    return new SenderSession(handle);
+  }
+
+  snapshot(): SenderState {
+    if (this.handle === 0n) {
+      return EMPTY_SENDER;
+    }
+    return parseJson<SenderState>(libhb.hbSenderSnapshot(this.handle), EMPTY_SENDER);
+  }
+
+  /** Take the PCM ring producer: the capture host owns it until `detachFeed`. */
+  attachFeed(): bigint {
+    return this.handle === 0n ? 0n : libhb.hbAttachFeed();
+  }
+
+  stop(): void {
+    if (this.handle !== 0n) {
+      libhb.hbSenderStop(this.handle);
+      this.handle = 0n;
+    }
+  }
+}
+
+export class DiscoverySession {
+  private handle: bigint = 0n;
+
+  private constructor(handle: bigint) {
+    this.handle = handle;
+  }
+
+  /** Browse only `group`'s receivers (empty = default group). */
+  static start(group: string): DiscoverySession {
+    const handle = libhb.hbDiscoveryStart(group);
+    if (handle === 0n) {
+      throw new Error(failText());
+    }
+    return new DiscoverySession(handle);
+  }
+
+  snapshot(): DiscoveredReceiver[] {
+    if (this.handle === 0n) {
+      return [];
+    }
+    return parseJson<DiscoveredReceiver[]>(libhb.hbDiscoverySnapshot(this.handle), []);
+  }
+
+  stop(): void {
+    if (this.handle !== 0n) {
+      libhb.hbDiscoveryStop(this.handle);
+      this.handle = 0n;
+    }
+  }
+}
+
+/** Multi-line diagnostics for the settings page. */
+export function diagnostics(): string {
+  return libhb.hbDiagnostics();
+}
+
+/** Push one interleaved-stereo f32 chunk into the sender's ring. */
+export function pushPcm(feed: bigint, samples: Float32Array, frames: number, tsNs: number): boolean {
+  if (feed === 0n) {
+    return false;
+  }
+  return libhb.hbPushPcm(feed, samples.buffer as ArrayBuffer, frames, tsNs);
+}
+
+export function detachFeed(feed: bigint): void {
+  if (feed !== 0n) {
+    libhb.hbDetachFeed(feed);
+  }
+}
+
+/** Whether a sender session is live (capture coordinator polls this). */
+export function senderActive(): boolean {
+  return libhb.hbSenderActive();
+}
+
+/** Ask the native side to run the full stop path (bye flushed). */
+export function requestStopSession(): void {
+  libhb.hbRequestStopSession();
+}

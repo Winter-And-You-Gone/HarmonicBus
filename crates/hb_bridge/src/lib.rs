@@ -30,6 +30,13 @@ pub mod api;
 mod frb_generated;
 pub(crate) mod session;
 
+// HarmonyOS (ArkTS) C ABI: the Flutter build talks through frb_generated,
+// the HarmonyOS build has no Dart runtime and uses this flat C surface
+// instead. Compiled only for OHOS targets so it never widens the desktop
+// cdylib's export surface.
+#[cfg(target_env = "ohos")]
+pub mod ohos_api;
+
 // The codegen emits `use crate::*;` in frb_generated.rs and resolves the
 // opaque inner types by bare name; keep them reachable at the crate root.
 pub(crate) use session::{DiscoveryCore, ReceiverCore, SenderCore};

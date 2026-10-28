@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.2.0",
+  "description": "HarmonicBus HarmonyOS entry module",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "libhb.so": "file:./src/main/cpp/types/libhb"
+  }
+}

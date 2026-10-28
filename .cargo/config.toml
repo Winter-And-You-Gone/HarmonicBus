@@ -1,0 +1,26 @@
+# HarmonyOS (OpenHarmony / HarmonyOS NEXT) cross-compilation.
+#
+# Toolchain: DevEco Studio's bundled OHOS SDK native toolchain
+#   F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native
+#
+# The `aarch64-unknown-linux-ohos-clang` wrappers in that directory are POSIX
+# shell scripts (they only run on the Linux/macOS DevEco toolchain), so on
+# Windows we drive the real `clang.exe` with the target triple and sysroot
+# passed explicitly — same flags the wrapper would add.
+#
+# Build:  cargo build --release -p hb_bridge --target aarch64-unknown-linux-ohos
+# Output: target/aarch64-unknown-linux-ohos/release/libhb_bridge.so
+
+[target.aarch64-unknown-linux-ohos]
+linker = "F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=aarch64-unknown-linux-ohos",
+  "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
+]
+
+[target.armv7-unknown-linux-ohos]
+linker = "F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=arm-linux-ohos",
+  "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
+]

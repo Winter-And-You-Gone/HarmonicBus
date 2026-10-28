@@ -42,13 +42,14 @@ pub(crate) enum CaptureMode {
     /// WASAPI loopback capture of a render device (production Windows path).
     /// `None` inside means the default render device; `Some(name)` matches a
     /// friendly name from `hb_audio_win::list_capture_devices`.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_env = "ohos")))]
     Device { device: Option<String> },
     /// No capture inside this crate: PCM arrives via the feed ring — tests
-    /// (any platform) and the Android production path, where the Kotlin
-    /// capture host feeds PCM through the JNI seam
-    /// (`session::android_feed`, docs/ffi.md「Android JNI」).
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// (any platform) and the mobile production paths, where the platform
+    /// capture host feeds PCM through a native seam
+    /// (`session::android_feed` for Android's JNI host, docs/ffi.md
+    /// 「Android JNI」; `session::ohos_feed` for HarmonyOS' NAPI host).
+    #[cfg_attr(not(any(target_os = "android", target_env = "ohos")), allow(dead_code))]
     None,
 }
 
@@ -142,7 +143,7 @@ impl SenderCore {
         // mode parks it behind the feed mutex for non-RT injection.
         let (feed, capture) = match &opts.capture {
             CaptureMode::None => (Some(ring_tx), None),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_env = "ohos")))]
             CaptureMode::Device { device } => {
                 let mut tx = ring_tx;
                 let capture =
@@ -326,7 +327,7 @@ impl SenderCore {
     /// dropped (and counted) when the ring is full; no-op after stop.
     /// Production user is the Android JNI seam; dead on other non-test
     /// targets.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_env = "ohos")), allow(dead_code))]
     pub(crate) fn feed_handle(&self) -> Arc<Mutex<Option<PcmRingTx>>> {
         Arc::clone(&self.feed)
     }
@@ -339,6 +340,8 @@ impl SenderCore {
         // land here and the seam never outlives the session).
         #[cfg(target_os = "android")]
         super::android_feed::unregister_if(self);
+        #[cfg(target_env = "ohos")]
+        super::ohos_feed::unregister_if(self);
         unregister_current_if(self);
         self.client.disconnect("user exit");
         self.stop.store(true, Ordering::SeqCst);

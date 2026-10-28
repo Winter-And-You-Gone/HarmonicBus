@@ -1,0 +1,6 @@
+{
+  "name": "libhb.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "HarmonicBus native core (hb_bridge) NAPI bindings"
+}

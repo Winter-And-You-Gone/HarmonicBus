@@ -25,6 +25,15 @@ rtrb = "0.3"
 # Android-only: JNI exports for the Kotlin capture host (platform-supplied
 # PCM seam, docs/ffi.md「Android JNI」) and the Oboe playback backend
 # (receiver mixer). Not compiled on any other target.
+# HarmonyOS: OHAudio playback backend for the receiver mixer. The sender's
+# capture runs in ArkTS (AVScreenCapture) and feeds PCM through the NAPI seam,
+# so this crate only supplies output.
+[target.'cfg(target_env = "ohos")'.dependencies]
+hb_audio_ohos = { path = "../hb_audio_ohos" }
+# The OHOS C ABI emits JSON snapshots for ArkTS (already in the graph via
+# hb_net, this only makes the dependency explicit for this crate).
+serde_json = { workspace = true }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 # Sender thread priority (THREAD_PRIORITY_AUDIO) so video decoding cannot

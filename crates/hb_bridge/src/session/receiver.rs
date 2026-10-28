@@ -24,7 +24,9 @@ use anyhow::Context;
 // Platform playback backend (cfg-gated; the Windows path is unchanged).
 #[cfg(target_os = "android")]
 use hb_audio_android::OutputHandle as PlatformOutputHandle;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_env = "ohos")]
+use hb_audio_ohos::OutputHandle as PlatformOutputHandle;
+#[cfg(not(any(target_os = "android", target_env = "ohos")))]
 use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
@@ -532,7 +534,9 @@ fn start_playback(
             // each period and `mix_into` fills it on the RT callback thread.
             #[cfg(target_os = "android")]
             let opened = hb_audio_android::open_default_output(move |out| rt.mix_into(out));
-            #[cfg(not(target_os = "android"))]
+            #[cfg(target_env = "ohos")]
+            let opened = hb_audio_ohos::open_default_output(move |out| rt.mix_into(out));
+            #[cfg(not(any(target_os = "android", target_env = "ohos")))]
             let opened = hb_audio_win::open_default_output(move |out| rt.mix_into(out));
             let output = opened
                 .map_err(anyhow::Error::from)

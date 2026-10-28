@@ -1,0 +1,7 @@
+# Local DevEco state (SDK paths, per-machine signing).
+local.properties
+.hvigor/
+build/
+.cxx/
+oh_modules/
+entry/libs/arm64-v8a/libhb_bridge.so

@@ -1,0 +1,13 @@
+{
+  "name": "harmonicbus",
+  "version": "1.2.0",
+  "modelVersion": "6.0.0",
+  "description": "HarmonicBus LAN audio aggregation",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.21"
+  }
+}

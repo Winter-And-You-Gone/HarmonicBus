@@ -20,6 +20,11 @@ pub(crate) mod android_feed;
 #[cfg(target_os = "android")]
 pub(crate) mod receiver_android;
 
+// HarmonyOS platform-supplied PCM seam: NAPI-side C exports + live-session
+// registry (docs/ffi.md「HarmonyOS NAPI」; only the OHOS cdylib carries it).
+#[cfg(target_env = "ohos")]
+pub(crate) mod ohos_feed;
+
 #[cfg(test)]
 mod loopback;
 

@@ -1,0 +1,451 @@
+//! C ABI for the HarmonyOS (ArkTS) app (`cfg(target_env = "ohos")` only).
+//!
+//! The Flutter build talks to `hb_bridge` through flutter_rust_bridge; the
+//! HarmonyOS build has no Dart runtime, so it uses this flat C surface
+//! instead. It is deliberately **json-in / json-out** for anything structured
+//! (snapshots, discovery lists, diagnostics): the ArkTS side already has a
+//! JSON parser, and a flat ABI keeps the NAPI shim tiny and stable.
+//!
+//! Iron rule (docs/architecture.md) still holds: **audio never crosses this
+//! boundary.** PCM enters through [`crate::session::ohos_feed`]'s ring and
+//! leaves through the OHAudio renderer inside this library; the C functions
+//! here are control/statistics only (1 Hz snapshots, UI actions).
+//!
+//! Ownership: every `*mut c_char` returned here is owned by the caller and
+//! must be released with [`hb_free_string`]. Session handles are opaque
+//! pointers from `hb_receiver_start` / `hb_sender_start`; the matching
+//! `*_stop` releases them (idempotent on null).
+
+use std::ffi::{CStr, CString, c_char};
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
+
+use crate::session;
+
+fn into_c_string(s: String) -> *mut c_char {
+    // Interior NULs cannot appear in our JSON (serde escapes them) or in the
+    // diagnostics text; a CString failure would only come from a bug here.
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => CString::new("{\"error\":\"interior nul\"}")
+            .expect("literal has no nul")
+            .into_raw(),
+    }
+}
+
+unsafe fn str_arg<'a>(p: *const c_char) -> &'a str {
+    if p.is_null() {
+        return "";
+    }
+    // SAFETY: callers pass NUL-terminated UTF-8 (ArkTS strings via NAPI).
+    unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("")
+}
+
+/// Release a string returned by any `hb_*` function in this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_free_string(s: *mut c_char) {
+    if s.is_null() {
+        return;
+    }
+    // SAFETY: produced by `CString::into_raw` in this module, freed once.
+    drop(unsafe { CString::from_raw(s) });
+}
+
+// ---------------------------------------------------------------------------
+// Receiver
+// ---------------------------------------------------------------------------
+
+/// Start a receiver. `jitter_ms` <= 0 selects the Wi-Fi 40 ms target.
+/// `group` / `password` may be empty (default group / no password).
+/// Returns a session handle, or null on failure (see [`hb_last_error`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_start(
+    name: *const c_char,
+    jitter_ms: f32,
+    group: *const c_char,
+    password: *const c_char,
+) -> *mut c_char {
+    clear_last_error();
+    let name = unsafe { str_arg(name) }.to_owned();
+    let group = unsafe { str_arg(group) }.to_owned();
+    let password = unsafe { str_arg(password) }.to_owned();
+    let jitter = if jitter_ms > 0.0 {
+        jitter_ms
+    } else {
+        hb_core::types::WIFI_TARGET_MS
+    };
+    match session::ReceiverCore::start(session::ReceiverOptions::production(
+        name, jitter, group, password,
+    )) {
+        Ok(core) => {
+            let core = Arc::new(core);
+            session::receiver::register_current(&core);
+            Arc::into_raw(core) as *mut c_char
+        }
+        Err(e) => {
+            set_last_error(format!("{e:#}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Stop and release a receiver handle. Null and repeated calls are no-ops.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_stop(handle: *mut c_char) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: the handle came from `Arc::into_raw` in `hb_receiver_start`;
+    // stop is called exactly once per handle by the ArkTS owner.
+    let core = unsafe { Arc::from_raw(handle as *const session::ReceiverCore) };
+    core.stop();
+    drop(core);
+}
+
+/// One JSON snapshot (same fields as the Dart `ReceiverSnapshot`):
+/// `{"running":bool,"sources":[…],"maxArrivalGapMs":f32,"avgArrivalGapMs":f32}`.
+/// Owner must call [`hb_free_string`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_snapshot(handle: *mut c_char) -> *mut c_char {
+    let Some(core) = (unsafe { core_ref(handle) }) else {
+        return into_c_string("{\"running\":false,\"sources\":[]}".to_owned());
+    };
+    let shared = core.shared();
+    let running = shared.running.load(std::sync::atomic::Ordering::SeqCst);
+    let sources = shared.sources.lock().unwrap();
+    let items: Vec<String> = sources.iter().map(source_json).collect();
+    drop(sources);
+    let json = format!(
+        "{{\"running\":{},\"sources\":[{}],\"maxArrivalGapMs\":{:.3},\"avgArrivalGapMs\":{:.3}}}",
+        running,
+        items.join(","),
+        shared
+            .max_arrival_gap_us
+            .load(std::sync::atomic::Ordering::Relaxed) as f32
+            / 1000.0,
+        shared
+            .avg_arrival_gap_us
+            .load(std::sync::atomic::Ordering::Relaxed) as f32
+            / 1000.0,
+    );
+    into_c_string(json)
+}
+
+/// Set one source's gain in dB (unknown ids are ignored).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_set_gain(handle: *mut c_char, stream_id: u32, gain_db: f32) {
+    if let Some(core) = unsafe { core_ref(handle) } {
+        core.set_source_gain(stream_id, gain_db);
+    }
+}
+
+/// Mute/unmute one source (unknown ids are ignored).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_set_mute(handle: *mut c_char, stream_id: u32, muted: i32) {
+    if let Some(core) = unsafe { core_ref(handle) } {
+        core.set_source_mute(stream_id, muted != 0);
+    }
+}
+
+unsafe fn core_ref<'a>(handle: *mut c_char) -> Option<&'a session::ReceiverCore> {
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: valid while the caller holds the handle (owner: ArkTS page).
+    Some(unsafe { &*(handle as *const session::ReceiverCore) })
+}
+
+fn source_json(s: &hb_core::types::SourceStats) -> String {
+    format!(
+        "{{\"streamId\":{},\"name\":{},\"gainDb\":{:.3},\"muted\":{},\"levelDbfs\":{:.3},\"bufferedMs\":{:.3},\"jitterMs\":{:.3},\"rttMs\":{:.3},\"lossPct\":{:.4},\"underruns\":{},\"overruns\":{},\"driftPpm\":{:.2}}}",
+        s.stream_id,
+        serde_json::to_string(&s.name).unwrap_or_else(|_| "\"\"".to_owned()),
+        s.gain_db,
+        s.muted,
+        s.level_dbfs,
+        s.buffered_ms,
+        s.jitter_ms,
+        s.rtt_ms,
+        s.loss_pct,
+        s.underruns,
+        s.overruns,
+        s.drift_ppm
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Sender
+// ---------------------------------------------------------------------------
+
+/// Start a sender toward `peer` ("ip" or "ip:port"). PCM comes from the ArkTS
+/// capture host through [`crate::session::ohos_feed`]; this returns a handle
+/// or null (see [`hb_last_error`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_sender_start(
+    peer: *const c_char,
+    name: *const c_char,
+    group: *const c_char,
+    password: *const c_char,
+) -> *mut c_char {
+    clear_last_error();
+    let peer_text = unsafe { str_arg(peer) };
+    let addr = match resolve_peer(peer_text) {
+        Ok(a) => a,
+        Err(e) => {
+            set_last_error(e);
+            return std::ptr::null_mut();
+        }
+    };
+    let name = unsafe { str_arg(name) }.to_owned();
+    let group = unsafe { str_arg(group) }.to_owned();
+    let password = unsafe { str_arg(password) }.to_owned();
+    match session::SenderCore::start(session::SenderOptions {
+        peer_ctrl: addr,
+        name,
+        group,
+        password,
+        capture: session::CaptureMode::None,
+    }) {
+        Ok(core) => {
+            let core = Arc::new(core);
+            session::sender::register_current(&core);
+            session::ohos_feed::register(&core);
+            Arc::into_raw(core) as *mut c_char
+        }
+        Err(e) => {
+            set_last_error(format!("{e:#}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Stop and release a sender handle (idempotent on null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_sender_stop(handle: *mut c_char) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: from `Arc::into_raw` in `hb_sender_start`, stopped once.
+    let core = unsafe { Arc::from_raw(handle as *const session::SenderCore) };
+    core.stop();
+    drop(core);
+}
+
+/// One JSON snapshot: `{"running","sessionId","connected","rttMs",
+/// "sentPackets","levelDbfs","lastError"}`. Owner frees the string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_sender_snapshot(handle: *mut c_char) -> *mut c_char {
+    let Some(core) = (unsafe { sender_ref(handle) }) else {
+        return into_c_string(
+            "{\"running\":false,\"sessionId\":0,\"connected\":false,\"rttMs\":0,\"sentPackets\":0,\"levelDbfs\":-60,\"lastError\":null}"
+                .to_owned(),
+        );
+    };
+    let s = core.shared();
+    let err = s.last_error.lock().unwrap().clone();
+    let json = format!(
+        "{{\"running\":{},\"sessionId\":{},\"connected\":{},\"rttMs\":{:.3},\"sentPackets\":{},\"levelDbfs\":{:.3},\"lastError\":{}}}",
+        s.running.load(std::sync::atomic::Ordering::SeqCst),
+        s.session_id.load(std::sync::atomic::Ordering::SeqCst),
+        s.connected.load(std::sync::atomic::Ordering::SeqCst),
+        f32::from_bits(s.rtt_bits.load(std::sync::atomic::Ordering::Relaxed)),
+        s.sent_packets.load(std::sync::atomic::Ordering::Relaxed),
+        f32::from_bits(s.level_dbfs_bits.load(std::sync::atomic::Ordering::Relaxed)),
+        serde_json::to_string(&err).unwrap_or_else(|_| "null".to_owned()),
+    );
+    into_c_string(json)
+}
+
+unsafe fn sender_ref<'a>(handle: *mut c_char) -> Option<&'a session::SenderCore> {
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: valid while the caller holds the handle (owner: ArkTS page).
+    Some(unsafe { &*(handle as *const session::SenderCore) })
+}
+
+fn resolve_peer(text: &str) -> Result<SocketAddr, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("peer address is empty".to_owned());
+    }
+    if let Ok(ip) = text.parse::<std::net::IpAddr>() {
+        return Ok(SocketAddr::new(ip, hb_net::CTRL_PORT));
+    }
+    text.to_socket_addrs()
+        .map_err(|e| format!("resolve {text}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("peer {text} did not resolve"))
+}
+
+// ---------------------------------------------------------------------------
+// Discovery
+// ---------------------------------------------------------------------------
+
+/// A discovery browse session (opaque). Created by `hb_discovery_start`.
+pub struct OhosDiscovery {
+    core: Arc<session::DiscoveryCore>,
+}
+
+/// Start browsing `group`'s receivers (empty = default group). Null on error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_discovery_start(group: *const c_char) -> *mut OhosDiscovery {
+    clear_last_error();
+    let group = unsafe { str_arg(group) }.to_owned();
+    match session::DiscoveryCore::start(group) {
+        Ok(core) => Box::into_raw(Box::new(OhosDiscovery { core })),
+        Err(e) => {
+            set_last_error(format!("{e:#}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Stop browsing and release the session (idempotent on null).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_discovery_stop(session: *mut OhosDiscovery) {
+    if session.is_null() {
+        return;
+    }
+    // SAFETY: from `Box::into_raw` in `hb_discovery_start`, stopped once.
+    let s = unsafe { Box::from_raw(session) };
+    s.core.stop();
+    drop(s);
+}
+
+/// Current receiver list as JSON:
+/// `[{"instance","name","host","port","address"}, …]`. Poll at ~500 ms.
+/// Owner frees the string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_discovery_snapshot(session: *mut OhosDiscovery) -> *mut c_char {
+    let Some(s) = (unsafe { discovery_ref(session) }) else {
+        return into_c_string("[]".to_owned());
+    };
+    s.core.poll();
+    let list: Vec<String> = s
+        .core
+        .snapshot()
+        .into_iter()
+        .map(|ep| {
+            let host = ep.addr.ip().to_string();
+            format!(
+                "{{\"instance\":{},\"name\":{},\"host\":{},\"port\":{},\"address\":{}}}",
+                serde_json::to_string(&ep.instance).unwrap_or_else(|_| "\"\"".into()),
+                serde_json::to_string(&ep.name).unwrap_or_else(|_| "\"\"".into()),
+                serde_json::to_string(&host).unwrap_or_else(|_| "\"\"".into()),
+                ep.addr.port(),
+                serde_json::to_string(&ep.addr.to_string()).unwrap_or_else(|_| "\"\"".into()),
+            )
+        })
+        .collect();
+    into_c_string(format!("[{}]", list.join(",")))
+}
+
+unsafe fn discovery_ref<'a>(session: *mut OhosDiscovery) -> Option<&'a OhosDiscovery> {
+    if session.is_null() {
+        return None;
+    }
+    // SAFETY: valid while the caller holds the handle.
+    Some(unsafe { &*session })
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics
+// ---------------------------------------------------------------------------
+
+/// Multi-line diagnostics text (local IPs, sessions, discovery health).
+/// Owner frees the string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_diagnostics() -> *mut c_char {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "HarmonicBus {} (harmonyos)\n",
+        env!("CARGO_PKG_VERSION")
+    ));
+    out.push_str("local ipv4:\n");
+    for (ip, iface) in hb_net::local_ipv4_interfaces() {
+        out.push_str(&format!("  {ip} ({iface})\n"));
+    }
+    out.push_str(&session::receiver::diagnostics_line());
+    out.push('\n');
+    out.push_str(&session::sender::diagnostics_line());
+    out.push('\n');
+    out.push_str(&session::discovery::status_text());
+    into_c_string(out)
+}
+
+// ---------------------------------------------------------------------------
+// Last error (thread-local, for the failed start call that just returned null)
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static LAST_ERROR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn set_last_error(e: String) {
+    LAST_ERROR.with(|slot| *slot.borrow_mut() = Some(e));
+}
+
+fn clear_last_error() {
+    LAST_ERROR.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Last start failure text, or an empty string. Owner frees the string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_last_error() -> *mut c_char {
+    let text = LAST_ERROR
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_default();
+    into_c_string(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_peer_accepts_bare_ip_and_host_port() {
+        let a = resolve_peer("192.168.1.5").unwrap();
+        assert_eq!(a.port(), hb_net::CTRL_PORT);
+        let a = resolve_peer("127.0.0.1:47000").unwrap();
+        assert_eq!(a.port(), 47000);
+        assert!(resolve_peer("").is_err());
+        assert!(resolve_peer("   ").is_err());
+    }
+
+    #[test]
+    fn last_error_roundtrip() {
+        clear_last_error();
+        assert_eq!(LAST_ERROR.with(|s| s.borrow().clone()), None);
+        set_last_error("boom".to_owned());
+        assert_eq!(
+            LAST_ERROR.with(|s| s.borrow().clone()).as_deref(),
+            Some("boom")
+        );
+        clear_last_error();
+    }
+
+    /// Snapshot JSON must stay parseable for the ArkTS side (no trailing
+    /// commas, escaped quotes in names).
+    #[test]
+    fn source_json_escapes_names() {
+        let stats = hb_core::types::SourceStats {
+            stream_id: 3,
+            name: "a\"b\\c".into(),
+            gain_db: 0.0,
+            muted: false,
+            level_dbfs: -60.0,
+            buffered_ms: 0.0,
+            jitter_ms: 0.0,
+            rtt_ms: 0.0,
+            loss_pct: 0.0,
+            underruns: 0,
+            overruns: 0,
+            drift_ppm: 0.0,
+        };
+        let json = source_json(&stats);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["streamId"], 3);
+        assert_eq!(parsed["name"], "a\"b\\c");
+    }
+}

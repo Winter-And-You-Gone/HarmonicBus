@@ -47,12 +47,12 @@ impl SenderSession {
             .ok_or_else(|| anyhow!("peer address {peer} did not resolve"))?;
         // Android has no WASAPI: run the network/engine side only and let
         // the Kotlin capture host supply PCM through the JNI seam.
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_env = "ohos"))]
         let capture = {
             let _ = &device;
             session::CaptureMode::None
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
         let capture = session::CaptureMode::Device { device };
         let core = Arc::new(session::SenderCore::start(session::SenderOptions {
             peer_ctrl,
@@ -63,6 +63,8 @@ impl SenderSession {
         })?);
         #[cfg(target_os = "android")]
         session::android_feed::register(&core);
+        #[cfg(target_env = "ohos")]
+        session::ohos_feed::register(&core);
         // Diagnostics panel: process-wide current sender (Weak).
         session::sender::register_current(&core);
         Ok(Self(RustAutoOpaque::new(core)))

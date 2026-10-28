@@ -1,0 +1,93 @@
+<#
+.SYNOPSIS
+    Builds the HarmonyOS (HarmonyOS NEXT) HAP for HarmonicBus.
+
+.DESCRIPTION
+    Two stages:
+      1. cargo build the OHOS cross target → libhb_bridge.so
+         (OHAudio playback + flat C ABI for ArkTS, crates/hb_bridge/src/ohos_api.rs)
+      2. hvigor assembleHap → entry-default-unsigned.hap
+         (NAPI shim + AVScreenCapture host in entry/src/main/cpp)
+
+    Requires the DevEco command line tools (auto-detected under F:\HarmonyOS,
+    override with -HarmonyRoot).
+
+.PARAMETER HarmonyRoot
+    Root that contains command-line-tools/ and DevEco Studio/. Default F:\HarmonyOS.
+
+.PARAMETER Release
+    Build the Rust core with optimisations (default) instead of debug.
+
+.PARAMETER SkipRust
+    Reuse an existing libhb_bridge.so (faster when only ArkTS changed).
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ohos.ps1
+#>
+[CmdletBinding()]
+param(
+    [string]$HarmonyRoot = 'F:\HarmonyOS',
+    [switch]$Release = $true,
+    [switch]$SkipRust
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$HarmonyDir = Join-Path $RepoRoot 'harmonyos'
+$CliDir = Join-Path $HarmonyRoot 'command-line-tools'
+$SdkDir = Join-Path $CliDir 'sdk'
+$NativeDir = Join-Path $SdkDir 'default\openharmony\native'
+$LibDir = Join-Path $HarmonyDir 'entry\libs\arm64-v8a'
+$Target = 'aarch64-unknown-linux-ohos'
+
+function Write-Step([string]$Text) {
+    Write-Host "`n=== $Text ===" -ForegroundColor Cyan
+}
+
+if (-not (Test-Path $CliDir)) {
+    throw "DevEco command-line-tools not found at $CliDir (pass -HarmonyRoot)"
+}
+
+if (-not $SkipRust) {
+    Write-Step "Cross-compiling Rust core ($Target)"
+    $env:RUSTUP_HOME = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { 'X:\rustup' }
+    $env:CARGO_HOME = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { 'X:\cargo' }
+    $env:PATH = "$env:CARGO_HOME\bin;$env:PATH"
+    Push-Location $RepoRoot
+    try {
+        $cargoArgs = @('build', '-p', 'hb_bridge', '--target', $Target)
+        if ($Release) { $cargoArgs += '--release' }
+        & cargo @cargoArgs
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+    } finally {
+        Pop-Location
+    }
+}
+
+$profile = if ($Release) { 'release' } else { 'debug' }
+$built = Join-Path $RepoRoot "target\$Target\$profile\libhb_bridge.so"
+if (-not (Test-Path $built)) {
+    throw "missing $built — run without -SkipRust"
+}
+New-Item -ItemType Directory -Force -Path $LibDir | Out-Null
+Copy-Item $built (Join-Path $LibDir 'libhb_bridge.so') -Force
+Write-Host "staged $(Join-Path $LibDir 'libhb_bridge.so')"
+
+Write-Step 'Building HAP (hvigor)'
+$env:DEVECO_SDK_HOME = $SdkDir
+$env:PATH = "$CliDir\bin;$CliDir\tool\node;$env:PATH"
+Push-Location $HarmonyDir
+try {
+    $hvigor = Join-Path $CliDir 'bin\hvigorw.bat'
+    & $hvigor --mode module -p product=default -p module=entry@default assembleHap --no-daemon
+    if ($LASTEXITCODE -ne 0) { throw "hvigor failed ($LASTEXITCODE)" }
+} finally {
+    Pop-Location
+}
+
+$hap = Join-Path $HarmonyDir 'entry\build\default\outputs\default\entry-default-unsigned.hap'
+if (-not (Test-Path $hap)) { throw "HAP not produced at $hap" }
+Write-Host "`nHAP: $hap" -ForegroundColor Green
+Write-Host 'Signing: import a signing profile in DevEco Studio (Project Structure → Signing Configs) before installing on a device.'
