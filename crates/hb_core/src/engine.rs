@@ -104,6 +104,9 @@ const BURST_MARGIN_MS: f32 = 40.0;
 /// 增益一阶平滑（每帧系数 @48k，时间常数 ~10ms），防调增益爆音。
 const GAIN_SMOOTH: f32 = 0.002;
 const GAIN_MIN_DB: f32 = -120.0;
+/// 电平 EWMA 的下限：低于 10^(-120/10) 视为静音（与 GAIN_MIN_DB 同口径）。
+/// 没有它，静音期 EWMA 会衰减到 f64 次正规数，dBFS 变成 -3000 量级。
+const LEVEL_FLOOR_POWER: f64 = 1.0e-12;
 const GAIN_MAX_DB: f32 = 40.0;
 const TARGET_MIN_MS: f32 = 2.0;
 const TARGET_MAX_MS: f32 = 250.0;
@@ -580,6 +583,12 @@ impl ReceiverRt {
                     s.sq_seen = true;
                     mean_sq
                 };
+                // 静音期 EWMA 会持续指数衰减，若不加下限会滑进 f64 次正规数，
+                // dBFS 就出现 -3230 这种不可能的值（现场日志）。钳在
+                // LEVEL_FLOOR_POWER（≈-120dBFS）以下即视为静音。
+                if s.sq_ewma < LEVEL_FLOOR_POWER {
+                    s.sq_ewma = 0.0;
+                }
             }
             let dbfs = if s.sq_seen && s.sq_ewma > 0.0 {
                 (10.0 * s.sq_ewma.log10()) as f32
@@ -1021,6 +1030,10 @@ impl SenderEngine {
                 self.sq_seen = true;
                 mean_sq
             };
+            // 同接收端：静音期不让 EWMA 滑进次正规数（dBFS 会变成 -3000）。
+            if self.sq_ewma < LEVEL_FLOOR_POWER {
+                self.sq_ewma = 0.0;
+            }
         }
         packets
     }
@@ -1949,6 +1962,39 @@ mod tests {
             "电平表应≈-6dBFS，实际 {}",
             st.level_dbfs
         );
+    }
+
+    #[test]
+    fn receiver_level_never_reports_impossible_dbfs() {
+        // 现场日志（2026-10-28）：静音期电平 EWMA 衰减进 f64 次正规数，
+        // 上报 -3230 dBFS。dBFS 下限必须是 -120，任何时刻都不得更低。
+        let mut sim = Sim::new(40.0);
+        // 先有声音，再长时间静音（全零 PCM），把 EWMA 压下去。
+        for seq in 0..40u32 {
+            sim.eng.on_udp_packet(&audio_pkt(
+                1,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.5; SAMPLES_PER_PKT],
+            ));
+            sim.mix();
+        }
+        for seq in 40..4000u32 {
+            sim.eng.on_udp_packet(&audio_pkt(
+                1,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.0; SAMPLES_PER_PKT],
+            ));
+            sim.mix();
+        }
+        let st = &sim.eng.stats()[0];
+        assert!(
+            st.level_dbfs >= -120.5,
+            "dBFS 不得低于 -120（静音下限），实际 {}",
+            st.level_dbfs
+        );
+        assert!(st.level_dbfs.is_finite(), "dBFS 必须是有限值");
     }
 
     // ---------- 纯逻辑单元 ----------
