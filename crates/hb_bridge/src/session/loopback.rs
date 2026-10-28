@@ -94,6 +94,8 @@ fn receiver_and_sender_sessions_interoperate_over_udp_loopback() {
     let rx = ReceiverCore::start(ReceiverOptions {
         name: RX_NAME.into(),
         jitter_target_ms: JITTER_MS,
+        group: String::new(),
+        password: String::new(),
         ctrl_bind: loopback(0), // ephemeral: never collides with a running host
         audio_bind: loopback(0),
         advertise: false,
@@ -107,6 +109,8 @@ fn receiver_and_sender_sessions_interoperate_over_udp_loopback() {
     let tx = SenderCore::start(SenderOptions {
         peer_ctrl: rx.ctrl_addr(),
         name: TX_NAME.into(),
+        group: String::new(),
+        password: String::new(),
         capture: CaptureMode::None,
     })
     .expect("sender session starts (no capture)");

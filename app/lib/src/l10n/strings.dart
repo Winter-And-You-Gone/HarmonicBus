@@ -39,6 +39,11 @@ class Strings {
     required this.discoveryRetry,
     required this.hostManual,
     required this.hostManualHint,
+    required this.group,
+    required this.defaultGroup,
+    required this.groupPassword,
+    required this.groupPasswordHint,
+    required this.groupHint,
     required this.startSending,
     required this.stopSending,
     required this.linkIdle,
@@ -159,6 +164,21 @@ class Strings {
   final String discoveryRetry;
   final String hostManual;
   final String hostManualHint;
+
+  /// 群组名标签（发送页与设置页）。
+  final String group;
+
+  /// 默认群组名的展示文本。
+  final String defaultGroup;
+
+  /// 群组口令标签。
+  final String groupPassword;
+
+  /// 群组口令输入提示。
+  final String groupPasswordHint;
+
+  /// 群组说明（设置页）。
+  final String groupHint;
   final String startSending;
   final String stopSending;
   final String linkIdle;
@@ -288,6 +308,11 @@ class Strings {
     discoveryRetry: '重新搜索',
     hostManual: '手动输入',
     hostManualHint: '接收端 IP，如 192.168.1.20',
+    group: '群组',
+    defaultGroup: '默认群组',
+    groupPassword: '群组口令',
+    groupPasswordHint: '群组未设口令时留空',
+    groupHint: '只有同群组的设备能互相发现和连接；不同群组的设备与链路完全隔离。设了口令的群组需要采集端填写相同口令才能加入。',
     startSending: '开始发送',
     stopSending: '停止发送',
     linkIdle: '未连接',
@@ -393,6 +418,11 @@ class Strings {
     discoveryRetry: 'Search again',
     hostManual: 'Enter manually',
     hostManualHint: 'Receiver IP, e.g. 192.168.1.20',
+    group: 'Group',
+    defaultGroup: 'Default group',
+    groupPassword: 'Group password',
+    groupPasswordHint: 'Leave empty if the group has no password',
+    groupHint: 'Only devices in the same group discover and connect to each other; other groups stay fully isolated. A password-protected group requires the sender to enter the same password.',
     startSending: 'Start sending',
     stopSending: 'Stop sending',
     linkIdle: 'Offline',

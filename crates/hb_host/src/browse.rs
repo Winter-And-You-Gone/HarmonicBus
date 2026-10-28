@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use hb_net::{BROADCAST_PORT, Discovery, DiscoveryEvent, MdnsDiscovery, probe};
+use hb_net::{BROADCAST_PORT, Discovery, DiscoveryEvent, MdnsDiscovery, optional_gid, probe};
 
 /// Poll cadence; mDNS events are asynchronous, 200 ms keeps the output live.
 const POLL: Duration = Duration::from_millis(200);
@@ -20,7 +20,9 @@ const BCAST_INTERVAL: Duration = Duration::from_secs(1);
 /// Reply-collection window of one broadcast probe.
 const BCAST_WINDOW: Duration = Duration::from_millis(300);
 
-pub fn run(seconds: u64) -> Result<(), String> {
+pub fn run(seconds: u64, group: &str) -> Result<(), String> {
+    let group = group.trim();
+    let want_gid = optional_gid(group);
     let disc = MdnsDiscovery::new().map_err(|e| format!("mDNS daemon: {e}"))?;
     disc.browse().map_err(|e| format!("browse: {e}"))?;
 
@@ -33,7 +35,8 @@ pub fn run(seconds: u64) -> Result<(), String> {
     }
 
     eprintln!(
-        "[browse] searching _harmonicbus._tcp + broadcast :{BROADCAST_PORT} for {seconds}s — Ctrl-C to stop"
+        "[browse] searching _harmonicbus._tcp + broadcast :{BROADCAST_PORT} (group: {}) for {seconds}s — Ctrl-C to stop",
+        if group.is_empty() { "default" } else { group }
     );
     let t0 = Instant::now();
     let deadline = t0 + Duration::from_secs(seconds);
@@ -45,13 +48,15 @@ pub fn run(seconds: u64) -> Result<(), String> {
         for ev in disc.poll() {
             let t = t0.elapsed().as_secs_f32();
             match ev {
-                DiscoveryEvent::Up(ep) => {
+                // 群组过滤：只看目标群组的接收端（其他群组对发送端不可见）。
+                DiscoveryEvent::Up(ep) if ep.gid == want_gid => {
                     ups += 1;
                     eprintln!(
                         "[browse] +{t:6.1}s  mDNS  UP   \"{}\" {} ({})",
                         ep.name, ep.addr, ep.instance
                     );
                 }
+                DiscoveryEvent::Up(_) => {}
                 DiscoveryEvent::Down { instance } => {
                     eprintln!("[browse] +{t:6.1}s  mDNS  DOWN {instance}");
                 }
@@ -60,7 +65,7 @@ pub fn run(seconds: u64) -> Result<(), String> {
         if last_probe.is_none_or(|t| t.elapsed() >= BCAST_INTERVAL) {
             last_probe = Some(Instant::now());
             let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
-            match probe(target, BCAST_WINDOW) {
+            match probe(target, BCAST_WINDOW, want_gid) {
                 Ok(endpoints) => {
                     let fresh: HashMap<SocketAddr, String> = endpoints
                         .into_iter()

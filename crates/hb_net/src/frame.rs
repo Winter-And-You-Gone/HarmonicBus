@@ -174,6 +174,7 @@ mod tests {
         let msg = ControlMsg::Hello {
             name: "desk-a".into(),
             proto: 1,
+            group: None,
         };
         let framed = frame_control_msg(&msg).unwrap();
         let json_len = serde_json::to_vec(&msg).unwrap().len();

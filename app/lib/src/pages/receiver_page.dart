@@ -114,6 +114,8 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
         await bridge.startReceiver(
           deviceName: settings.effectiveDeviceName,
           jitterTier: settings.jitterTier,
+          group: settings.effectiveGroupName,
+          password: settings.groupPassword,
         );
       }
     } on Object catch (error) {
@@ -165,6 +167,17 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                   '{ms}',
                   widget.snapshot.jitterTargetMs.toStringAsFixed(0),
                 ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              // 本接收端服务的群组：采集端必须属于同一群组才能入会。
+              Text(
+                '${s.group}: '
+                '${settings.effectiveGroupName.isEmpty ? s.defaultGroup : settings.effectiveGroupName}'
+                '${settings.groupPassword.isEmpty ? '' : ' · 🔒'}',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

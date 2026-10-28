@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
 import '../bridge/platform_channel.dart';
+import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../util/format.dart';
@@ -15,9 +16,14 @@ import '../widgets/hb_card.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/status_badge.dart';
 
+/// 手动输入目标主机的文本框（测试与 UI 定位用）。
+const manualHostFieldKey = Key('sender.manualHost');
+
+/// 群组口令文本框。
+const groupPasswordFieldKey = Key('sender.groupPassword');
+
 /// 采集端发送页：目标主机选择、连接状态、RTT / 已发包 / 电平。
-class SenderPage extends StatefulWidget {
-  const SenderPage({super.key});
+class SenderPage extends StatefulWidget {  const SenderPage({super.key});
 
   static const routeName = '/sender';
 
@@ -27,6 +33,7 @@ class SenderPage extends StatefulWidget {
 
 class _SenderPageState extends State<SenderPage> {
   late final HarmonicBusBridge _bridge;
+  late final SettingsController _settings;
   StreamSubscription<List<DiscoveredHost>>? _discoverySub;
 
   /// Android 采集状态（授权状态机 + AudioRecord 帧数），1s 轮询显示。
@@ -34,6 +41,10 @@ class _SenderPageState extends State<SenderPage> {
   String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
+
+  /// 手动输入的口令（群组口令；空 = 无）。与设置页共享同一个持久化值，
+  /// 这里只是页面内联编辑入口。
+  final _passwordCtrl = TextEditingController();
 
   /// 当前发现列表（全量快照）。
   List<DiscoveredHost> _hosts = const [];
@@ -53,12 +64,20 @@ class _SenderPageState extends State<SenderPage> {
   bool _restartingDiscovery = false;
   bool _busy = false;
 
+  /// 最近一次启动浏览时用的群组；设置页改了群组时据此重新浏览。
+  String _browsedGroup = '';
+
   @override
   void initState() {
     super.initState();
     _bridge = context.read<HarmonicBusBridge>();
+    _settings = context.read<SettingsController>();
+    _passwordCtrl.text = _settings.groupPassword;
+    // 群组变化（设置页编辑/切换）需要重新浏览：不同群组的接收端互不可见。
+    _settings.addListener(_onSettingsChanged);
     // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
+    _browsedGroup = _settings.effectiveGroupName;
     unawaited(_startDiscovery());
     // Android：采集授权/帧数状态轮询（"已连接但没声音"时直接看这里）。
     if (Platform.isAndroid) {
@@ -73,6 +92,7 @@ class _SenderPageState extends State<SenderPage> {
 
   @override
   void dispose() {
+    _settings.removeListener(_onSettingsChanged);
     _captureTimer?.cancel();
     _captureTimer = null;
     _discoverySub?.cancel();
@@ -80,12 +100,25 @@ class _SenderPageState extends State<SenderPage> {
     // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
     unawaited(_bridge.stopDiscovery());
     _manualCtrl.dispose();
+    _passwordCtrl.dispose();
     super.dispose();
+  }
+
+  /// 群组变了：已发现的列表属于旧群组，必须重新浏览。
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    if (_passwordCtrl.text != _settings.groupPassword) {
+      _passwordCtrl.text = _settings.groupPassword;
+    }
+    final group = _settings.effectiveGroupName;
+    if (group == _browsedGroup) return;
+    _browsedGroup = group;
+    unawaited(_restartDiscovery());
   }
 
   Future<void> _startDiscovery() async {
     try {
-      await _bridge.startDiscovery();
+      await _bridge.startDiscovery(group: _settings.effectiveGroupName);
     } on Object catch (error) {
       debugPrint('SenderPage: startDiscovery failed: $error');
       if (!mounted) return;
@@ -103,7 +136,7 @@ class _SenderPageState extends State<SenderPage> {
     });
     try {
       await _bridge.stopDiscovery();
-      await _bridge.startDiscovery();
+      await _bridge.startDiscovery(group: _settings.effectiveGroupName);
     } on Object catch (error) {
       debugPrint('SenderPage: restart discovery failed: $error');
       if (mounted) {
@@ -191,6 +224,8 @@ class _SenderPageState extends State<SenderPage> {
         await _bridge.startSender(
           host: host!,
           deviceName: settings.effectiveDeviceName,
+          group: settings.effectiveGroupName,
+          password: _passwordCtrl.text,
         );
       }
     } on Object catch (error) {
@@ -310,6 +345,23 @@ class _SenderPageState extends State<SenderPage> {
                           ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: Dimens.xs),
+                    // 群组：只列出同群组的接收端；改名即重新浏览。
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.groups_outlined,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${s.group}: ${_groupLabel(s)}',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: Dimens.xs),
                     if (_discoveryError)
                       Padding(
                         padding: const EdgeInsets.only(bottom: Dimens.sm),
@@ -386,6 +438,7 @@ class _SenderPageState extends State<SenderPage> {
                         child: SizedBox(
                           width: 280,
                           child: TextField(
+                            key: manualHostFieldKey,
                             controller: _manualCtrl,
                             enabled: !running,
                             keyboardType: TextInputType.url,
@@ -396,6 +449,25 @@ class _SenderPageState extends State<SenderPage> {
                           ),
                         ),
                       ),
+                    // 群组口令：接收端设了密码时填这里；口令只用于计算应答，
+                    // 不上网传输（docs/protocol.md §1「群组」）。
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(Dimens.xl, 0, 0, 0),
+                      child: SizedBox(
+                        width: 280,
+                        child: TextField(
+                          key: groupPasswordFieldKey,
+                          controller: _passwordCtrl,
+                          enabled: !running,
+                          obscureText: true,
+                          decoration: InputDecoration(
+                            labelText: s.groupPassword,
+                            hintText: s.groupPasswordHint,
+                          ),
+                          onChanged: _settings.setGroupPassword,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -452,6 +524,12 @@ class _SenderPageState extends State<SenderPage> {
     SenderLinkState.reconnecting => BadgeTone.warn,
     SenderLinkState.idle => BadgeTone.neutral,
   };
+
+  /// 群组展示名：空群组 = 默认群组。
+  String _groupLabel(Strings s) {
+    final group = _settings.effectiveGroupName;
+    return group.isEmpty ? s.defaultGroup : group;
+  }
 }
 
 class _HostTile extends StatelessWidget {

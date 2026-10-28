@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `fmt`, `from`
 
-/// One receiver found by mDNS, shaped for the UI.
+/// One receiver found by discovery, shaped for the UI.
 class DiscoveredReceiver {
   /// mDNS instance name (stable identity while the receiver is up).
   final String instance;
@@ -68,11 +68,12 @@ class DiscoverySession {
   Stream<List<DiscoveredReceiver>> snapshotStream() => RustLib.instance.api
       .crateApiDiscoveryDiscoverySessionSnapshotStream(that: this);
 
-  /// Open the mDNS daemon and start browsing. Fails only when the daemon or
-  /// browse setup fails (e.g. no network stack); no receivers found is an
-  /// empty stream, not an error.
-  static Future<DiscoverySession> start() =>
-      RustLib.instance.api.crateApiDiscoveryDiscoverySessionStart();
+  /// Open the mDNS daemon and start browsing for `group`'s receivers
+  /// (`""` = 默认群组). Fails only when the daemon or browse setup fails
+  /// (e.g. no network stack); no receivers found is an empty stream, not
+  /// an error.
+  static Future<DiscoverySession> start({required String group}) =>
+      RustLib.instance.api.crateApiDiscoveryDiscoverySessionStart(group: group);
 
   /// Stop browsing and end the stream. Idempotent.
   Future<void> stop() =>

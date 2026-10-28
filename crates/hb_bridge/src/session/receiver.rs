@@ -70,6 +70,10 @@ pub(crate) struct ReceiverOptions {
     pub name: String,
     /// Jitter buffer target watermark in ms (engine clamps to 2..=250).
     pub jitter_target_ms: f32,
+    /// Group this receiver serves (docs/protocol.md §1「群组」).
+    pub group: String,
+    /// Group password; empty = open group.
+    pub password: String,
     /// TCP control bind address (production: `0.0.0.0:46000`).
     pub ctrl_bind: SocketAddr,
     /// UDP audio bind address (production: `0.0.0.0:46001`).
@@ -80,10 +84,17 @@ pub(crate) struct ReceiverOptions {
 }
 
 impl ReceiverOptions {
-    pub(crate) fn production(name: String, jitter_target_ms: f32) -> Self {
+    pub(crate) fn production(
+        name: String,
+        jitter_target_ms: f32,
+        group: String,
+        password: String,
+    ) -> Self {
         Self {
             name,
             jitter_target_ms,
+            group,
+            password,
             ctrl_bind: SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
             audio_bind: SocketAddr::from(([0, 0, 0, 0], AUDIO_PORT)),
             advertise: true,
@@ -141,16 +152,29 @@ impl ReceiverCore {
                 .with_context(|| format!("bind audio UDP {}", opts.audio_bind))?,
         );
         let audio_port = audio.local_addr().context("resolve audio UDP port")?.port();
+        // 群组策略：空群组名 = 默认群组；空密码 = 不设口令（docs/protocol.md §1）。
+        let group_cfg = hb_net::GroupConfig {
+            name: (!opts.group.is_empty()).then(|| opts.group.clone()),
+            password: (!opts.password.is_empty()).then(|| opts.password.clone()),
+        };
         let server = Arc::new(
-            ControlServer::bind(opts.ctrl_bind, audio_port, ServerConfig::default())
-                .with_context(|| format!("bind control TCP {}", opts.ctrl_bind))?,
+            ControlServer::bind(
+                opts.ctrl_bind,
+                audio_port,
+                ServerConfig {
+                    group: group_cfg,
+                    ..ServerConfig::default()
+                },
+            )
+            .with_context(|| format!("bind control TCP {}", opts.ctrl_bind))?,
         );
         let ctrl_addr = server.local_addr();
 
+        let group = (!opts.group.is_empty()).then_some(opts.group.as_str());
         let mdns = if opts.advertise {
             match MdnsDiscovery::new() {
                 Ok(m) => {
-                    if let Err(e) = m.advertise(ctrl_addr.port(), &opts.name) {
+                    if let Err(e) = m.advertise(ctrl_addr.port(), &opts.name, group) {
                         eprintln!("hb_bridge rx: mDNS advertise failed: {e}");
                     }
                     Some(m)
@@ -170,7 +194,7 @@ impl ReceiverCore {
         // mDNS path can be filtered by APs / phone multicast locks; broadcast
         // is not. Bind failure degrades to mDNS-only with a warning.
         let bcast = if opts.advertise {
-            match BroadcastResponder::bind(opts.name.clone(), ctrl_addr.port()) {
+            match BroadcastResponder::bind(opts.name.clone(), ctrl_addr.port(), group) {
                 Ok(r) => Some(r),
                 Err(e) => {
                     eprintln!("hb_bridge rx: broadcast discovery unavailable ({e})");

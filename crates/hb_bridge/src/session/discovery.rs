@@ -45,6 +45,9 @@ pub(crate) struct DiscoveryStatus {
     /// none — the diagnostics panel then says "not browsing" instead of the
     /// misleading "unavailable".
     pub active: bool,
+    /// Group being browsed ("" = 默认群组); shown so a field report of
+    /// "discovery is empty" can be attributed to the wrong group.
+    pub group: String,
     pub mdns_ok: bool,
     pub mdns_error: Option<String>,
     pub bcast_ok: bool,
@@ -67,6 +70,14 @@ pub(crate) fn status_text() -> String {
         return "not browsing (sender-side only)\n".to_owned();
     }
     let mut out = String::new();
+    out.push_str(&format!(
+        "group: {}\n",
+        if s.group.is_empty() {
+            "(default)"
+        } else {
+            s.group.as_str()
+        }
+    ));
     out.push_str(&format!(
         "mdns: {} (count={}){}\n",
         if s.mdns_ok { "ok" } else { "unavailable" },
@@ -94,6 +105,9 @@ pub(crate) fn status_text() -> String {
 pub(crate) struct DiscoveryCore {
     mdns: MdnsDiscovery,
     stop: AtomicBool,
+    /// Group fingerprint being browsed (`None` = 默认群组); endpoints of
+    /// other groups are never shown (docs/protocol.md §0「群组」).
+    gid: Option<[u8; hb_net::GID_LEN]>,
     /// Last announced endpoints keyed by mDNS instance (BTreeMap keeps the
     /// UI order stable across polls).
     seen: Mutex<BTreeMap<String, ReceiverEndpoint>>,
@@ -110,7 +124,7 @@ pub(crate) struct DiscoveryCore {
 impl DiscoveryCore {
     /// Open the mDNS daemon and start browsing. Fails only on daemon/browse
     /// setup errors; "no receiver found" is an empty snapshot, not an error.
-    pub(crate) fn start() -> anyhow::Result<Arc<Self>> {
+    pub(crate) fn start(group: String) -> anyhow::Result<Arc<Self>> {
         let mdns = match MdnsDiscovery::new() {
             Ok(m) => m,
             Err(e) => {
@@ -119,12 +133,12 @@ impl DiscoveryCore {
                 return Err(e);
             }
         };
-        Self::with_mdns(mdns)
+        Self::with_mdns(mdns, group)
     }
 
     /// Wrap an existing daemon and start browsing. `start` is the production
     /// entry point; this helper keeps the daemon construction separate.
-    pub(crate) fn with_mdns(mdns: MdnsDiscovery) -> anyhow::Result<Arc<Self>> {
+    pub(crate) fn with_mdns(mdns: MdnsDiscovery, group: String) -> anyhow::Result<Arc<Self>> {
         if let Err(e) = mdns.browse() {
             let e = anyhow::Error::new(e).context("browse _harmonicbus._tcp");
             status().lock().unwrap().mdns_error = Some(e.to_string());
@@ -132,6 +146,7 @@ impl DiscoveryCore {
         }
         *status().lock().unwrap() = DiscoveryStatus {
             active: true,
+            group: group.clone(),
             mdns_ok: true,
             ..DiscoveryStatus::default()
         };
@@ -139,9 +154,11 @@ impl DiscoveryCore {
             .into_iter()
             .map(|(ip, _)| ip)
             .collect();
+        let gid = hb_net::optional_gid(&group);
         Ok(Arc::new(Self {
             mdns,
             stop: AtomicBool::new(false),
+            gid,
             seen: Mutex::new(BTreeMap::new()),
             bcast: Mutex::new(BTreeMap::new()),
             last_probe: Mutex::new(None),
@@ -176,6 +193,7 @@ impl DiscoveryCore {
     /// One broadcast probe, rate-limited to [`BCAST_PROBE_INTERVAL`]. The
     /// reply map is replaced wholesale; a probe socket failure keeps the
     /// previous results (transient network hiccups must not blank the list).
+    /// The probe carries our group gid, so only same-group receivers answer.
     fn poll_broadcast(&self) -> bool {
         {
             let mut last = self.last_probe.lock().unwrap();
@@ -185,7 +203,7 @@ impl DiscoveryCore {
             *last = Some(Instant::now());
         }
         let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
-        match probe(target, BCAST_PROBE_WINDOW) {
+        match probe(target, BCAST_PROBE_WINDOW, self.gid) {
             Ok(endpoints) => {
                 let count = endpoints.len();
                 let mut bcast = self.bcast.lock().unwrap();
@@ -220,8 +238,8 @@ impl DiscoveryCore {
     }
 
     /// Current receivers: broadcast entries overlaid by mDNS (mDNS wins per
-    /// control address), local-machine endpoints filtered out, sorted by
-    /// display name then address for a stable UI.
+    /// control address), other groups filtered out, local-machine endpoints
+    /// filtered out, sorted by display name then address for a stable UI.
     pub(crate) fn snapshot(&self) -> Vec<ReceiverEndpoint> {
         let bcast = self.bcast.lock().unwrap();
         let seen = self.seen.lock().unwrap();
@@ -229,7 +247,14 @@ impl DiscoveryCore {
             let mut st = status().lock().unwrap();
             st.mdns_count = seen.len();
         }
-        merge_snapshots(&bcast, &seen, &self.local_ips)
+        merge_snapshots(&bcast, &seen, &self.local_ips, self.gid)
+    }
+
+    /// The group this browse session is filtered to, as a gid (`None` =
+    /// 默认群组). Exposed for tests asserting the filter the pusher uses.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn gid(&self) -> Option<[u8; hb_net::GID_LEN]> {
+        self.gid
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -254,13 +279,18 @@ impl Drop for DiscoveryCore {
 
 /// Pure merge (unit tested): broadcast endpoints become `bcast-<ip>` pseudo
 /// instances; an mDNS endpoint with the same control address replaces them;
-/// endpoints hosted on a local interface are dropped.
+/// endpoints hosted on a local interface are dropped; endpoints of another
+/// group are dropped (`want` = the browsed group, `None` = 默认群组).
 fn merge_snapshots(
     bcast: &BTreeMap<IpAddr, BroadcastEndpoint>,
     seen: &BTreeMap<String, ReceiverEndpoint>,
     local_ips: &HashSet<IpAddr>,
+    want: Option<[u8; hb_net::GID_LEN]>,
 ) -> Vec<ReceiverEndpoint> {
     let mut by_addr: HashMap<SocketAddr, ReceiverEndpoint> = HashMap::new();
+    // Broadcast replies are already group-filtered by `probe`, but the same
+    // filter is applied here so a stale map cannot leak another group while
+    // the UI is switching groups.
     for (ip, e) in bcast {
         if local_ips.contains(ip) {
             continue;
@@ -271,11 +301,12 @@ fn merge_snapshots(
                 instance: format!("bcast-{ip}"),
                 name: e.name.clone(),
                 addr: e.ctrl_addr,
+                gid: want,
             },
         );
     }
     for ep in seen.values() {
-        if local_ips.contains(&ep.addr.ip()) {
+        if local_ips.contains(&ep.addr.ip()) || ep.gid != want {
             continue;
         }
         by_addr.insert(ep.addr, ep.clone());
@@ -291,10 +322,20 @@ mod tests {
     use std::net::IpAddr;
 
     fn mdns(instance: &str, name: &str, ip: [u8; 4]) -> ReceiverEndpoint {
+        mdns_in_group(instance, name, ip, None)
+    }
+
+    fn mdns_in_group(
+        instance: &str,
+        name: &str,
+        ip: [u8; 4],
+        group: Option<&str>,
+    ) -> ReceiverEndpoint {
         ReceiverEndpoint {
             instance: instance.to_owned(),
             addr: SocketAddr::from((ip, 46000)),
             name: name.to_owned(),
+            gid: group.and_then(hb_net::optional_gid),
         }
     }
 
@@ -315,7 +356,7 @@ mod tests {
             mdns("desk", "mDNS 名", [192, 168, 5, 14]),
         );
 
-        let out = merge_snapshots(&bcast, &seen, &HashSet::new());
+        let out = merge_snapshots(&bcast, &seen, &HashSet::new(), None);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].name, "mDNS 名");
         assert_eq!(out[0].instance, "desk");
@@ -344,7 +385,7 @@ mod tests {
             mdns("phone", "安卓接收端", [192, 168, 5, 30]),
         );
 
-        let out = merge_snapshots(&bcast, &seen, &HashSet::new());
+        let out = merge_snapshots(&bcast, &seen, &HashSet::new(), None);
         // Sort is by Unicode code point: 书(U+4E66) < 安(U+5B89) < 客(U+5BA2).
         let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["书房接收端", "安卓接收端", "客厅接收端"]);
@@ -367,8 +408,58 @@ mod tests {
         seen.insert("peer".to_owned(), mdns("peer", "另一台", [192, 168, 5, 30]));
 
         let local: HashSet<IpAddr> = [IpAddr::from([192, 168, 5, 14])].into_iter().collect();
-        let out = merge_snapshots(&bcast, &seen, &local);
+        let out = merge_snapshots(&bcast, &seen, &local, None);
         let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["另一台"]);
+    }
+
+    /// 群组隔离（docs/protocol.md §0「群组」）：浏览某群组时，其他群组的
+    /// mDNS 实例一律不出现；默认群组浏览看不到命名群组接收端，反之亦然。
+    #[test]
+    fn merge_shows_only_the_browsed_group() {
+        let mut seen = BTreeMap::new();
+        seen.insert(
+            "default".to_owned(),
+            mdns("default", "默认接收端", [10, 0, 0, 1]),
+        );
+        seen.insert(
+            "living".to_owned(),
+            mdns_in_group("living", "客厅接收端", [10, 0, 0, 2], Some("客厅")),
+        );
+        seen.insert(
+            "study".to_owned(),
+            mdns_in_group("study", "书房接收端", [10, 0, 0, 3], Some("书房")),
+        );
+
+        // 浏览客厅组：只看到客厅接收端。
+        let living_gid = hb_net::optional_gid("客厅");
+        let out = merge_snapshots(&BTreeMap::new(), &seen, &HashSet::new(), living_gid);
+        assert_eq!(
+            out.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["客厅接收端"]
+        );
+
+        // 浏览默认群组：只看到默认接收端。
+        let out = merge_snapshots(&BTreeMap::new(), &seen, &HashSet::new(), None);
+        assert_eq!(
+            out.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["默认接收端"]
+        );
+    }
+
+    /// 浏览会话的群组指纹：空群组名 → None（默认群组），命名群组 → 指纹。
+    /// 这个指纹同时用于 mDNS 过滤与 UDP 广播探测，两者必须一致。
+    #[test]
+    fn core_gid_follows_the_group_name() {
+        let mdns = MdnsDiscovery::new().unwrap();
+        let core = DiscoveryCore::with_mdns(mdns, String::new()).unwrap();
+        assert_eq!(core.gid(), None);
+        core.stop();
+        drop(core);
+
+        let mdns = MdnsDiscovery::new().unwrap();
+        let core = DiscoveryCore::with_mdns(mdns, "客厅".to_owned()).unwrap();
+        assert_eq!(core.gid(), hb_net::optional_gid("客厅"));
+        core.stop();
     }
 }

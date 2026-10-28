@@ -72,7 +72,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextFormField), '书房 PC');
+    await tester.enterText(find.byType(TextFormField).first, '书房 PC');
     await tester.tap(find.text('有线 · 15 ms'));
     await tester.pump();
     await tester.tap(find.text('English'));

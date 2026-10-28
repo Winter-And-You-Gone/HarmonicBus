@@ -50,12 +50,24 @@ fn stats(&self) -> SenderStats
 
 - ~~Flutter（flutter_rust_bridge）~~：已实现（hb_bridge，第 3 期），事件经 1Hz 快照流回 Dart。
 - Flutter 采集端发现（第 6 期）：`hb_bridge::api::discovery::DiscoverySession`
-  - `start() -> DiscoverySession`：打开 mDNS daemon 并浏览 `_harmonicbus._tcp`；
+  - `start(group) -> DiscoverySession`：打开 mDNS daemon 并浏览 `_harmonicbus._tcp`；
+    `group` 是浏览的群组名（`""` = 默认群组），只返回同群组接收端；
   - `snapshot_stream(sink)`：立即推一次、之后每 500 ms 推**当前全量** `Vec<DiscoveredReceiver>`（instance/name/host/port/address）；
   - `stop()`：停止浏览并结束推送线程；幂等。
   - 发现不到接收端是空列表，不是错误；daemon 启动失败才抛异常，UI 回退手动输入。
   - Android 需要 `WifiManager.MulticastLock` 才能稳定收到组播；Dart 通过平台通道
     `dev.harmonicbus/platform#setMulticastLock(bool)` 申请/释放（Kotlin 侧引用计数）。
+
+### 群组（2026-10-28）
+
+- `ReceiverSession::start(name, jitter_ms, group, password)`：`group`/`password` 空串分别表示
+  默认群组 / 无口令。接收端按该群组广播 mDNS（TXT `gid`）、应答 UDP 广播探测、
+  并在 TCP 握手里校验群组与口令（docs/protocol.md §0.0 / §0.1 / §1）。
+- `SenderSession::start(peer, name, device, group, password)`：加入指定群组；
+  口令只用于回答挑战，不上网。群组不符/口令错误表现为 `busy` → 快照 `lastError`
+  （`接收端拒绝：...`），重连退避继续。
+- `DiscoverySession::start(group)`：只列出该群组的接收端；群组切换须重启浏览会话
+  （Dart 侧在群组设置变化时自动 restart）。
 
 ### Android JNI（第 4/6 期）
 

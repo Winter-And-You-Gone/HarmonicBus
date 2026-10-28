@@ -72,6 +72,13 @@ enum Command {
         /// Jitter-buffer target preset (protocol §3).
         #[arg(long, value_enum, default_value_t = JitterPreset::Wired)]
         jitter: JitterPreset,
+        /// Group to serve (protocol §1「群组」); omit for the default group.
+        #[arg(long)]
+        group: Option<String>,
+        /// Password protecting this group; omit for an open group. Senders
+        /// must pass the same value to join.
+        #[arg(long)]
+        group_password: Option<String>,
     },
     /// Stream this machine's system audio (WASAPI loopback) to a receiver.
     Sender {
@@ -84,6 +91,12 @@ enum Command {
         /// Capture this named render device instead of the default.
         #[arg(long)]
         device: Option<String>,
+        /// Group to join (protocol §1「群组」); omit for the default group.
+        #[arg(long)]
+        group: Option<String>,
+        /// Password for a protected group; omit when the group is open.
+        #[arg(long)]
+        group_password: Option<String>,
         /// Insert a PROBE pulse every N audio packets (0 = off) for latency
         /// benches; each pulse is one extra 1-frame packet (protocol §2).
         #[arg(long, default_value_t = 0)]
@@ -117,6 +130,9 @@ enum Command {
         /// How long to browse before exiting (seconds).
         #[arg(long, default_value_t = 30)]
         seconds: u64,
+        /// Browse as this group ("" = default); other groups stay invisible.
+        #[arg(long)]
+        group: Option<String>,
     },
 }
 
@@ -187,16 +203,33 @@ fn main() -> ExitCode {
             let _ = Cli::command().print_help();
             Ok(())
         }
-        Some(Command::Receiver { name, jitter }) => {
-            receiver::run(name.as_deref(), jitter.target_ms())
-        }
+        Some(Command::Receiver {
+            name,
+            jitter,
+            group,
+            group_password,
+        }) => receiver::run(
+            name.as_deref(),
+            jitter.target_ms(),
+            group.as_deref().unwrap_or(""),
+            group_password.as_deref().unwrap_or(""),
+        ),
         Some(Command::Sender {
             peer,
             name,
             device,
+            group,
+            group_password,
             probe_every,
         }) => match parse_peer(peer) {
-            Ok(p) => sender::run(p, name.as_deref(), device.as_deref(), *probe_every),
+            Ok(p) => sender::run(
+                p,
+                name.as_deref(),
+                device.as_deref(),
+                *probe_every,
+                group.as_deref().unwrap_or(""),
+                group_password.as_deref().unwrap_or(""),
+            ),
             Err(e) => Err(e),
         },
         Some(Command::Selftest {
@@ -212,7 +245,9 @@ fn main() -> ExitCode {
                 selftest::run(*quick, *live)
             }
         }
-        Some(Command::Browse { seconds }) => browse::run(*seconds),
+        Some(Command::Browse { seconds, group }) => {
+            browse::run(*seconds, group.as_deref().unwrap_or(""))
+        }
     };
     finish(res)
 }

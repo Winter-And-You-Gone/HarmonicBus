@@ -65,13 +65,23 @@ impl ReceiverSession {
     /// Start a receiver: bind control 46000 + audio 46001, advertise mDNS,
     /// open the default output device. Fails synchronously on bind/device
     /// errors.
-    pub fn start(name: String, jitter_ms: f32) -> Result<ReceiverSession> {
+    ///
+    /// `group`/`password` define the group this receiver serves: `""` for
+    /// either means the default group / no password. Only senders declaring
+    /// the same group are admitted; a non-empty password switches admission
+    /// to a challenge–response the sender must answer with the same password.
+    pub fn start(
+        name: String,
+        jitter_ms: f32,
+        group: String,
+        password: String,
+    ) -> Result<ReceiverSession> {
         if !jitter_ms.is_finite() {
             return Err(anyhow!("jitter target must be finite"));
         }
         let jitter_ms = jitter_override(jitter_ms).clamp(JITTER_MIN_MS, JITTER_MAX_MS);
         let core = Arc::new(session::ReceiverCore::start(
-            session::ReceiverOptions::production(name, jitter_ms),
+            session::ReceiverOptions::production(name, jitter_ms, group, password),
         )?);
         // Android keep-alive service probes this registry (foreground
         // service + WifiLock while the receiver runs in the background).

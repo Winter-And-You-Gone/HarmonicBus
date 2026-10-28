@@ -29,8 +29,11 @@ pub fn run(
     name: Option<&str>,
     device: Option<&str>,
     probe_every: u32,
+    group: &str,
+    group_password: &str,
 ) -> Result<(), String> {
     let name = name.unwrap_or(DEFAULT_NAME).to_owned();
+    let group = group.trim();
     let stop = Arc::new(AtomicBool::new(false));
     {
         let stop = Arc::clone(&stop);
@@ -46,10 +49,15 @@ pub fn run(
         peer,
         ClientConfig {
             name: name.clone(),
+            group: (!group.is_empty()).then(|| group.to_owned()),
+            password: (!group_password.is_empty()).then(|| group_password.to_owned()),
             ..ClientConfig::default()
         },
     ));
-    eprintln!("connecting to {peer} ...");
+    eprintln!(
+        "connecting to {peer} (group: {}) ...",
+        if group.is_empty() { "default" } else { group }
+    );
 
     let (session, udp_port) = wait_connected(&client, peer, &stop)?;
     eprintln!("connected: session {session}, audio -> udp {udp_port}");
@@ -232,18 +240,28 @@ fn wait_connected(
     stop: &AtomicBool,
 ) -> Result<(u32, u16), String> {
     let deadline = Instant::now() + Duration::from_secs(10);
+    // 最近一次 busy 理由：群组不符 / 口令错误时，直接把它报给用户，而不是
+    // 让他等 10 秒后看到"没有接收端应答"（那会把配置问题误报成网络问题）。
+    let mut last_reject: Option<String> = None;
     loop {
         for ev in client.poll_events() {
-            if let ClientEvent::Connected {
-                session_id,
-                udp_port,
-            } = ev
-            {
-                return Ok((session_id, udp_port));
+            match ev {
+                ClientEvent::Connected {
+                    session_id,
+                    udp_port,
+                } => return Ok((session_id, udp_port)),
+                ClientEvent::Rejected { reason } => {
+                    eprintln!("rejected: {reason}");
+                    last_reject = Some(reason);
+                }
+                _ => {}
             }
         }
         if stop.load(Ordering::SeqCst) {
             return Err("cancelled before connecting".into());
+        }
+        if let Some(reason) = &last_reject {
+            return Err(format!("receiver refused: {reason}"));
         }
         if Instant::now() >= deadline {
             return Err(format!("no receiver answered at {peer} within 10 s"));

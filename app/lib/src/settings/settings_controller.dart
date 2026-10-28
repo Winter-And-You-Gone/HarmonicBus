@@ -31,6 +31,8 @@ class SettingsController extends ChangeNotifier {
   JitterTier _jitterTier = JitterTier.wifi;
   AppLocale _locale = AppLocale.zh;
   AppRole? _lastRole;
+  String _groupName = '';
+  String _groupPassword = '';
   bool _loaded = false;
 
   /// Serializes writes so the last edit always wins even if the platform
@@ -48,6 +50,15 @@ class SettingsController extends ChangeNotifier {
   JitterTier get jitterTier => _jitterTier;
   AppLocale get locale => _locale;
   AppRole? get lastRole => _lastRole;
+
+  /// 当前群组名（空串 = 默认群组）。
+  String get groupName => _groupName;
+
+  /// 群组口令（空串 = 群组不设密码）。
+  String get groupPassword => _groupPassword;
+
+  /// Trimmed group name for bridge calls ("" = 默认群组).
+  String get effectiveGroupName => _groupName.trim();
 
   Strings get strings => Strings.of(_locale);
 
@@ -69,6 +80,10 @@ class SettingsController extends ChangeNotifier {
     }
     if (data.jitterTier != null) _jitterTier = data.jitterTier!;
     if (data.locale != null) _locale = data.locale!;
+    final groupName = data.groupName;
+    if (groupName != null) _groupName = groupName;
+    final groupPassword = data.groupPassword;
+    if (groupPassword != null) _groupPassword = groupPassword;
     _lastRole = data.lastRole;
     _applyJitterTarget();
     notifyListeners();
@@ -103,6 +118,23 @@ class SettingsController extends ChangeNotifier {
     _scheduleSave();
   }
 
+  set groupName(String value) {
+    if (value == _groupName) return;
+    _groupName = value;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  set groupPassword(String value) {
+    if (value == _groupPassword) return;
+    _groupPassword = value;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  /// 供 TextField.onChanged 直接引用（发送页内联口令输入）。
+  void setGroupPassword(String value) => groupPassword = value;
+
   /// Awaits all scheduled writes (tests / graceful shutdown).
   Future<void> flush() => _saveChain;
 
@@ -121,6 +153,8 @@ class SettingsController extends ChangeNotifier {
       jitterTier: _jitterTier,
       locale: _locale,
       lastRole: _lastRole,
+      groupName: _groupName,
+      groupPassword: _groupPassword,
     );
     _saveChain = _saveChain.then((_) => _store.save(data)).catchError((Object error) {
       debugPrint('SettingsController: save failed: $error');

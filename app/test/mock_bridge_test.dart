@@ -135,7 +135,7 @@ void main() {
     final sub = bridge.discoveredHostsStream.listen(events.add);
     addTearDown(sub.cancel);
 
-    await bridge.startDiscovery();
+    await bridge.startDiscovery(group: '');
     await tester.pump(); // 冲刷立即推送的空列表
     expect(events, isNotEmpty);
     expect(events.last, isEmpty);
@@ -162,9 +162,9 @@ void main() {
     final sub = bridge.discoveredHostsStream.listen(events.add);
     addTearDown(sub.cancel);
 
-    await bridge.startDiscovery();
+    await bridge.startDiscovery(group: '');
     await tester.pump(const Duration(milliseconds: 500));
-    await bridge.startDiscovery(); // 旧 Timer 取消，重新计时
+    await bridge.startDiscovery(group: ''); // 旧 Timer 取消，重新计时
     await tester.pump();
     expect(events.last, isEmpty);
 
@@ -186,7 +186,7 @@ void main() {
     final sub = bridge.discoveredHostsStream.listen(events.add);
     addTearDown(sub.cancel);
 
-    await bridge.startDiscovery();
+    await bridge.startDiscovery(group: '');
     await tester.pump();
     expect(events.last, isEmpty);
 
@@ -200,6 +200,6 @@ void main() {
     final error = Exception('mdns daemon unavailable');
     final bridge = MockBridge(discoveryStartError: error);
     addTearDown(bridge.dispose);
-    await expectLater(bridge.startDiscovery(), throwsA(same(error)));
+    await expectLater(bridge.startDiscovery(group: ''), throwsA(same(error)));
   });
 }

@@ -63,6 +63,35 @@ class SettingsPage extends StatelessWidget {
                 ?.copyWith(color: variantColor),
           ),
           const SizedBox(height: Dimens.xl),
+          _SectionLabel(s.group),
+          const SizedBox(height: Dimens.sm),
+          TextFormField(
+            initialValue: settings.groupName,
+            decoration: InputDecoration(
+              labelText: s.group,
+              hintText: s.defaultGroup,
+              prefixIcon: const Icon(Icons.groups_outlined, size: 20),
+            ),
+            onChanged: (v) => settings.groupName = v,
+          ),
+          const SizedBox(height: Dimens.sm),
+          TextFormField(
+            initialValue: settings.groupPassword,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: s.groupPassword,
+              hintText: s.groupPasswordHint,
+              prefixIcon: const Icon(Icons.lock_outline, size: 20),
+            ),
+            onChanged: (v) => settings.groupPassword = v,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            s.groupHint,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: variantColor),
+          ),
+          const SizedBox(height: Dimens.xl),
           _SectionLabel(s.language),
           const SizedBox(height: Dimens.sm),
           SegmentedButton<AppLocale>(

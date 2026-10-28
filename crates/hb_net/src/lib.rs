@@ -96,6 +96,7 @@
 #![deny(missing_docs)]
 
 pub mod audio_socket;
+pub mod auth;
 pub mod clock;
 pub mod control_client;
 pub mod control_server;
@@ -106,21 +107,27 @@ pub mod mdns;
 
 pub use hb_core::types::MAX_SOURCES;
 
+pub use crate::auth::{
+    GID_LEN, NONCE_LEN, PROOF_LEN, gid_from_hex, gid_hex, group_gid, group_key, optional_gid,
+    proof, verify,
+};
 pub use audio_socket::{AudioSocket, RecvAudio, StreamFilter};
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use control_client::{
     ClientConfig, ClientEvent, ClientLossReason, ClientSendError, ControlClient,
 };
-pub use control_server::{ControlServer, LeaveReason, ServerConfig, ServerEvent, ServerSendError};
+pub use control_server::{
+    ControlServer, GroupConfig, LeaveReason, ServerConfig, ServerEvent, ServerSendError,
+};
 pub use discovery_broadcast::{
     BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, local_ipv4_interfaces,
-    probe,
+    probe, probe_group,
 };
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
 pub use keepalive::{KeepaliveTracker, TickAction};
 pub use mdns::{
     Discovery, DiscoveryEvent, FakeDiscovery, MDNS_SERVICE_TYPE, MdnsDiscovery, ReceiverEndpoint,
-    TXT_KEY_NAME, TXT_KEY_VERSION, next_receiver,
+    TXT_KEY_GID, TXT_KEY_NAME, TXT_KEY_VERSION, next_receiver,
 };
 
 /// TCP control port (receiver listens).

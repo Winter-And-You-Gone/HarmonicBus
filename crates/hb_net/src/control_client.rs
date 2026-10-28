@@ -114,6 +114,12 @@ pub struct ClientConfig {
     /// Display name sent in `hello`; also the identity the receiver's grace
     /// period uses to re-grant our `session_id` on reconnect.
     pub name: String,
+    /// Group to join (`None`/`""` = 默认群组). The receiver refuses a
+    /// `hello` declaring any other group.
+    pub group: Option<String>,
+    /// Password for a password-protected group (`None`/`""` = none). Only
+    /// used to answer a server challenge; never sent on the wire.
+    pub password: Option<String>,
     /// Keepalive ping period. Contract: 1s.
     pub ping_period: Duration,
     /// Inbound silence after which the server is considered dead and we
@@ -135,6 +141,8 @@ impl Default for ClientConfig {
     fn default() -> Self {
         Self {
             name: DEFAULT_NAME.to_owned(),
+            group: None,
+            password: None,
             ping_period: Duration::from_secs(1),
             idle_timeout: Duration::from_secs(crate::TIMEOUT_SECS),
             backoff_initial: Duration::from_millis(crate::BACKOFF_INITIAL_MS),
@@ -143,6 +151,24 @@ impl Default for ClientConfig {
             tick: Duration::from_millis(50),
             clock: Arc::new(SystemClock),
         }
+    }
+}
+
+impl ClientConfig {
+    /// Normalized group name (`""` → `None`).
+    fn group_name(&self) -> Option<&str> {
+        self.group.as_deref().filter(|g| !g.is_empty())
+    }
+
+    /// Auth key for a password-protected group; `None` when no password is
+    /// configured (then any server challenge is answered with a proof that
+    /// cannot verify, and the server refuses us — the correct outcome).
+    fn auth_key(&self) -> Option<[u8; 32]> {
+        let password = self.password.as_deref().filter(|p| !p.is_empty())?;
+        Some(crate::auth::group_key(
+            self.group_name().unwrap_or(""),
+            password,
+        ))
     }
 }
 
@@ -209,6 +235,7 @@ impl ClientShared {
         let hello = match frame_control_msg(&ControlMsg::Hello {
             name: cfg.name.clone(),
             proto: PROTO_VERSION,
+            group: cfg.group_name().map(str::to_owned),
         }) {
             Ok(b) => b,
             Err(_) => return ConnectOutcome::Failed,
@@ -234,6 +261,24 @@ impl ClientShared {
                     return ConnectOutcome::Joined;
                 }
                 Ok(Some(ControlMsg::Busy { reason })) => return ConnectOutcome::Busy(reason),
+                Ok(Some(ControlMsg::Challenge { nonce })) => {
+                    // 口令群组：用配置的密码（或空）计算应答。配置了密码才可能
+                    // 通过；未配置时也照常应答，由服务端拒绝并给出 busy 理由。
+                    let Some(nonce_bytes) = crate::auth::hex_decode(&nonce) else {
+                        return ConnectOutcome::Failed;
+                    };
+                    let key = cfg.auth_key().unwrap_or([0u8; 32]);
+                    let proof = crate::auth::proof(&key, &nonce_bytes);
+                    let auth = match frame_control_msg(&ControlMsg::Auth {
+                        proof: crate::auth::hex_encode(&proof),
+                    }) {
+                        Ok(b) => b,
+                        Err(_) => return ConnectOutcome::Failed,
+                    };
+                    if stream.as_ref().write_all(&auth).is_err() {
+                        return ConnectOutcome::Failed;
+                    }
+                }
                 Ok(Some(_)) => continue,
                 Ok(None) => {
                     if cfg.clock.now_ns() >= deadline {

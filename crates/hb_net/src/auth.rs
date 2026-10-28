@@ -28,6 +28,20 @@ pub const NONCE_LEN: usize = 16;
 /// Length of a proof (HMAC-SHA256 tag).
 pub const PROOF_LEN: usize = 32;
 
+/// A fresh 16-byte nonce from the OS CSPRNG.
+///
+/// `getrandom` is already in the dependency graph (via the TLS-free hash
+/// deps), so this adds no package; it works on every target we ship
+/// (Windows/Android/HarmonyOS/Linux all expose a kernel entropy source).
+/// A failure here is unrecoverable for authentication (a predictable nonce
+/// would let a captured proof be replayed), so it panics rather than
+/// silently degrade — this runs on the handshake thread, never an RT path.
+pub fn new_nonce() -> [u8; NONCE_LEN] {
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom::fill(&mut nonce).expect("OS CSPRNG unavailable");
+    nonce
+}
+
 /// Domain separator for the group id hash.
 const GID_DOMAIN: &[u8] = b"harmonicbus/group/v1";
 /// Domain separator for the auth key derivation.
@@ -97,11 +111,11 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 /// Hex-decode; `None` on odd length or non-hex characters.
 pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
-    if b.len() % 2 != 0 {
+    if !b.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(b.len() / 2);
-    for pair in b.chunks_exact(2) {
+    for pair in b.as_chunks::<2>().0 {
         let hi = (pair[0] as char).to_digit(16)?;
         let lo = (pair[1] as char).to_digit(16)?;
         out.push(((hi << 4) | lo) as u8);
@@ -194,5 +208,14 @@ mod tests {
         assert_eq!(gid_from_hex(&gid_hex(&gid)), Some(gid));
         assert_eq!(gid_from_hex("nothex!"), None);
         assert_eq!(gid_from_hex("abcd"), None); // wrong length
+    }
+
+    #[test]
+    fn nonces_are_unique_and_nonzero() {
+        let a = new_nonce();
+        let b = new_nonce();
+        assert_eq!(a.len(), NONCE_LEN);
+        assert_ne!(a, b, "two nonces must not collide");
+        assert_ne!(a, [0u8; NONCE_LEN], "nonce must not be all zeroes");
     }
 }

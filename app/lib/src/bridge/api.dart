@@ -190,12 +190,12 @@ class DiscoveredHost {
 
 /// 桥抽象：页面只依赖本接口，不接触具体实现。
 abstract class HarmonicBusBridge {
-  /// 开始 mDNS 浏览接收端。
+  /// 开始浏览接收端。只显示 [group] 群组内的接收端（空串 = 默认群组）。
   ///
   /// 生命周期：进入采集端页时启动、离开时 [stopDiscovery]。幂等——重复调用
   /// 会先停掉旧会话。mDNS 守护进程/浏览建立失败时抛错，UI 捕获后回退手动
   /// 输入（发现不到接收端是空列表，不是错误）。
-  Future<void> startDiscovery();
+  Future<void> startDiscovery({required String group});
 
   /// 停止浏览，并向 [discoveredHostsStream] 推一次空列表。
   Future<void> stopDiscovery();
@@ -211,6 +211,8 @@ abstract class HarmonicBusBridge {
   Future<void> startReceiver({
     required String deviceName,
     required JitterTier jitterTier,
+    String group = '',
+    String password = '',
   });
 
   Future<void> stopReceiver();
@@ -235,7 +237,15 @@ abstract class HarmonicBusBridge {
 
   Future<void> setSourceMute(int streamId, bool muted);
 
-  Future<void> startSender({required String host, required String deviceName});
+  /// 开始向 [host] 推流。`group`/`password` 指定要加入的群组（空串 =
+  /// 默认群组 / 无口令）；接收端群组不同或口令错误时会拒绝入会，错误经
+  /// 发送快照的 `lastError` 呈现。
+  Future<void> startSender({
+    required String host,
+    required String deviceName,
+    String group = '',
+    String password = '',
+  });
 
   Future<void> stopSender();
 

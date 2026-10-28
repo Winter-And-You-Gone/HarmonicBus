@@ -88,7 +88,7 @@ class MockBridge implements HarmonicBusBridge {
       _discoveryCtrl.stream;
 
   @override
-  Future<void> startDiscovery() async {
+  Future<void> startDiscovery({required String group}) async {
     final startError = discoveryStartError;
     if (startError != null) throw startError;
     if (_disposed) return;
@@ -116,6 +116,8 @@ class MockBridge implements HarmonicBusBridge {
   Future<void> startReceiver({
     required String deviceName,
     required JitterTier jitterTier,
+    String group = '',
+    String password = '',
   }) async {
     final startError = receiverStartError;
     if (startError != null) throw startError;
@@ -215,6 +217,8 @@ class MockBridge implements HarmonicBusBridge {
   Future<void> startSender({
     required String host,
     required String deviceName,
+    String group = '',
+    String password = '',
   }) async {
     final startError = senderStartError;
     if (startError != null) throw startError;

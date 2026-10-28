@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{DEFAULT_NAME, EngineConfig, EngineEvent, MAX_SOURCES, SourceId};
 use hb_net::{
-    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, Discovery,
+    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, Discovery, GroupConfig,
     MdnsDiscovery, ServerConfig, ServerEvent, StreamFilter,
 };
 
@@ -25,17 +25,39 @@ const PKT_BUF: usize = 984;
 /// Main-loop poll tick.
 const TICK: Duration = Duration::from_millis(25);
 
-pub fn run(name: Option<&str>, jitter_target_ms: f32) -> Result<(), String> {
+pub fn run(
+    name: Option<&str>,
+    jitter_target_ms: f32,
+    group: &str,
+    group_password: &str,
+) -> Result<(), String> {
     let name = name.unwrap_or(DEFAULT_NAME).to_owned();
+    let group = group.trim();
+    let group_opt = (!group.is_empty()).then_some(group);
 
     let audio =
         Arc::new(AudioSocket::open(AUDIO_PORT).map_err(|e| format!("bind UDP {AUDIO_PORT}: {e}"))?);
     let server = ControlServer::bind(
         SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
         AUDIO_PORT,
-        ServerConfig::default(),
+        ServerConfig {
+            group: GroupConfig {
+                name: group_opt.map(str::to_owned),
+                password: (!group_password.is_empty()).then(|| group_password.to_owned()),
+            },
+            ..ServerConfig::default()
+        },
     )
     .map_err(|e| format!("bind TCP {CTRL_PORT}: {e}"))?;
+    println!(
+        "group: {}",
+        match group_opt {
+            Some(g) if !group_password.is_empty() => format!("{g} (password protected)"),
+            Some(g) => g.to_owned(),
+            None if !group_password.is_empty() => "default (password protected)".to_owned(),
+            None => "default".to_owned(),
+        }
+    );
 
     let mdns = match MdnsDiscovery::new() {
         Ok(m) => Some(m),
@@ -45,7 +67,7 @@ pub fn run(name: Option<&str>, jitter_target_ms: f32) -> Result<(), String> {
         }
     };
     if let Some(m) = &mdns
-        && let Err(e) = m.advertise(CTRL_PORT, &name)
+        && let Err(e) = m.advertise(CTRL_PORT, &name, group_opt)
     {
         eprintln!("warning: mDNS advertise failed: {e}");
     }
@@ -53,7 +75,7 @@ pub fn run(name: Option<&str>, jitter_target_ms: f32) -> Result<(), String> {
     // Broadcast discovery responder (protocol.md §0.1): survives APs that
     // filter multicast; bind failure just means mDNS-only discovery. Kept in
     // scope so the responder lives until the receiver shuts down.
-    let _bcast = match BroadcastResponder::bind(name.clone(), CTRL_PORT) {
+    let _bcast = match BroadcastResponder::bind(name.clone(), CTRL_PORT, group_opt) {
         Ok(r) => Some(r),
         Err(e) => {
             eprintln!("warning: broadcast discovery unavailable ({e})");

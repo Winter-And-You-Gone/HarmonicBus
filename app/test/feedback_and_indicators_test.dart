@@ -6,6 +6,7 @@ import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/desktop_shell.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 
 /// 启动错误反馈、蓝牙黄条、链路质量徽章、托盘双语文案。
@@ -76,7 +77,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动输入'));
     await tester.pump();
-    await tester.enterText(find.byType(TextField), 'bad host');
+    await tester.enterText(find.byKey(manualHostFieldKey), 'bad host');
     await tester.pump();
     await tester.tap(find.text('开始发送'));
     await tester.pumpAndSettle();

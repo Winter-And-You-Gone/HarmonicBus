@@ -27,9 +27,20 @@ impl SenderSession {
     /// Start a sender toward `peer` ("host:port"; resolved synchronously so
     /// malformed addresses fail fast). `device` selects a loopback capture
     /// device by friendly name (None = default) — Windows only; on Android
-    /// it is ignored (platform-supplied capture). Reconnects with backoff
-    /// until `stop`.
-    pub fn start(peer: String, name: String, device: Option<String>) -> Result<SenderSession> {
+    /// it is ignored (platform-supplied capture).
+    ///
+    /// `group`/`password` select the group to join: `""` for either means
+    /// the default group / no password. The receiver refuses a `hello` with
+    /// a different group, and answers a `challenge` when the group is
+    /// password-protected (the password itself never crosses the wire).
+    /// Reconnects with backoff until `stop`.
+    pub fn start(
+        peer: String,
+        name: String,
+        device: Option<String>,
+        group: String,
+        password: String,
+    ) -> Result<SenderSession> {
         let peer_ctrl = peer
             .to_socket_addrs()?
             .next()
@@ -46,6 +57,8 @@ impl SenderSession {
         let core = Arc::new(session::SenderCore::start(session::SenderOptions {
             peer_ctrl,
             name,
+            group,
+            password,
             capture,
         })?);
         #[cfg(target_os = "android")]

@@ -97,7 +97,9 @@ abstract class RustLibApi extends BaseApi {
     required DiscoverySession that,
   });
 
-  Future<DiscoverySession> crateApiDiscoveryDiscoverySessionStart();
+  Future<DiscoverySession> crateApiDiscoveryDiscoverySessionStart({
+    required String group,
+  });
 
   Future<void> crateApiDiscoveryDiscoverySessionStop({
     required DiscoverySession that,
@@ -130,6 +132,8 @@ abstract class RustLibApi extends BaseApi {
   Future<ReceiverSession> crateApiReceiverReceiverSessionStart({
     required String name,
     required double jitterMs,
+    required String group,
+    required String password,
   });
 
   Future<void> crateApiReceiverReceiverSessionStop({
@@ -146,6 +150,8 @@ abstract class RustLibApi extends BaseApi {
     required String peer,
     required String name,
     String? device,
+    required String group,
+    required String password,
   });
 
   Future<void> crateApiSenderSenderSessionStop({required SenderSession that});
@@ -285,11 +291,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<DiscoverySession> crateApiDiscoveryDiscoverySessionStart() {
+  Future<DiscoverySession> crateApiDiscoveryDiscoverySessionStart({
+    required String group,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(group, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -302,14 +311,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiDiscoveryDiscoverySessionStartConstMeta,
-        argValues: [],
+        argValues: [group],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiDiscoveryDiscoverySessionStartConstMeta =>
-      const TaskConstMeta(debugName: "discovery_session_start", argNames: []);
+      const TaskConstMeta(
+        debugName: "discovery_session_start",
+        argNames: ["group"],
+      );
 
   @override
   Future<void> crateApiDiscoveryDiscoverySessionStop({
@@ -518,6 +530,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<ReceiverSession> crateApiReceiverReceiverSessionStart({
     required String name,
     required double jitterMs,
+    required String group,
+    required String password,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -525,6 +539,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
           sse_encode_f_32(jitterMs, serializer);
+          sse_encode_String(group, serializer);
+          sse_encode_String(password, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -537,7 +553,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiReceiverReceiverSessionStartConstMeta,
-        argValues: [name, jitterMs],
+        argValues: [name, jitterMs, group, password],
         apiImpl: this,
       ),
     );
@@ -546,7 +562,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiReceiverReceiverSessionStartConstMeta =>
       const TaskConstMeta(
         debugName: "receiver_session_start",
-        argNames: ["name", "jitterMs"],
+        argNames: ["name", "jitterMs", "group", "password"],
       );
 
   @override
@@ -652,6 +668,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String peer,
     required String name,
     String? device,
+    required String group,
+    required String password,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -660,6 +678,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(peer, serializer);
           sse_encode_String(name, serializer);
           sse_encode_opt_String(device, serializer);
+          sse_encode_String(group, serializer);
+          sse_encode_String(password, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -672,7 +692,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiSenderSenderSessionStartConstMeta,
-        argValues: [peer, name, device],
+        argValues: [peer, name, device, group, password],
         apiImpl: this,
       ),
     );
@@ -681,7 +701,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiSenderSenderSessionStartConstMeta =>
       const TaskConstMeta(
         debugName: "sender_session_start",
-        argNames: ["peer", "name", "device"],
+        argNames: ["peer", "name", "device", "group", "password"],
       );
 
   @override

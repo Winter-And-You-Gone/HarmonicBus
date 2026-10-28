@@ -10,3 +10,9 @@ if-addrs = "0.15"
 mdns-sd = "0.21.6"
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Group auth: HMAC-SHA256 challenge-response (docs/protocol.md §1「群组」).
+# Neither adds a new package to the graph — sha2 already arrives through
+# mdns-sd's TLS-free hash path and getrandom through its cfg deps.
+sha2 = "0.10"
+hmac = "0.12"
+getrandom = "0.4"

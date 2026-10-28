@@ -58,6 +58,10 @@ pub(crate) struct SenderOptions {
     /// back in the welcome).
     pub peer_ctrl: SocketAddr,
     pub name: String,
+    /// Group to join ("" = 默认群组); the receiver refuses any other group.
+    pub group: String,
+    /// Group password ("" = none). Only used to answer a server challenge.
+    pub password: String,
     pub capture: CaptureMode,
 }
 
@@ -89,6 +93,8 @@ impl SenderCore {
             opts.peer_ctrl,
             ClientConfig {
                 name: opts.name.clone(),
+                group: (!opts.group.is_empty()).then(|| opts.group.clone()),
+                password: (!opts.password.is_empty()).then(|| opts.password.clone()),
                 ..ClientConfig::default()
             },
         ));

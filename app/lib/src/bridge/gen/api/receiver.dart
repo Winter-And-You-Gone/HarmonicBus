@@ -57,12 +57,21 @@ class ReceiverSession {
   /// Start a receiver: bind control 46000 + audio 46001, advertise mDNS,
   /// open the default output device. Fails synchronously on bind/device
   /// errors.
+  ///
+  /// `group`/`password` define the group this receiver serves: `""` for
+  /// either means the default group / no password. Only senders declaring
+  /// the same group are admitted; a non-empty password switches admission
+  /// to a challenge–response the sender must answer with the same password.
   static Future<ReceiverSession> start({
     required String name,
     required double jitterMs,
+    required String group,
+    required String password,
   }) => RustLib.instance.api.crateApiReceiverReceiverSessionStart(
     name: name,
     jitterMs: jitterMs,
+    group: group,
+    password: password,
   );
 
   /// Kick every live source (bye), flush, and tear down. Idempotent.

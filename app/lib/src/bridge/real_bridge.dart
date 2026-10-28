@@ -147,7 +147,7 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   @override
-  Future<void> startDiscovery() async {
+  Future<void> startDiscovery({required String group}) async {
     if (_disposed) return;
     final generation = ++_discoveryGeneration;
     // 幂等：先拆旧会话（不推空列表，避免 UI 在选择之间闪一下手动态）。
@@ -161,7 +161,7 @@ class RealBridge implements HarmonicBusBridge {
     }
     gen.DiscoverySession? session;
     try {
-      session = await gen.DiscoverySession.start();
+      session = await gen.DiscoverySession.start(group: group);
       if (_disposed || generation != _discoveryGeneration) {
         // stop/dispose 与 start 竞争：新会话立即关掉，不写已关闭的控制器。
         // 锁只在仍是本代持有时释放，避免抢走新 start 的锁。
@@ -208,6 +208,8 @@ class RealBridge implements HarmonicBusBridge {
   Future<void> startReceiver({
     required String deviceName,
     required JitterTier jitterTier,
+    String group = '',
+    String password = '',
   }) async {
     final generation = ++_receiverGeneration;
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
@@ -229,6 +231,8 @@ class RealBridge implements HarmonicBusBridge {
       session = await gen.ReceiverSession.start(
         name: deviceName,
         jitterMs: jitterTier.targetMs,
+        group: group,
+        password: password,
       );
       if (_disposed || generation != _receiverGeneration) {
         // stop/dispose 与 start 竞争：锁只在仍是本代持有时释放。
@@ -335,6 +339,8 @@ class RealBridge implements HarmonicBusBridge {
   Future<void> startSender({
     required String host,
     required String deviceName,
+    String group = '',
+    String password = '',
   }) async {
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
     await _teardownSender();
@@ -343,6 +349,8 @@ class RealBridge implements HarmonicBusBridge {
       final session = await gen.SenderSession.start(
         peer: withCtrlPort(host),
         name: deviceName,
+        group: group,
+        password: password,
       );
       _sender = session;
       _senderSub = session.snapshotStream().listen(

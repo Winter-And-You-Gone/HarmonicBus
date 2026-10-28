@@ -124,6 +124,47 @@ impl std::fmt::Display for ServerSendError {
 
 impl std::error::Error for ServerSendError {}
 
+/// Group admission policy for one server (docs/protocol.md §1「群组」).
+///
+/// `name` is the group this receiver serves: `None`/`""` = 默认群组. A
+/// `hello` must declare exactly this group (`None` and `""` are the same
+/// default group; a named group must match byte-for-byte). `password`
+/// protects the group: when `Some`, admission is a challenge–response —
+/// a captured `Auth` frame cannot be replayed on another connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupConfig {
+    /// Group name served by this receiver (`None`/`""` = 默认群组).
+    pub name: Option<String>,
+    /// Group password; `None`/empty = no password required.
+    pub password: Option<String>,
+}
+
+impl GroupConfig {
+    /// Default group, no password (identical to v1 behavior).
+    pub fn open() -> Self {
+        Self::default()
+    }
+
+    /// Group name normalized for comparisons (`""` → `None`).
+    pub fn normalized_name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|n| !n.is_empty())
+    }
+
+    /// Whether this group requires a password.
+    pub fn requires_password(&self) -> bool {
+        self.password.as_deref().is_some_and(|p| !p.is_empty())
+    }
+
+    /// Auth key for this group (`None` when no password is set).
+    pub fn key(&self) -> Option<[u8; 32]> {
+        let password = self.password.as_deref().filter(|p| !p.is_empty())?;
+        Some(crate::auth::group_key(
+            self.normalized_name().unwrap_or(""),
+            password,
+        ))
+    }
+}
+
 /// Knobs for [`ControlServer::bind`]. Defaults follow docs/protocol.md §1.
 pub struct ServerConfig {
     /// Source slot limit; `hello` beyond it is answered `busy`. Contract: 8.
@@ -137,6 +178,8 @@ pub struct ServerConfig {
     pub idle_timeout: Duration,
     /// Max time a connection may spend between accept and `welcome`.
     pub handshake_timeout: Duration,
+    /// Group this receiver serves (name + optional password).
+    pub group: GroupConfig,
     /// Internal poll granularity (socket read timeout / housekeeping period).
     /// Smaller = more timely timeout detection, more wakeups. Default 50ms.
     pub tick: Duration,
@@ -152,6 +195,7 @@ impl Default for ServerConfig {
             keepalive_idle: Duration::from_secs(crate::KEEPALIVE_SECS),
             idle_timeout: Duration::from_secs(crate::TIMEOUT_SECS),
             handshake_timeout: Duration::from_secs(3),
+            group: GroupConfig::open(),
             tick: Duration::from_millis(50),
             clock: Arc::new(SystemClock),
         }
@@ -301,7 +345,7 @@ impl ServerShared {
         let (tx, rx) = mpsc::channel::<OutMsg>();
         spawn_writer(Arc::clone(&stream), rx);
 
-        // ---- 握手：hello → welcome / busy ----
+        // ---- 握手：群组校验 → (口令质询) → hello → welcome / busy ----
         let deadline = clock.now_ns() + self.cfg.handshake_timeout.as_nanos() as u64;
         let session_id: SourceId;
         loop {
@@ -309,7 +353,7 @@ impl ServerShared {
                 return;
             }
             match fr.read_frame(&stream, tick) {
-                Ok(Some(ControlMsg::Hello { name, proto })) => {
+                Ok(Some(ControlMsg::Hello { name, proto, group })) => {
                     if proto != PROTO_VERSION {
                         let _ = self.send_to(
                             &tx,
@@ -322,6 +366,72 @@ impl ServerShared {
                             reason: "proto mismatch".to_owned(),
                         });
                         return;
+                    }
+                    // 群组隔离（docs/protocol.md §1「群组」）：声明的群组必须与
+                    // 本接收端服务的群组完全一致；默认群组视为 ""。
+                    let wanted = group.as_deref().filter(|g| !g.is_empty());
+                    let served = self.cfg.group.normalized_name();
+                    if wanted != served {
+                        let reason = match served {
+                            Some(g) => format!("group mismatch (this receiver serves \"{g}\")"),
+                            None => {
+                                "group mismatch (this receiver serves the default group)".to_owned()
+                            }
+                        };
+                        let _ = self.send_to(
+                            &tx,
+                            &ControlMsg::Busy {
+                                reason: reason.clone(),
+                            },
+                        );
+                        self.emit(ServerEvent::Rejected { name, reason });
+                        return;
+                    }
+                    // 口令群组：发一次性 nonce，等 Auth；三次心跳周期内没等到就断开。
+                    if let Some(key) = self.cfg.group.key() {
+                        let nonce = crate::auth::new_nonce();
+                        if self
+                            .send_to(
+                                &tx,
+                                &ControlMsg::Challenge {
+                                    nonce: crate::auth::hex_encode(&nonce),
+                                },
+                            )
+                            .is_err()
+                        {
+                            return;
+                        }
+                        // 质询不占用握手总超时之外的时间预算：沿用同一 deadline。
+                        loop {
+                            if self.stop.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            match fr.read_frame(&stream, tick) {
+                                Ok(Some(ControlMsg::Auth { proof: proof_hex })) => {
+                                    let ok = crate::auth::hex_decode(&proof_hex)
+                                        .is_some_and(|p| crate::auth::verify(&key, &nonce, &p));
+                                    if !ok {
+                                        let reason = "wrong group password".to_owned();
+                                        let _ = self.send_to(
+                                            &tx,
+                                            &ControlMsg::Busy {
+                                                reason: reason.clone(),
+                                            },
+                                        );
+                                        self.emit(ServerEvent::Rejected { name, reason });
+                                        return;
+                                    }
+                                    break; // 认证通过 → 继续入会
+                                }
+                                Ok(Some(_)) => continue, // 质询期间其他消息：忽略
+                                Ok(None) => {
+                                    if clock.now_ns() >= deadline {
+                                        return; // 认证超时：静默断开
+                                    }
+                                }
+                                Err(_) => return,
+                            }
+                        }
                     }
                     match self.admit(&name, tx.clone()) {
                         Ok((id, resumed)) => {
@@ -690,6 +800,7 @@ mod tests {
             let hello = frame_control_msg(&ControlMsg::Hello {
                 name: format!("storm-{i}"),
                 proto: PROTO_VERSION,
+                group: None,
             })
             .unwrap();
             c.write_all(&hello).unwrap();

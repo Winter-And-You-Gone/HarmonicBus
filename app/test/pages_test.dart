@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/widgets/diagnostics_log_card.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
 import 'package:harmonic_bus/src/widgets/metrics_chart.dart';
@@ -95,7 +96,7 @@ void main() {
 
     await tester.tap(find.text('客厅接收端'));
     await tester.pump();
-    expect(find.byType(TextField), findsNothing); // 手动输入框不显示
+    expect(find.byKey(manualHostFieldKey), findsNothing); // 手动输入框不显示
 
     await tester.tap(find.text('开始发送'));
     await tester.pump(); // connecting
@@ -125,8 +126,8 @@ void main() {
     // 手动输入永远保留在发现列表之后。
     await tester.tap(find.text('手动输入'));
     await tester.pump();
-    expect(find.byType(TextField), findsOneWidget);
-    await tester.enterText(find.byType(TextField), '192.168.1.20');
+    expect(find.byKey(manualHostFieldKey), findsOneWidget);
+    await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
     await tester.tap(find.text('开始发送'));
     await tester.pump(); // connecting
@@ -183,7 +184,7 @@ void main() {
 
     await tester.tap(find.text('手动输入'));
     await tester.pump();
-    await tester.enterText(find.byType(TextField), '192.168.1.20');
+    await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
     await tester.tap(find.text('开始发送'));
     await tester.pump();

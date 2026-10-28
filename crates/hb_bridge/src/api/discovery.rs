@@ -20,7 +20,7 @@ use crate::session;
 /// 500 ms keeps the list responsive without busy-looping.
 const POLL_PERIOD: Duration = Duration::from_millis(500);
 
-/// One receiver found by mDNS, shaped for the UI.
+/// One receiver found by discovery, shaped for the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredReceiver {
     /// mDNS instance name (stable identity while the receiver is up).
@@ -54,11 +54,12 @@ impl From<hb_net::ReceiverEndpoint> for DiscoveredReceiver {
 pub struct DiscoverySession(pub(crate) RustAutoOpaque<Arc<session::DiscoveryCore>>);
 
 impl DiscoverySession {
-    /// Open the mDNS daemon and start browsing. Fails only when the daemon or
-    /// browse setup fails (e.g. no network stack); no receivers found is an
-    /// empty stream, not an error.
-    pub fn start() -> Result<DiscoverySession> {
-        let core = session::DiscoveryCore::start()?;
+    /// Open the mDNS daemon and start browsing for `group`'s receivers
+    /// (`""` = 默认群组). Fails only when the daemon or browse setup fails
+    /// (e.g. no network stack); no receivers found is an empty stream, not
+    /// an error.
+    pub fn start(group: String) -> Result<DiscoverySession> {
+        let core = session::DiscoveryCore::start(group)?;
         Ok(Self(RustAutoOpaque::new(core)))
     }
 
@@ -109,6 +110,7 @@ mod tests {
             instance: "living-room".into(),
             addr: SocketAddr::new(IpAddr::from([192, 168, 1, 20]), 46000),
             name: "客厅接收端".into(),
+            gid: None,
         };
         let d = DiscoveredReceiver::from(ep);
         assert_eq!(d.instance, "living-room");
@@ -127,6 +129,7 @@ mod tests {
                 46000,
             ),
             name: "v6".into(),
+            gid: None,
         };
         let d = DiscoveredReceiver::from(ep);
         assert_eq!(d.host, "fe80::1");

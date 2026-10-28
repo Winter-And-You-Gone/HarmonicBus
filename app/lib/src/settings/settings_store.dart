@@ -17,12 +17,20 @@ class SettingsData {
     this.jitterTier,
     this.locale,
     this.lastRole,
+    this.groupName,
+    this.groupPassword,
   });
 
   final String? deviceName;
   final JitterTier? jitterTier;
   final AppLocale? locale;
   final AppRole? lastRole;
+
+  /// 群组名；null/空 = 默认群组。
+  final String? groupName;
+
+  /// 群组口令；null/空 = 群组不设密码。只用于计算应答，不上网传输。
+  final String? groupPassword;
 }
 
 /// Settings persistence boundary.
@@ -40,6 +48,8 @@ class SettingsStore {
   static const _kJitterTier = 'settings.jitterTier';
   static const _kLocale = 'settings.locale';
   static const _kLastRole = 'settings.lastRole';
+  static const _kGroupName = 'settings.groupName';
+  static const _kGroupPassword = 'settings.groupPassword';
 
   Future<SettingsData> load() async {
     try {
@@ -49,6 +59,8 @@ class SettingsStore {
         jitterTier: _parseJitterTier(prefs.getString(_kJitterTier)),
         locale: _parseLocale(prefs.getString(_kLocale)),
         lastRole: _parseRole(prefs.getString(_kLastRole)),
+        groupName: prefs.getString(_kGroupName),
+        groupPassword: prefs.getString(_kGroupPassword),
       );
     } on Object catch (error) {
       debugPrint('SettingsStore: load failed: $error');
@@ -82,6 +94,18 @@ class SettingsStore {
         await prefs.remove(_kLastRole);
       } else {
         await prefs.setString(_kLastRole, lastRole.name);
+      }
+      final groupName = data.groupName;
+      if (groupName == null) {
+        await prefs.remove(_kGroupName);
+      } else {
+        await prefs.setString(_kGroupName, groupName);
+      }
+      final groupPassword = data.groupPassword;
+      if (groupPassword == null) {
+        await prefs.remove(_kGroupPassword);
+      } else {
+        await prefs.setString(_kGroupPassword, groupPassword);
       }
     } on Object catch (error) {
       debugPrint('SettingsStore: save failed: $error');

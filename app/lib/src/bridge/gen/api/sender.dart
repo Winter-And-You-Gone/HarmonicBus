@@ -31,16 +31,25 @@ class SenderSession {
   /// Start a sender toward `peer` ("host:port"; resolved synchronously so
   /// malformed addresses fail fast). `device` selects a loopback capture
   /// device by friendly name (None = default) — Windows only; on Android
-  /// it is ignored (platform-supplied capture). Reconnects with backoff
-  /// until `stop`.
+  /// it is ignored (platform-supplied capture).
+  ///
+  /// `group`/`password` select the group to join: `""` for either means
+  /// the default group / no password. The receiver refuses a `hello` with
+  /// a different group, and answers a `challenge` when the group is
+  /// password-protected (the password itself never crosses the wire).
+  /// Reconnects with backoff until `stop`.
   static Future<SenderSession> start({
     required String peer,
     required String name,
     String? device,
+    required String group,
+    required String password,
   }) => RustLib.instance.api.crateApiSenderSenderSessionStart(
     peer: peer,
     name: name,
     device: device,
+    group: group,
+    password: password,
   );
 
   /// Send bye (flushed) and tear down workers. Idempotent.

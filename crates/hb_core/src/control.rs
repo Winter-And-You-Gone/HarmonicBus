@@ -77,6 +77,12 @@ mod tests {
             ControlMsg::Hello {
                 name: "A".into(),
                 proto: PROTO_VERSION,
+                group: None,
+            },
+            ControlMsg::Hello {
+                name: "A".into(),
+                proto: PROTO_VERSION,
+                group: Some("客厅".into()),
             },
             ControlMsg::Welcome {
                 session_id: 1,
@@ -84,6 +90,12 @@ mod tests {
             },
             ControlMsg::Busy {
                 reason: "full".into(),
+            },
+            ControlMsg::Challenge {
+                nonce: "ab12".into(),
+            },
+            ControlMsg::Auth {
+                proof: "cd34".into(),
             },
             ControlMsg::Ping { t1_ns: 1 },
             ControlMsg::Pong { t1_ns: 1, t4_ns: 2 },
@@ -105,5 +117,34 @@ mod tests {
             let json = serde_json::to_string(&m).unwrap();
             assert_eq!(serde_json::from_str::<ControlMsg>(&json).unwrap(), m);
         }
+    }
+
+    /// 兼容性契约：v1 客户端的 hello（无 group 字段）必须可解码为
+    /// `group: None`，且 None 时序列化回原样（不出现 group 键）。
+    #[test]
+    fn hello_group_is_backward_compatible() {
+        let v1 = r#"{"t":"hello","d":{"name":"old","proto":1}}"#;
+        let msg: ControlMsg = serde_json::from_str(v1).unwrap();
+        assert_eq!(
+            msg,
+            ControlMsg::Hello {
+                name: "old".into(),
+                proto: 1,
+                group: None
+            }
+        );
+        let json = serde_json::to_string(&msg).unwrap();
+        assert_eq!(json, v1);
+        // 带群组的 hello 序列化带 group 键。
+        let json = serde_json::to_string(&ControlMsg::Hello {
+            name: "new".into(),
+            proto: 1,
+            group: Some("G".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            r#"{"t":"hello","d":{"name":"new","proto":1,"group":"G"}}"#
+        );
     }
 }

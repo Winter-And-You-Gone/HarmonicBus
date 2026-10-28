@@ -104,6 +104,7 @@ fn handshake_hello_welcome_and_events() {
         &ControlMsg::Hello {
             name: "desk-a".into(),
             proto: 1,
+            group: None,
         },
     );
     let welcome = wait_for(2000, "welcome", || recv_frame(&c, TICK).unwrap());
@@ -153,6 +154,7 @@ fn busy_when_sources_full() {
         &ControlMsg::Hello {
             name: "A".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "A welcome", || {
@@ -168,6 +170,7 @@ fn busy_when_sources_full() {
         &ControlMsg::Hello {
             name: "B".into(),
             proto: 1,
+            group: None,
         },
     );
     let busy = wait_for(2000, "B busy", || match recv_frame(&b, TICK).unwrap() {
@@ -197,6 +200,7 @@ fn proto_mismatch_is_refused() {
         &ControlMsg::Hello {
             name: "v2-client".into(),
             proto: 2,
+            group: None,
         },
     );
     wait_until(2000, "busy frame", || {
@@ -224,6 +228,7 @@ fn keepalive_idle_ping_then_timeout_kick() {
         &ControlMsg::Hello {
             name: "silent".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "welcome", || {
@@ -275,6 +280,7 @@ fn responding_to_server_ping_prevents_kick() {
         &ControlMsg::Hello {
             name: "polite".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "welcome", || {
@@ -332,6 +338,7 @@ fn bye_closes_and_grace_resumes_same_session() {
         &ControlMsg::Hello {
             name: "solo".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "welcome", || {
@@ -371,6 +378,7 @@ fn bye_closes_and_grace_resumes_same_session() {
         &ControlMsg::Hello {
             name: "solo".into(),
             proto: 1,
+            group: None,
         },
     );
     let w = wait_for(2000, "resumed welcome", || {
@@ -424,6 +432,7 @@ fn bye_closes_and_grace_resumes_same_session() {
         &ControlMsg::Hello {
             name: "newcomer".into(),
             proto: 1,
+            group: None,
         },
     );
     let w = wait_for(2000, "newcomer welcome", || {
@@ -454,6 +463,7 @@ fn different_name_during_grace_is_refused_when_full() {
         &ControlMsg::Hello {
             name: "first".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "welcome", || {
@@ -477,6 +487,7 @@ fn different_name_during_grace_is_refused_when_full() {
         &ControlMsg::Hello {
             name: "second".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "busy", || {
@@ -498,6 +509,7 @@ fn meta_push_reaches_client() {
         &ControlMsg::Hello {
             name: "m".into(),
             proto: 1,
+            group: None,
         },
     );
     wait_until(2000, "welcome", || {
@@ -879,6 +891,199 @@ fn udp_end_to_end_with_session_filter() {
 }
 
 // ---------------------------------------------------------------------------
+// 群组隔离与口令质询（docs/protocol.md §1「群组」）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn group_mismatch_is_refused_with_busy() {
+    let clock = Arc::new(FakeClock::new());
+    let cfg = ServerConfig {
+        group: hb_net::GroupConfig {
+            name: Some("客厅".into()),
+            password: None,
+        },
+        ..fake_server_cfg(clock)
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    // 默认群组客户端尝试加入「客厅」组：busy 说明原因，且不发 welcome。
+    let c = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c,
+        &ControlMsg::Hello {
+            name: "outsider".into(),
+            proto: 1,
+            group: None,
+        },
+    );
+    let reply = wait_for(2000, "busy", || recv_frame(&c, TICK).unwrap());
+    match reply {
+        ControlMsg::Busy { reason } => assert!(
+            reason.contains("group mismatch"),
+            "unexpected busy reason: {reason}"
+        ),
+        other => panic!("expected busy, got {other:?}"),
+    }
+    let rejected = wait_for(2000, "Rejected event", || {
+        server
+            .poll_events()
+            .into_iter()
+            .find(|e| matches!(e, ServerEvent::Rejected { .. }))
+    });
+    assert!(matches!(rejected, ServerEvent::Rejected { .. }));
+    drop(c);
+
+    // 同组客户端正常入会。
+    let c2 = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c2,
+        &ControlMsg::Hello {
+            name: "insider".into(),
+            proto: 1,
+            group: Some("客厅".into()),
+        },
+    );
+    let reply = wait_for(2000, "welcome", || recv_frame(&c2, TICK).unwrap());
+    assert!(matches!(reply, ControlMsg::Welcome { .. }), "got {reply:?}");
+    server.shutdown();
+}
+
+#[test]
+fn group_password_challenge_response_admits_the_right_password() {
+    let clock = Arc::new(FakeClock::new());
+    let cfg = ServerConfig {
+        group: hb_net::GroupConfig {
+            name: Some("客厅".into()),
+            password: Some("hunter2".into()),
+        },
+        ..fake_server_cfg(clock)
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    let c = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c,
+        &ControlMsg::Hello {
+            name: "desk".into(),
+            proto: 1,
+            group: Some("客厅".into()),
+        },
+    );
+    let nonce_hex = match wait_for(2000, "challenge", || recv_frame(&c, TICK).unwrap()) {
+        ControlMsg::Challenge { nonce } => nonce,
+        other => panic!("expected challenge, got {other:?}"),
+    };
+    let nonce = hb_net::auth::hex_decode(&nonce_hex).unwrap();
+    let key = hb_net::group_key("客厅", "hunter2");
+    send_frame(
+        &c,
+        &ControlMsg::Auth {
+            proof: hb_net::auth::hex_encode(&hb_net::proof(&key, &nonce)),
+        },
+    );
+    let reply = wait_for(2000, "welcome after auth", || recv_frame(&c, TICK).unwrap());
+    assert!(matches!(reply, ControlMsg::Welcome { .. }), "got {reply:?}");
+    server.shutdown();
+}
+
+#[test]
+fn group_password_wrong_password_is_refused() {
+    let clock = Arc::new(FakeClock::new());
+    let cfg = ServerConfig {
+        group: hb_net::GroupConfig {
+            name: None,
+            password: Some("hunter2".into()),
+        },
+        ..fake_server_cfg(clock)
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    let c = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c,
+        &ControlMsg::Hello {
+            name: "desk".into(),
+            proto: 1,
+            group: None,
+        },
+    );
+    let nonce_hex = match wait_for(2000, "challenge", || recv_frame(&c, TICK).unwrap()) {
+        ControlMsg::Challenge { nonce } => nonce,
+        other => panic!("expected challenge, got {other:?}"),
+    };
+    let nonce = hb_net::auth::hex_decode(&nonce_hex).unwrap();
+    let wrong_key = hb_net::group_key("", "not-the-password");
+    send_frame(
+        &c,
+        &ControlMsg::Auth {
+            proof: hb_net::auth::hex_encode(&hb_net::proof(&wrong_key, &nonce)),
+        },
+    );
+    let reply = wait_for(2000, "busy", || recv_frame(&c, TICK).unwrap());
+    match reply {
+        ControlMsg::Busy { reason } => assert!(
+            reason.contains("password"),
+            "unexpected busy reason: {reason}"
+        ),
+        other => panic!("expected busy, got {other:?}"),
+    }
+    server.shutdown();
+}
+
+/// 口令群组下，ControlClient 端到端：正确密码入会，错误密码收到 Rejected。
+#[test]
+fn control_client_joins_password_group_end_to_end() {
+    let clock = Arc::new(FakeClock::new());
+    let cfg = ServerConfig {
+        group: hb_net::GroupConfig {
+            name: Some("书房".into()),
+            password: Some("s3cret".into()),
+        },
+        ..fake_server_cfg(clock)
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    let ok = ControlClient::start(
+        addr,
+        ClientConfig {
+            group: Some("书房".into()),
+            password: Some("s3cret".into()),
+            ..tiny_client_cfg("ok-client")
+        },
+    );
+    let joined = wait_for(3000, "Connected", || {
+        ok.poll_events().into_iter().find_map(|e| match e {
+            ClientEvent::Connected { session_id, .. } => Some(session_id),
+            _ => None,
+        })
+    });
+    assert!(joined > 0);
+    ok.disconnect("test done");
+
+    let bad = ControlClient::start(
+        addr,
+        ClientConfig {
+            group: Some("书房".into()),
+            password: Some("wrong".into()),
+            ..tiny_client_cfg("bad-client")
+        },
+    );
+    let reason = wait_for(3000, "Rejected", || {
+        bad.poll_events().into_iter().find_map(|e| match e {
+            ClientEvent::Rejected { reason } => Some(reason),
+            _ => None,
+        })
+    });
+    assert!(reason.contains("password"), "unexpected reason: {reason}");
+    bad.shutdown();
+    server.shutdown();
+}
+
+// ---------------------------------------------------------------------------
 // fake-server 辅助（与 ControlClient 对打）
 // ---------------------------------------------------------------------------
 
@@ -887,11 +1092,16 @@ fn expect_hello(stream: &TcpStream) -> ControlMsg {
         Some(m @ ControlMsg::Hello { .. }) => Some(m),
         _ => None,
     });
-    let ControlMsg::Hello { name, proto } = msg else {
+    let ControlMsg::Hello { name, proto, group } = msg else {
         unreachable!()
     };
     assert_eq!(proto, 1);
-    ControlMsg::Hello { name, proto }
+    assert_eq!(group, None);
+    ControlMsg::Hello {
+        name,
+        proto,
+        group: None,
+    }
 }
 
 fn write_frame(stream: &TcpStream, msg: &ControlMsg) {

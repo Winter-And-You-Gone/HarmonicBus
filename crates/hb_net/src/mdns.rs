@@ -18,15 +18,20 @@ use std::time::Duration;
 
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
+use crate::auth::{GID_LEN, gid_from_hex, gid_hex, optional_gid};
+
 /// Service type in mdns-sd's fully-qualified form.
 pub const MDNS_SERVICE_TYPE: &str = "_harmonicbus._tcp.local.";
 /// TXT protocol version key; instances with a value other than `1` are ignored.
 pub const TXT_KEY_VERSION: &str = "v";
 /// TXT display-name key.
 pub const TXT_KEY_NAME: &str = "name";
+/// TXT group-fingerprint key (16 lowercase hex chars); absent = 默认群组
+/// (docs/protocol.md §0「群组」). Browsers filter instances by it.
+pub const TXT_KEY_GID: &str = "gid";
 
 /// One discovered receiver: browse target (control TCP endpoint) + display
-/// name from TXT.
+/// name from TXT + the announcing group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverEndpoint {
     /// mDNS instance name (the part before the service type).
@@ -35,6 +40,8 @@ pub struct ReceiverEndpoint {
     pub addr: SocketAddr,
     /// Display name from TXT `name` (falls back to `instance`).
     pub name: String,
+    /// Group fingerprint from TXT `gid`; `None` = 默认群组 (or a v1 peer).
+    pub gid: Option<[u8; GID_LEN]>,
 }
 
 /// Discovery event stream, polled by the host.
@@ -55,8 +62,9 @@ pub enum DiscoveryEvent {
 /// without any network.
 pub trait Discovery: Send + Sync {
     /// Receiver: (re-)announce this control port with TXT `v=1`,
-    /// `name=<display name>`. Calling again re-registers (e.g. name change).
-    fn advertise(&self, port: u16, name: &str) -> io::Result<()>;
+    /// `name=<display name>`, and `gid=<fingerprint>` when `group` is a
+    /// non-empty name. Calling again re-registers (e.g. name change).
+    fn advertise(&self, port: u16, name: &str, group: Option<&str>) -> io::Result<()>;
 
     /// Receiver: withdraw the announcement (graceful mDNS goodbye).
     fn stop_advertise(&self) -> io::Result<()>;
@@ -128,6 +136,9 @@ fn snapshot_from_resolved(info: &mdns_sd::ResolvedService) -> ResolvedSnapshot {
 
 /// Map one resolved instance to an endpoint. Rejects instances whose TXT
 /// `v` is missing or != `1` (protocol.md §0: v1 is fixed, no negotiation).
+/// A malformed TXT `gid` is treated as absent (默认群组) rather than fatal —
+/// it can only come from a broken advertiser, never a security boundary here
+/// (the TCP handshake re-verifies group membership).
 fn endpoint_from_snapshot(s: &ResolvedSnapshot) -> Option<ReceiverEndpoint> {
     if s.ty_domain != MDNS_SERVICE_TYPE {
         return None;
@@ -140,6 +151,7 @@ fn endpoint_from_snapshot(s: &ResolvedSnapshot) -> Option<ReceiverEndpoint> {
         Some(n) if !n.is_empty() => n.clone(),
         _ => instance.clone(),
     };
+    let gid = s.txt.get(TXT_KEY_GID).and_then(|v| gid_from_hex(v));
     // 选择顺序：最小的 IPv4（确定性），否则最小的 IPv6。
     let ip = *s.addresses.iter().min_by_key(|ip| match ip {
         IpAddr::V4(v4) => (0u8, u128::from(u32::from(*v4))),
@@ -149,6 +161,7 @@ fn endpoint_from_snapshot(s: &ResolvedSnapshot) -> Option<ReceiverEndpoint> {
         instance,
         addr: SocketAddr::new(ip, s.port),
         name,
+        gid,
     })
 }
 
@@ -156,7 +169,7 @@ fn endpoint_from_snapshot(s: &ResolvedSnapshot) -> Option<ReceiverEndpoint> {
 #[derive(Debug, Default)]
 pub struct FakeDiscovery {
     events: Mutex<Vec<DiscoveryEvent>>,
-    advertised: Mutex<Option<(u16, String)>>,
+    advertised: Mutex<Option<(u16, String, Option<String>)>>,
     advertise_stopped: AtomicBool,
     browsing: AtomicBool,
 }
@@ -173,7 +186,7 @@ impl FakeDiscovery {
     }
 
     /// Last `advertise` call, for assertions.
-    pub fn advertised(&self) -> Option<(u16, String)> {
+    pub fn advertised(&self) -> Option<(u16, String, Option<String>)> {
         self.advertised.lock().unwrap().clone()
     }
 
@@ -189,8 +202,8 @@ impl FakeDiscovery {
 }
 
 impl Discovery for FakeDiscovery {
-    fn advertise(&self, port: u16, name: &str) -> io::Result<()> {
-        *self.advertised.lock().unwrap() = Some((port, name.to_owned()));
+    fn advertise(&self, port: u16, name: &str, group: Option<&str>) -> io::Result<()> {
+        *self.advertised.lock().unwrap() = Some((port, name.to_owned(), group.map(str::to_owned)));
         self.advertise_stopped.store(false, Ordering::SeqCst);
         Ok(())
     }
@@ -296,7 +309,7 @@ fn host_label(name: &str) -> String {
 }
 
 impl Discovery for MdnsDiscovery {
-    fn advertise(&self, port: u16, name: &str) -> io::Result<()> {
+    fn advertise(&self, port: u16, name: &str, group: Option<&str>) -> io::Result<()> {
         // 先撤旧实例，避免同名残留。
         if let Some(old) = self.registered.lock().unwrap().take()
             && let Ok(status) = self.daemon.unregister(&old)
@@ -305,12 +318,15 @@ impl Discovery for MdnsDiscovery {
         }
         let name = if name.is_empty() { "HarmonicBus" } else { name };
         let host = format!("{}.local.", host_label(name));
-        let props: HashMap<String, String> = [
+        let mut props: HashMap<String, String> = [
             (TXT_KEY_VERSION.to_owned(), "1".to_owned()),
             (TXT_KEY_NAME.to_owned(), name.to_owned()),
         ]
         .into_iter()
         .collect();
+        if let Some(gid) = group.and_then(optional_gid) {
+            props.insert(TXT_KEY_GID.to_owned(), gid_hex(&gid));
+        }
         let info = ServiceInfo::new(
             MDNS_SERVICE_TYPE,
             name,
@@ -442,6 +458,28 @@ mod tests {
         assert_eq!(ep.instance, "客厅接收端");
         assert_eq!(ep.name, "接收端A");
         assert_eq!(ep.addr, SocketAddr::from(([127, 0, 0, 1], 46000)));
+        // 无 gid TXT = 默认群组。
+        assert_eq!(ep.gid, None);
+    }
+
+    /// TXT gid 契约：合法 hex 解析为指纹，非法值按默认群组处理（不致命）。
+    #[test]
+    fn resolved_gid_txt_is_parsed_leniently() {
+        let gid = crate::auth::group_gid("客厅");
+        let ok = snapshot(
+            "a._harmonicbus._tcp.local.",
+            46000,
+            &[IpAddr::from([127, 0, 0, 1])],
+            &[("v", "1"), ("gid", &crate::auth::gid_hex(&gid))],
+        );
+        assert_eq!(endpoint_from_snapshot(&ok).unwrap().gid, Some(gid));
+        let bad = snapshot(
+            "b._harmonicbus._tcp.local.",
+            46000,
+            &[IpAddr::from([127, 0, 0, 1])],
+            &[("v", "1"), ("gid", "nothex!!")],
+        );
+        assert_eq!(endpoint_from_snapshot(&bad).unwrap().gid, None);
     }
 
     #[test]
@@ -485,8 +523,8 @@ mod tests {
     #[test]
     fn fake_discovery_is_injectable_and_records_calls() {
         let fake = FakeDiscovery::new();
-        fake.advertise(46000, "recvr").unwrap();
-        assert_eq!(fake.advertised(), Some((46000, "recvr".to_owned())));
+        fake.advertise(46000, "recvr", None).unwrap();
+        assert_eq!(fake.advertised(), Some((46000, "recvr".to_owned(), None)));
         fake.browse().unwrap();
         assert!(fake.is_browsing());
 
@@ -494,6 +532,7 @@ mod tests {
             instance: "recvr._harmonicbus._tcp.local.".into(),
             addr: SocketAddr::from(([192, 168, 1, 9], 46000)),
             name: "recvr".into(),
+            gid: None,
         };
         fake.push(DiscoveryEvent::Up(ep.clone()));
         fake.push(DiscoveryEvent::Down {
@@ -509,6 +548,13 @@ mod tests {
         // next_receiver 直接消费注入的事件。
         fake.push(DiscoveryEvent::Up(ep.clone()));
         assert_eq!(next_receiver(&fake, 1, Duration::ZERO), Some(ep));
+
+        // advertise 记录群组参数。
+        fake.advertise(46000, "recvr", Some("客厅")).unwrap();
+        assert_eq!(
+            fake.advertised(),
+            Some((46000, "recvr".to_owned(), Some("客厅".to_owned())))
+        );
     }
 
     #[test]
@@ -525,7 +571,7 @@ mod tests {
     #[ignore = "needs real network interfaces"]
     fn real_daemon_register_unregister_smoke() {
         let d = MdnsDiscovery::new().unwrap();
-        d.advertise(46000, "smoke-receiver").unwrap();
+        d.advertise(46000, "smoke-receiver", None).unwrap();
         thread::sleep(Duration::from_millis(200));
         d.stop_advertise().unwrap();
     }
