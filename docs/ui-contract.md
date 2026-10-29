@@ -82,9 +82,14 @@ Text(this.s.startReceiver)
 3. Flutter 页面 + ArkTS 页面各自实现，但文案/尺寸只能引用生成常量
 4. 更新 `docs/manual-test-checklist.md`，两端各验一次
 
-## 5. 布局结构：侧栏导航（2026-10-29）
+## 5. 布局结构：桌面侧栏 / 手机底部导航（2026-10-29）
 
-Flutter 端已改为**单一外壳 + 左侧栏导航**（`app/lib/src/pages/shell_page.dart`）：左侧固定 220 px（窄于 720 px 收成 72 px 纯图标），三项为 **采集端 / 接收端 / 设置**，右侧为内容区（顶部标题 + 分隔线 + 页面内容）。启动默认停在接收端，并沿用 `settings.lastRole` 记住上次角色；切页用 `IndexedStack` 保活，不触发任何会话 start/stop。
+Flutter 端是**单一外壳 + 三项导航**（`app/lib/src/pages/shell_page.dart`），导航形态按平台自动选择：
+
+- **Windows 桌面**：左侧固定 220 px（窄于 720 px 收成 72 px 纯图标）+ 右侧内容区。侧栏放不下时折叠，不改成底部条。
+- **手机（Android/iOS）**：**底部导航栏**（`_BottomNav`，56 px + 安全区，白底 + 1px 顶边线，三项等分）。手机上竖屏宽度放不下"侧栏 + 混音台"，且拇指够不到屏幕顶部，所以不用侧栏。选中项用 `accent` 底色块 + `foreground` 文字，与桌面侧栏同一套令牌。
+
+两端共用：三项为 **采集端 / 接收端 / 设置**；启动默认停在接收端，并沿用 `settings.lastRole` 记住上次角色；切页用 `IndexedStack` 保活，不触发任何会话 start/stop。`ShellPage.layout` 可强制nav形态（仅测试用）。
 
 鸿蒙端（`harmonyos/.../pages/Index.ets`）目前仍是**按钮式首页**（接收端 / 采集端 / 设置三个按钮），与 Flutter 的结构尚未对齐 —— 已在 `docs/manual-test-checklist.md` 记为待办。两端的**文案与配色**仍由 `ui-contract/` 统一（105 键），这一层没有漂移。
 

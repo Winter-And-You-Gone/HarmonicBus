@@ -21,6 +21,9 @@ const navSettingsKey = Key('nav.settings');
 /// 外壳侧栏容器（窄屏宽度断言用）。
 const shellSidebarKey = Key('shell.sidebar');
 
+/// 手机端底部导航容器。
+const shellBottomNavKey = Key('shell.bottomNav');
+
 /// 内容区顶部当前页标题。
 const shellContentTitleKey = Key('shell.contentTitle');
 
@@ -45,10 +48,17 @@ enum AppSection { capture, receive, settings }
 /// 初始选中项取自持久化的 `lastRole`（null = 接收端）；用户切换导航时写回
 /// `lastRole`，保持"记住上次角色"的既有行为。设置页不是角色，不写 lastRole。
 class ShellPage extends StatefulWidget {
-  const ShellPage({super.key});
+  const ShellPage({super.key, this.layout});
+
+  /// 强制导航形态（仅测试用）。null = 按平台自动判断：Windows 用侧栏，
+  /// 其余（Android/iOS）用底部导航。
+  final ShellLayout? layout;
 
   static const double sidebarWidth = 220;
   static const double sidebarCollapsedWidth = 72;
+
+  /// 手机底部导航条高度（不含系统手势条安全区）。
+  static const double bottomNavHeight = 56;
 
   /// 窗口窄于该值时侧栏只留图标（安卓手机/窄窗）。
   static const double collapseBreakpoint = 720;
@@ -56,6 +66,9 @@ class ShellPage extends StatefulWidget {
   @override
   State<ShellPage> createState() => _ShellPageState();
 }
+
+/// 导航形态：桌面侧栏 / 手机底部导航。
+enum ShellLayout { sidebar, bottomNav }
 
 class _ShellPageState extends State<ShellPage> {
   late final SettingsController _settings;
@@ -95,15 +108,29 @@ class _ShellPageState extends State<ShellPage> {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     final bridge = context.read<HarmonicBusBridge>();
-    final isDesktop = !kIsWeb && Platform.isWindows;
-    final body = Column(
+    final layout =
+        widget.layout ??
+        (!kIsWeb && Platform.isWindows
+            ? ShellLayout.sidebar
+            : ShellLayout.bottomNav);
+    return Scaffold(
+      backgroundColor: AppColor.background,
+      body: switch (layout) {
+        ShellLayout.sidebar => _WindowFrame(
+          child: _desktopBody(s, bridge),
+        ),
+        ShellLayout.bottomNav => _mobileBody(s, bridge),
+      },
+    );
+  }
+
+  /// 桌面：顶部标题栏 + 左侧栏 + 内容区。
+  Widget _desktopBody(Strings s, HarmonicBusBridge bridge) {
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // 整窗宽度的白条：左边品牌与页面标题，右边是自绘窗口按钮。
-        _TitleBar(
-          title: _titleFor(_section, s),
-          showWindowControls: isDesktop,
-        ),
+        _TitleBar(title: _titleFor(_section, s), showWindowControls: true),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -126,22 +153,7 @@ class _ShellPageState extends State<ShellPage> {
                     ),
                   ),
                   // 侧栏与内容区靠底色差分层，不用垂直分隔线。
-                  Expanded(
-                    child: IndexedStack(
-                      index: _section.index,
-                      children: [
-                        _built.contains(AppSection.capture)
-                            ? const SenderPage()
-                            : const SizedBox.shrink(),
-                        _built.contains(AppSection.receive)
-                            ? const ReceiverPage()
-                            : const SizedBox.shrink(),
-                        _built.contains(AppSection.settings)
-                            ? const SettingsPage()
-                            : const SizedBox.shrink(),
-                      ],
-                    ),
-                  ),
+                  Expanded(child: _pages()),
                 ],
               );
             },
@@ -149,11 +161,46 @@ class _ShellPageState extends State<ShellPage> {
         ),
       ],
     );
-    return Scaffold(
-      backgroundColor: AppColor.background,
-      body: isDesktop
-          ? _WindowFrame(child: body)
-          : SafeArea(child: body),
+  }
+
+  /// 手机：顶部标题栏 + 内容区 + 底部导航栏（拇指可达，不挤占内容宽度）。
+  ///
+  /// 底部安全区交给 [_BottomNav] 自己吃（它的白底要一直铺到屏幕底部）；
+  /// 外层若先吃掉，导航条下方会露出一条页面底色的灰带。
+  Widget _mobileBody(Strings s, HarmonicBusBridge bridge) {
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _TitleBar(title: _titleFor(_section, s), showWindowControls: false),
+          Expanded(child: _pages()),
+          _BottomNav(
+            section: _section,
+            onSelect: _select,
+            bridge: bridge,
+            s: s,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 三个页面常驻 [IndexedStack]，切页不重建、不触发会话启停。
+  Widget _pages() {
+    return IndexedStack(
+      index: _section.index,
+      children: [
+        _built.contains(AppSection.capture)
+            ? const SenderPage()
+            : const SizedBox.shrink(),
+        _built.contains(AppSection.receive)
+            ? const ReceiverPage()
+            : const SizedBox.shrink(),
+        _built.contains(AppSection.settings)
+            ? const SettingsPage()
+            : const SizedBox.shrink(),
+      ],
     );
   }
 }
@@ -549,6 +596,150 @@ class _Sidebar extends StatelessWidget {
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 手机端底部导航：三项等宽，图标在上文字在下。
+///
+/// 手机竖屏宽度不足以同时放侧栏和内容（侧栏会挤掉一半混音台），拇指也够
+/// 不到屏幕顶部，所以手机上用底部导航。选中项用 [AppColor.accent] 底色块 +
+/// [AppColor.foreground] 文字（与桌面侧栏同一套令牌），运行状态绿点叠在图标
+/// 右上角。
+class _BottomNav extends StatelessWidget {
+  const _BottomNav({
+    required this.section,
+    required this.onSelect,
+    required this.bridge,
+    required this.s,
+  });
+
+  final AppSection section;
+  final ValueChanged<AppSection> onSelect;
+  final HarmonicBusBridge bridge;
+  final Strings s;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: shellBottomNavKey,
+      decoration: const BoxDecoration(
+        color: AppColor.header,
+        border: Border(top: BorderSide(color: AppColor.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: ShellPage.bottomNavHeight,
+          child: Row(
+            children: [
+              _BottomNavItem(
+                itemKey: navCaptureKey,
+                icon: Icons.graphic_eq,
+                label: s.roleCapture,
+                selected: section == AppSection.capture,
+                onTap: () => onSelect(AppSection.capture),
+                status: StreamBuilder<SenderSnapshot>(
+                  stream: bridge.senderSnapshotStream,
+                  initialData: SenderSnapshot.idle,
+                  builder: (context, snap) =>
+                      snap.data!.link == SenderLinkState.connected
+                      ? const _Dot()
+                      : const SizedBox.shrink(),
+                ),
+              ),
+              _BottomNavItem(
+                itemKey: navReceiveKey,
+                icon: Icons.speaker,
+                label: s.roleReceive,
+                selected: section == AppSection.receive,
+                onTap: () => onSelect(AppSection.receive),
+                status: StreamBuilder<ReceiverSnapshot>(
+                  stream: bridge.receiverSnapshotStream,
+                  initialData: ReceiverSnapshot.idle,
+                  builder: (context, snap) =>
+                      snap.data!.running ? const _Dot() : const SizedBox.shrink(),
+                ),
+              ),
+              _BottomNavItem(
+                itemKey: navSettingsKey,
+                icon: Icons.settings_outlined,
+                label: s.settings,
+                selected: section == AppSection.settings,
+                onTap: () => onSelect(AppSection.settings),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNavItem extends StatelessWidget {
+  const _BottomNavItem({
+    required this.itemKey,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.status,
+  });
+
+  final Key itemKey;
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  /// 运行状态圆点（可选），叠在图标右上角。
+  final Widget? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = selected ? AppColor.foreground : AppColor.textSecondary;
+    final iconWidget = Icon(icon, size: 20, color: foreground);
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: Dimens.xs,
+          vertical: Dimens.xs,
+        ),
+        child: Material(
+          color: selected ? AppColor.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          child: InkWell(
+            key: itemKey,
+            borderRadius: BorderRadius.circular(Dimens.radiusMd),
+            onTap: onTap,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                status == null
+                    ? iconWidget
+                    : Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          iconWidget,
+                          Positioned(top: -2, right: -4, child: status!),
+                        ],
+                      ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: foreground,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

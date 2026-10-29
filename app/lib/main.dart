@@ -76,12 +76,20 @@ Future<AppLocale> _persistedLocale() async {
 
 /// 根组件：桥实例与设置控制器经 Provider 注入，页面只依赖抽象。
 class HarmonicBusApp extends StatelessWidget {
-  const HarmonicBusApp({super.key, required this.bridge, this.settings});
+  const HarmonicBusApp({
+    super.key,
+    required this.bridge,
+    this.settings,
+    this.layout,
+  });
 
   final HarmonicBusBridge bridge;
 
   /// main 载入后的实例；测试可直接传入。为空时创建一个进程内默认控制器。
   final SettingsController? settings;
+
+  /// 强制导航形态（仅测试用；null = 按平台自动判断）。
+  final ShellLayout? layout;
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +109,7 @@ class HarmonicBusApp extends StatelessWidget {
         theme: AppTheme.light(),
         // 单壳导航：不再用命名路由/初始路由；三个页面由 ShellPage 统一
         // 承载（首次进入后保活）。初始 section 读持久化 lastRole，null = 接收端。
-        home: const ShellPage(),
+        home: ShellPage(layout: layout),
       ),
     );
   }

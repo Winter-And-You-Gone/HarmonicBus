@@ -18,6 +18,7 @@ void main() {
     WidgetTester tester, {
     Size surface = const Size(1120, 780),
     AppRole? lastRole,
+    ShellLayout layout = ShellLayout.sidebar,
   }) async {
     tester.view.physicalSize = surface;
     tester.view.devicePixelRatio = 1;
@@ -29,7 +30,9 @@ void main() {
     addTearDown(settings.dispose);
     await settings.load();
     if (lastRole != null) settings.lastRole = lastRole;
-    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.pumpWidget(
+      HarmonicBusApp(bridge: bridge, settings: settings, layout: layout),
+    );
     return (bridge, settings);
   }
 
@@ -170,5 +173,72 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.byKey(shellTitleBarKey), findsOneWidget);
+  });
+
+  group('手机端底部导航', () {
+    // 竖屏手机视口（1080x2340 @440dpi ≈ 393x851 dp）。
+    const phone = Size(393, 851);
+
+    testWidgets('手机形态：底部导航替代侧栏，三项文字齐全且无窗口按钮', (tester) async {
+      await pumpShell(tester, surface: phone, layout: ShellLayout.bottomNav);
+      expect(tester.takeException(), isNull);
+
+      expect(find.byKey(shellBottomNavKey), findsOneWidget);
+      // 侧栏不再存在：手机宽度放不下侧栏 + 混音台。
+      expect(find.byKey(shellSidebarKey), findsNothing);
+      // 手机上不画窗口按钮（没有可最小化的窗口）。
+      expect(find.byKey(shellMinimizeKey), findsNothing);
+      expect(find.byKey(shellCloseKey), findsNothing);
+
+      // 三项都在底部导航里（文字始终可见，不是折叠成图标）。
+      final nav = find.byKey(shellBottomNavKey);
+      for (final label in ['采集端', '接收端', '设置']) {
+        expect(
+          find.descendant(of: nav, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      // 容器含 1px 顶部分隔线。
+      expect(
+        tester.getSize(find.byKey(shellBottomNavKey)).height,
+        ShellPage.bottomNavHeight + 1,
+      );
+    });
+
+    testWidgets('手机形态：点底部三项可切页且不溢出', (tester) async {
+      await pumpShell(tester, surface: phone, layout: ShellLayout.bottomNav);
+      expect(contentTitle(tester), '接收端 · 混音台');
+
+      await tester.tap(find.byKey(navCaptureKey));
+      await tester.pumpAndSettle();
+      expect(contentTitle(tester), '采集端 · 发送');
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(navSettingsKey));
+      await tester.pumpAndSettle();
+      expect(contentTitle(tester), '设置');
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(navReceiveKey));
+      await tester.pumpAndSettle();
+      expect(contentTitle(tester), '接收端 · 混音台');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('手机形态：切页保活与角色记忆仍生效', (tester) async {
+      final (_, settings) = await pumpShell(
+        tester,
+        surface: phone,
+        layout: ShellLayout.bottomNav,
+      );
+      await tester.tap(find.byKey(navCaptureKey));
+      await tester.pumpAndSettle();
+      expect(settings.lastRole, AppRole.capture);
+
+      // 设置页不是角色，不写 lastRole。
+      await tester.tap(find.byKey(navSettingsKey));
+      await tester.pumpAndSettle();
+      expect(settings.lastRole, AppRole.capture);
+    });
   });
 }
