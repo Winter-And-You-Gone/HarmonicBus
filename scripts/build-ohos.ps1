@@ -55,9 +55,9 @@ Push-Location $RepoRoot
 try {
     python scripts\export-ui-contract.py
     if ($LASTEXITCODE -ne 0) { throw "UI contract export failed — run it manually to see the key mismatch" }
-    python scripts\gen-arkts-ui.py --check
+    python scripts\gen-ui-tokens.py --check
     if ($LASTEXITCODE -ne 0) {
-        throw "Generated ArkTS UI constants are stale — run: python scripts\gen-arkts-ui.py"
+        throw "Generated ArkTS UI constants are stale — run: python scripts\gen-ui-tokens.py"
     }
 } finally {
     Pop-Location

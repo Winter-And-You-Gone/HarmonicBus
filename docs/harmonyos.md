@@ -41,7 +41,8 @@ harmonyos/
 │       │   └── types/libhb/        ArkTS 类型声明（index.d.ts）
 │       └── ets/
 │           ├── entryability/       UIAbility 入口
-│           ├── pages/Index.ets     首页 / 接收端 / 采集端 / 设置
+│           ├── pages/Index.ets     底部导航外壳：采集端 / 接收端 / 设置
+│           ├── common/Widgets.ets    共享控件（卡片/按钮/输入框/徽章/提示条/分段）
 │           └── common/NativeCore.ets  原生句柄的 TypeScript 封装
 ├── hvigor/hvigor-config.json5
 └── build-profile.json5             产品配置
@@ -86,8 +87,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ohos.ps1
 | 项目 | 来源 | 说明 |
 |---|---|---|
 | 全部用户可见文案（100 条，中/英） | `ui-contract/strings.*.json` ← 从 Flutter `strings.dart` 导出 | 鸿蒙端**零硬编码文案** |
-| 配色 / 间距 / 圆角 / 字号 / 电平表参数 | `ui-contract/tokens.json` | 两端读同一份数值 |
-| 生成方式 | `scripts/gen-arkts-ui.py` | 产出 `common/generated/{Strings,Theme}.ets` |
+| 配色 / 间距 / 圆角 / 字号 / 控件尺寸 / 电平表参数 | `ui-contract/tokens.json` | 两端读同一份数值（Flutter 也由它生成） |
+| 生成方式 | `scripts/gen-ui-tokens.py` | 产出 `common/generated/{Strings,Theme}.ets` 与 Flutter 的 `theme/generated/tokens.g.dart` |
 
 构建脚本 `scripts/build-ohos.ps1` 会在编译前跑一次校验：zh/en 键集合必须完全一致、
 生成文件必须是最新的，否则直接失败——这样"一端改了文案另一端忘了"不会再发生。
@@ -139,3 +140,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ohos.ps1
   鸿蒙端改为随快照步进以省电——观感略"跳"但有攻放系数补偿。
 - 未实现：蓝牙输出告警、CSV 落盘日志、托盘/长时任务通知（Flutter 端有，鸿蒙端待补）。
 - 群组口令与其它平台一样是**准入**而非加密：音频仍为明文 UDP。
+
+

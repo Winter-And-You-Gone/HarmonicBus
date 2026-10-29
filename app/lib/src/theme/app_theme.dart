@@ -1,9 +1,15 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+
+import 'generated/tokens.g.dart';
 
 /// ZCode 复刻设计系统：中性灰阶 + 1px 描边分层，几乎不用彩色。
 ///
-/// 令牌来源：`docs/zcode-ui-reference.md`（从 ZCode 真实样式表提取）。
-/// 页面不得自造色值/圆角/间距，全部从这里取。
+/// **令牌唯一来源是 `ui-contract/tokens.json`**，由
+/// `scripts/gen-ui-tokens.py` 生成 `generated/tokens.g.dart`（Flutter）与
+/// `harmonyos/.../generated/Theme.ets`（ArkTS）。页面与组件不得自造色值、
+/// 圆角、字号或控件尺寸——否则同一种控件在两端/两页之间就会长得不一样。
+/// 令牌来源考证见 `docs/zcode-ui-reference.md`。
 class AppTheme {
   AppTheme._();
 
@@ -26,7 +32,18 @@ class AppTheme {
   /// 不指定中文回退族——缺字交给引擎默认回退，避免正文与日志用两套字面。
   static const monoTextStyle = TextStyle(fontFamily: 'monospace');
 
-  static ThemeData light() {
+  /// 触摸平台判定：决定控件高度与字号档位（见 [HbMetrics]）。
+  ///
+  /// 只看 `TargetPlatform`，不看窗口宽度——桌面窄窗仍是鼠标，手机再接大屏
+  /// 也仍是手指。`ThemeData.platform` 会跟着这里的取值走，所以测试与生产
+  /// 用的是同一条判据。
+  static bool isTouchPlatform(TargetPlatform platform) =>
+      platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+
+  static ThemeData light({TargetPlatform? platform}) {
+    final effectivePlatform = platform ?? defaultTargetPlatform;
+    final touch = isTouchPlatform(effectivePlatform);
+
     const scheme = ColorScheme(
       brightness: Brightness.light,
       // primary 就是“主文字/主按钮”的黑：ZCode 浅色主题不用品牌蓝做按钮。
@@ -69,6 +86,7 @@ class AppTheme {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      platform: effectivePlatform,
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       fontFamily: fontFamily,
@@ -99,7 +117,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Dimens.radiusLg),
+          borderRadius: BorderRadius.circular(TokCard.radius),
           side: const BorderSide(color: AppColor.border),
         ),
       ),
@@ -110,7 +128,7 @@ class AppTheme {
       ),
       iconTheme: const IconThemeData(
         color: AppColor.textSecondary,
-        size: 18,
+        size: TokControl.iconSize,
       ),
       listTileTheme: ListTileThemeData(
         dense: true,
@@ -122,32 +140,45 @@ class AppTheme {
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
         ),
       ),
+      // 输入框：桌面 32 高，触摸平台 44 高（触摸目标）+ 字号放大一档。
+      // 安卓端"输入框太小"的根因就是这里只有一套桌面尺寸。
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
         filled: true,
         fillColor: AppColor.input,
-        constraints: const BoxConstraints(minHeight: 32),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 10,
-          vertical: 7,
+        constraints: BoxConstraints(
+          minHeight: touch
+              ? TokControl.fieldHeightMobile
+              : TokControl.fieldHeight,
         ),
-        // 标签浮到 1px 描边缺口里（isDense + 小内边距维持 ~34px 高度），
-        // 聚焦时只加深描边，没有 Material 的蓝色光晕。
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: touch
+              ? TokControl.fieldPadXMobile
+              : TokControl.fieldPadX,
+          vertical: touch ? TokControl.fieldPadYMobile : TokControl.fieldPadY,
+        ),
+        // 标签浮到 1px 描边缺口里，聚焦时只加深描边，没有 Material 的蓝色光晕。
         floatingLabelBehavior: FloatingLabelBehavior.auto,
-        floatingLabelStyle: const TextStyle(
-          fontSize: 11,
+        floatingLabelStyle: TextStyle(
+          fontSize: touch
+              ? TokControl.fieldLabelFontMobile
+              : TokControl.fieldLabelFont,
           color: AppColor.textSecondary,
-          fontWeight: FontWeight.w400,
+          fontWeight: weightRegular,
         ),
-        hintStyle: const TextStyle(
-          fontSize: 13,
+        hintStyle: TextStyle(
+          fontSize: touch
+              ? TokControl.fieldHintFontMobile
+              : TokControl.fieldHintFont,
           color: AppColor.textTertiary,
-          fontWeight: FontWeight.w400,
+          fontWeight: weightRegular,
         ),
-        labelStyle: const TextStyle(
-          fontSize: 13,
+        labelStyle: TextStyle(
+          fontSize: touch
+              ? TokControl.fieldHintFontMobile
+              : TokControl.fieldHintFont,
           color: AppColor.textTertiary,
-          fontWeight: FontWeight.w400,
+          fontWeight: weightRegular,
         ),
         border: _inputBorder(AppColor.border),
         enabledBorder: _inputBorder(AppColor.border),
@@ -161,9 +192,11 @@ class AppTheme {
         selectionColor: AppColor.selection,
         selectionHandleColor: AppColor.brand,
       ),
-      filledButtonTheme: FilledButtonThemeData(style: _filledButtonStyle()),
+      filledButtonTheme: FilledButtonThemeData(
+        style: _filledButtonStyle(touch: touch),
+      ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: _outlinedButtonStyle(),
+        style: _outlinedButtonStyle(touch: touch),
       ),
       textButtonTheme: TextButtonThemeData(style: _textButtonStyle()),
       iconButtonTheme: IconButtonThemeData(style: _iconButtonStyle()),
@@ -248,13 +281,15 @@ class AppTheme {
         titleTextStyle: text.titleMedium,
         contentTextStyle: text.bodyMedium,
       ),
+      // 下拉面板与菜单：白底 + 1px 描边 + radius 6 + 无阴影，与卡片/输入框
+      // 同一套分层语言（HbDropdown 直接吃这里的样式）。
       popupMenuTheme: PopupMenuThemeData(
         color: AppColor.panel,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         textStyle: text.bodyMedium,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          borderRadius: BorderRadius.circular(TokSelect.menuRadius),
           side: const BorderSide(color: AppColor.border),
         ),
       ),
@@ -264,16 +299,17 @@ class AppTheme {
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           elevation: const WidgetStatePropertyAll(0),
           padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: 4),
+            EdgeInsets.symmetric(vertical: TokSelect.menuPadY),
           ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(Dimens.radiusMd),
+              borderRadius: BorderRadius.circular(TokSelect.menuRadius),
               side: const BorderSide(color: AppColor.border),
             ),
           ),
         ),
       ),
+      menuButtonTheme: MenuButtonThemeData(style: _menuItemStyle(touch: touch)),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: AppColor.foreground,
         linearTrackColor: AppColor.surface,
@@ -289,11 +325,13 @@ class AppTheme {
     gapPadding: 0,
   );
 
-  /// 主按钮：黑底白字、高 32、radius 6、14/500。没有胶囊、没有投影。
-  static ButtonStyle _filledButtonStyle() => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+  /// 主按钮：黑底白字、高 32（触摸平台 44）、radius 6、无胶囊无投影。
+  static ButtonStyle _filledButtonStyle({required bool touch}) => ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(
+      Size(0, touch ? TokControl.buttonHeightMobile : TokControl.buttonHeight),
+    ),
     padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: 12),
+      EdgeInsets.symmetric(horizontal: TokControl.buttonPadX),
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
@@ -301,8 +339,12 @@ class AppTheme {
       ),
     ),
     elevation: const WidgetStatePropertyAll(0),
-    textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.2),
+    textStyle: WidgetStatePropertyAll(
+      TextStyle(
+        fontSize: touch ? TokControl.fieldFontMobile : 14,
+        fontWeight: weightRegular,
+        height: 1.2,
+      ),
     ),
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.disabled)
@@ -318,15 +360,17 @@ class AppTheme {
           : AppColor.onBrand,
     ),
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-    iconSize: const WidgetStatePropertyAll(16),
+    iconSize: const WidgetStatePropertyAll(TokControl.iconSize),
     iconColor: const WidgetStatePropertyAll(AppColor.onBrand),
   );
 
   /// 次按钮：透明底 + 1px 描边（悬停底色加深）。
-  static ButtonStyle _outlinedButtonStyle() => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+  static ButtonStyle _outlinedButtonStyle({required bool touch}) => ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(
+      Size(0, touch ? TokControl.buttonHeightMobile : TokControl.buttonHeight),
+    ),
     padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: 12),
+      EdgeInsets.symmetric(horizontal: TokControl.buttonPadX),
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
@@ -334,8 +378,12 @@ class AppTheme {
       ),
     ),
     elevation: const WidgetStatePropertyAll(0),
-    textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.2),
+    textStyle: WidgetStatePropertyAll(
+      TextStyle(
+        fontSize: touch ? TokControl.fieldFontMobile : 14,
+        fontWeight: weightRegular,
+        height: 1.2,
+      ),
     ),
     side: const WidgetStatePropertyAll(BorderSide(color: AppColor.border)),
     backgroundColor: WidgetStateProperty.resolveWith(
@@ -345,14 +393,16 @@ class AppTheme {
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-    iconSize: const WidgetStatePropertyAll(16),
+    iconSize: const WidgetStatePropertyAll(TokControl.iconSize),
   );
 
   /// 幽灵按钮（文字/图标）。
   static ButtonStyle _textButtonStyle() => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+    minimumSize: const WidgetStatePropertyAll(
+      Size(0, TokControl.buttonHeight),
+    ),
     padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: 8),
+      EdgeInsets.symmetric(horizontal: Dimens.sm),
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
@@ -360,11 +410,11 @@ class AppTheme {
       ),
     ),
     textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 13, fontWeight: FontWeight.w400, height: 1.2),
+      TextStyle(fontSize: 13, fontWeight: weightRegular, height: 1.2),
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
     overlayColor: const WidgetStatePropertyAll(AppColor.hover),
-    iconSize: const WidgetStatePropertyAll(16),
+    iconSize: const WidgetStatePropertyAll(TokControl.iconSize),
   );
 
   static ButtonStyle _iconButtonStyle() => ButtonStyle(
@@ -379,6 +429,42 @@ class AppTheme {
     foregroundColor: const WidgetStatePropertyAll(AppColor.textSecondary),
     overlayColor: const WidgetStatePropertyAll(AppColor.hover),
     iconSize: const WidgetStatePropertyAll(18),
+  );
+
+  /// 下拉菜单项：与输入框同一套字号/内边距/圆角，悬停浅灰，选中浅蓝。
+  static ButtonStyle _menuItemStyle({required bool touch}) => ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(
+      Size(
+        0,
+        touch ? TokSelect.itemHeightMobile : TokSelect.itemHeight,
+      ),
+    ),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: TokSelect.itemPadX),
+    ),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Dimens.radiusSm),
+      ),
+    ),
+    elevation: const WidgetStatePropertyAll(0),
+    textStyle: WidgetStatePropertyAll(
+      TextStyle(
+        fontSize: touch ? TokSelect.itemFontMobile : TokSelect.itemFont,
+        fontWeight: weightRegular,
+        height: 1.2,
+      ),
+    ),
+    foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
+    overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.pressed) ||
+              states.contains(WidgetState.focused)
+          ? AppColor.hover
+          : Colors.transparent,
+    ),
+    iconSize: const WidgetStatePropertyAll(TokSelect.chevronSize),
   );
 
   /// 分段控件：浅灰底槽 + 白底选中项。Material 的默认胶囊形状必须去掉。
@@ -397,7 +483,7 @@ class AppTheme {
           visualDensity: VisualDensity.compact,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontSize: 12, fontWeight: FontWeight.w400, height: 1.2),
+            TextStyle(fontSize: 12, fontWeight: weightRegular, height: 1.2),
           ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
@@ -414,15 +500,15 @@ class AppTheme {
                 : AppColor.textSecondary,
           ),
           overlayColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
+            (states) => states.contains(WidgetState.hovered)
                 ? AppColor.hover
-                : AppColor.hover,
+                : Colors.transparent,
           ),
         ),
       );
 
-  /// 字号阶梯：页面标题 15/600、卡片标题 14/500、正文 13/400、辅助 12。
-  /// 字重只用 400/500/600 三档，避免全屏加粗。
+  /// 字号阶梯全部来自令牌（`ui-contract/tokens.json` → `TokText`）。
+  /// 字重只有 400（正文/标签/按钮）与 700（标题/卡片标题）两档。
   static TextTheme _textTheme(TextTheme base) {
     TextStyle style(
       TextStyle? source,
@@ -438,42 +524,37 @@ class AppTheme {
     );
 
     return base.copyWith(
-      displayLarge: style(base.displayLarge, 28, FontWeight.w700, height: 1.2),
-      displayMedium: style(base.displayMedium, 24, FontWeight.w700, height: 1.2),
-      displaySmall: style(base.displaySmall, 20, FontWeight.w700, height: 1.25),
-      headlineLarge: style(base.headlineLarge, 18, FontWeight.w700, height: 1.3),
-      headlineMedium: style(
-        base.headlineMedium,
-        17,
-        FontWeight.w700,
-        height: 1.3,
-      ),
-      headlineSmall: style(base.headlineSmall, 16, FontWeight.w700, height: 1.3),
-      titleLarge: style(base.titleLarge, 16, FontWeight.w700, height: 1.3),
-      titleMedium: style(base.titleMedium, 15, FontWeight.w700, height: 1.3),
+      displayLarge: style(base.displayLarge, TokText.displayLarge, weightStrong, height: 1.2),
+      displayMedium: style(base.displayMedium, TokText.displayMedium, weightStrong, height: 1.2),
+      displaySmall: style(base.displaySmall, TokText.displaySmall, weightStrong, height: 1.25),
+      headlineLarge: style(base.headlineLarge, TokText.headlineLarge, weightStrong, height: 1.3),
+      headlineMedium: style(base.headlineMedium, TokText.headlineMedium, weightStrong, height: 1.3),
+      headlineSmall: style(base.headlineSmall, TokText.headlineSmall, weightStrong, height: 1.3),
+      titleLarge: style(base.titleLarge, TokText.titleLarge, weightStrong, height: 1.3),
+      titleMedium: style(base.titleMedium, TokText.titleMedium, weightStrong, height: 1.3),
       // 卡片/分区标题（「本机」「群组」…）走粗体：层级只靠 400/700 两档表达。
-      titleSmall: style(base.titleSmall, 14, FontWeight.w700, height: 1.35),
-      labelLarge: style(base.labelLarge, 14, FontWeight.w400, height: 1.2),
+      titleSmall: style(base.titleSmall, TokText.titleSmall, weightStrong, height: 1.35),
+      labelLarge: style(base.labelLarge, TokText.labelLarge, weightRegular, height: 1.2),
       labelMedium: style(
         base.labelMedium,
-        12,
-        FontWeight.w400,
+        TokText.labelMedium,
+        weightRegular,
         height: 1.2,
         color: AppColor.textSecondary,
       ),
       labelSmall: style(
         base.labelSmall,
-        11,
-        FontWeight.w400,
+        TokText.labelSmall,
+        weightRegular,
         height: 1.2,
         color: AppColor.textSecondary,
       ),
-      bodyLarge: style(base.bodyLarge, 14, FontWeight.w400, height: 1.45),
-      bodyMedium: style(base.bodyMedium, 13, FontWeight.w400, height: 1.45),
+      bodyLarge: style(base.bodyLarge, TokText.bodyLarge, weightRegular, height: 1.45),
+      bodyMedium: style(base.bodyMedium, TokText.bodyMedium, weightRegular, height: 1.45),
       bodySmall: style(
         base.bodySmall,
-        12,
-        FontWeight.w400,
+        TokText.bodySmall,
+        weightRegular,
         height: 1.45,
         color: AppColor.textSecondary,
       ),
@@ -481,92 +562,88 @@ class AppTheme {
   }
 }
 
-/// 浅色主题令牌（ZCode `theme-zai-light`）。深色值集中在 [AppColorDark]。
+/// 浅色主题语义色板（ZCode `theme-zai-light`），值来自生成令牌。
 class AppColor {
   AppColor._();
 
   // —— 面 ——
-  static const background = Color(0xFFF8F8F8);
-  static const sidebar = Color(0xFFF0F0F0);
-  static const header = Color(0xFFFFFFFF);
-  static const panel = Color(0xFFFFFFFF);
-  static const card = Color(0xFFFFFFFF);
-  static const input = Color(0xFFFFFFFF);
+  static const background = TokColor.background;
+  static const sidebar = TokColor.sidebar;
+  static const header = TokColor.header;
+  static const panel = TokColor.panel;
+  static const card = TokColor.card;
+  static const input = TokColor.input;
 
   /// 黑 8%：极淡的面（分组/次级块/分段槽）。
-  static const surface = Color(0x0D0D0D08);
+  static const surface = TokColor.surface;
 
   // —— 描边 ——
-  static const border = Color(0x0D0D0D1A);
-  static const borderHover = Color(0x0D0D0D26);
+  static const border = TokColor.border;
+  static const borderHover = TokColor.borderHover;
 
   // —— 文字 ——
-  static const foreground = Color(0xFF0D0D0D);
-  static const textSecondary = Color(0xFF5C5C5C);
-  static const textTertiary = Color(0xFF8A8A8A);
+  static const foreground = TokColor.foreground;
+  static const textSecondary = TokColor.textSecondary;
+  static const textTertiary = TokColor.textTertiary;
 
   // —— 交互 ——
-  static const hover = Color(0x0D0D0D0D);
-  static const selected = Color(0x0D0D0D0D);
-  static const accent = Color(0xFFEBF4FF);
-  static const brand = Color(0xFF0B7FFF);
-  static const selection = Color(0x330B7FFF);
-  static const brandButton = Color(0xFF000000);
-  static const foregroundHover = Color(0xFF262626);
-  static const onBrand = Color(0xFFFFFFFF);
-  static const destructive = Color(0xFFE03131);
-  static const scrollbar = Color(0x0D0D0D33);
+  static const hover = TokColor.hover;
+  static const selected = TokColor.selected;
+  static const accent = TokColor.accent;
+  static const brand = TokColor.brand;
+  static const selection = TokColor.selection;
+  static const brandButton = TokColor.brandButton;
+  static const foregroundHover = TokColor.foregroundHover;
+  static const onBrand = TokColor.onBrand;
+  static const destructive = TokColor.destructive;
+  static const scrollbar = TokColor.scrollbar;
 
   /// 轨道 / 网格线：黑 5%（比 [border] 再淡一档）。
-  static const track = Color(0x0D0D0D0D);
-  static const grid = Color(0x0D0D0D0D);
+  static const track = TokColor.track;
+  static const grid = TokColor.grid;
 
   // —— 禁用 ——
-  static const disabledFill = Color(0x0D0D0D14);
-  static const disabledText = Color(0x0D0D0D40);
+  static const disabledFill = TokColor.disabledFill;
+  static const disabledText = TokColor.disabledText;
 
   // —— 状态（浅底 + 深字） ——
-  static const okBg = Color(0xFFE9F7EE);
-  static const ok = Color(0xFF1E8A3E);
-  static const warnBg = Color(0xFFFFF4E5);
-  static const warn = Color(0xFFE07B00);
-  static const badBg = Color(0xFFFDECEC);
-  static const bad = Color(0xFFE03131);
-  static const infoBg = Color(0xFFEBF4FF);
-  static const info = Color(0xFF0B7FFF);
-  static const neutralBg = Color(0xFFF0F0F0);
-  static const neutral = Color(0xFF5C5C5C);
+  static const okBg = TokColor.okBg;
+  static const ok = TokColor.ok;
+  static const warnBg = TokColor.warnBg;
+  static const warn = TokColor.warn;
+  static const badBg = TokColor.badBg;
+  static const bad = TokColor.bad;
+  static const infoBg = TokColor.infoBg;
+  static const info = TokColor.info;
+  static const neutralBg = TokColor.neutralBg;
+  static const neutral = TokColor.neutral;
 
   // —— 图表 ——
-  static const chartRtt = Color(0xFF0B7FFF);
-  static const chartBuffer = Color(0xFF7B5CE5);
+  static const chartRtt = TokColor.chartRtt;
+  static const chartBuffer = TokColor.chartBuffer;
 }
 
 /// 深色主题令牌（ZCode `theme-zai-dark`，本期不启用，仅供后续切换）。
-///
-/// background `#161616`、sidebar `#161616`、header/panel `#202020`、
-/// card `#2b2b2b`、input `#2b2b2b`、border `#ffffff1a`、foreground `#f8f8f8`、
-/// brand `#4099ff`、accent `#001d3d`。
 class AppColorDark {
   AppColorDark._();
 
-  static const background = Color(0xFF161616);
-  static const sidebar = Color(0xFF161616);
-  static const header = Color(0xFF202020);
-  static const panel = Color(0xFF202020);
-  static const card = Color(0xFF2B2B2B);
-  static const input = Color(0xFF2B2B2B);
-  static const surface = Color(0xFFFFFF08);
-  static const border = Color(0xFFFFFF1A);
-  static const borderHover = Color(0xFFFFFF26);
-  static const foreground = Color(0xFFF8F8F8);
-  static const textSecondary = Color(0xFFB4B4B4);
-  static const textTertiary = Color(0xFF8A8A8A);
-  static const hover = Color(0xFFFFFF0D);
-  static const selected = Color(0xFFFFFF0D);
-  static const accent = Color(0xFF001D3D);
-  static const brand = Color(0xFF4099FF);
-  static const destructive = Color(0xFFE03131);
+  static const background = TokColorDark.background;
+  static const sidebar = TokColorDark.sidebar;
+  static const header = TokColorDark.header;
+  static const panel = TokColorDark.panel;
+  static const card = TokColorDark.card;
+  static const input = TokColorDark.input;
+  static const surface = TokColorDark.surface;
+  static const border = TokColorDark.border;
+  static const borderHover = TokColorDark.borderHover;
+  static const foreground = TokColorDark.foreground;
+  static const textSecondary = TokColorDark.textSecondary;
+  static const textTertiary = TokColorDark.textTertiary;
+  static const hover = TokColorDark.hover;
+  static const selected = TokColorDark.selected;
+  static const accent = TokColorDark.accent;
+  static const brand = TokColorDark.brand;
+  static const destructive = TokColorDark.destructive;
 }
 
 /// 语义色：徽章 / 电平条 / 仪表统一取色（浅色主题）。
@@ -593,87 +670,21 @@ class HbTone {
 class Dimens {
   Dimens._();
 
-  static const double xs = 4;
-  static const double sm = 8;
-  static const double md = 12;
-  static const double lg = 16;
-  static const double xl = 24;
-  static const double xxl = 32;
+  static const double xs = TokDimens.xs;
+  static const double sm = TokDimens.sm;
+  static const double md = TokDimens.md;
+  static const double lg = TokDimens.lg;
+  static const double xl = TokDimens.xl;
+  static const double xxl = TokDimens.xxl;
 
-  static const double radiusXs = 2;
-  static const double radiusSm = 4;
-  static const double radiusMd = 6;
-  static const double radiusLg = 8;
-  static const double radiusXl = 12;
+  static const double radiusXs = TokDimens.radiusXs;
+  static const double radiusSm = TokDimens.radiusSm;
+  static const double radiusMd = TokDimens.radiusMd;
+  static const double radiusLg = TokDimens.radiusLg;
+  static const double radiusXl = TokDimens.radiusXl;
 
-  /// 控件标准高度：按钮、输入框、导航项、标题栏按钮的基底。
-  static const double controlHeight = 32;
-  static const double titleBarHeight = 38;
-}
-
-/// 音频设备下拉框（采集端「本机」卡 / 接收端「运行设置」共用）。
-///
-/// 首项恒为「默认设备」（值 null = 交给系统选）。持久化的设备名可能已被
-/// 拔掉或改名，这时回落到默认项，而不是让 Dropdown 在外层断言失败。
-/// 放在设计系统文件里而不是单独的 widget 文件：它是表单控件的标准外观之一，
-/// 两个页面的选中态修正逻辑必须只有一份。
-class AudioDeviceDropdown extends StatelessWidget {
-  const AudioDeviceDropdown({
-    super.key,
-    required this.label,
-    required this.defaultLabel,
-    required this.devices,
-    required this.value,
-    required this.onChanged,
-    this.enabled = true,
-  });
-
-  final String label;
-  final String defaultLabel;
-
-  /// 桥返回的设备友好名（不含「默认设备」项）。
-  final List<String> devices;
-
-  /// 当前选中项；null = 默认设备。
-  final String? value;
-
-  final ValueChanged<String?> onChanged;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    // Dropdown 断言要求每个 value 只出现一次：端点友好名理论上唯一，
-    // 但重名/空串会让整个页面炸掉，这里先清洗一遍。
-    final unique = <String>[];
-    for (final device in devices) {
-      final name = device.trim();
-      if (name.isEmpty || unique.contains(name)) continue;
-      unique.add(name);
-    }
-    final current = value;
-    final selected = current != null && unique.contains(current)
-        ? current
-        : null;
-    return DropdownButtonFormField<String?>(
-      initialValue: selected,
-      isExpanded: true,
-      isDense: true,
-      style: Theme.of(context).textTheme.bodyMedium,
-      icon: const Icon(
-        Icons.expand_more,
-        size: 16,
-        color: AppColor.textSecondary,
-      ),
-      decoration: InputDecoration(labelText: label),
-      items: [
-        DropdownMenuItem<String?>(value: null, child: Text(defaultLabel)),
-        for (final device in unique)
-          DropdownMenuItem<String?>(
-            value: device,
-            child: Text(device, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-      ],
-      onChanged: enabled ? onChanged : null,
-    );
-  }
+  /// 桌面控件标准高度：按钮、输入框、导航项、标题栏按钮的基底。
+  /// 触摸平台的控件高度由 [HbMetrics] 提供（44），不要用这个常量铺到手机上。
+  static const double controlHeight = TokControl.buttonHeight;
+  static const double titleBarHeight = TokControl.titleBarHeight;
 }

@@ -1,0 +1,203 @@
+import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
+import '../theme/metrics.dart';
+
+/// 下拉框的一项。
+class HbDropdownItem<T> {
+  const HbDropdownItem({required this.value, required this.label});
+
+  final T value;
+  final String label;
+}
+
+/// 全应用唯一的下拉框（复刻 ZCode 的 select 外观）。
+///
+/// 视觉上与 [HbTextField] 完全同源：闭合态用同一份 `InputDecorationTheme`
+/// 渲染（同高、同圆角、同浮动标签、同描边），所以"输入框和下拉框长得不一样"
+/// 这种事不会再发生。展开面板取自主题的 `menuTheme` / `menuButtonTheme`：
+/// 白底、1px 描边、radius 6、无阴影、项高 32（触摸 44）、悬停浅灰、
+/// 选中项浅蓝底 + 勾。
+///
+/// 尺寸与字号全部来自 `ui-contract/tokens.json`（见 [HbMetrics]）。
+class HbDropdown<T> extends StatefulWidget {
+  const HbDropdown({
+    super.key,
+    this.fieldKey,
+    required this.label,
+    required this.items,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  /// 挂在**锚点**上（可点击那层），测试用它定位与点击。
+  final Key? fieldKey;
+
+  final String label;
+  final List<HbDropdownItem<T>> items;
+  final T? value;
+  final ValueChanged<T> onChanged;
+  final bool enabled;
+
+  @override
+  State<HbDropdown<T>> createState() => _HbDropdownState<T>();
+}
+
+class _HbDropdownState<T> extends State<HbDropdown<T>> {
+  final MenuController _controller = MenuController();
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final metrics = HbMetrics.of(context);
+    final current = widget.items.firstWhere(
+      (item) => item.value == widget.value,
+      orElse: () => widget.items.first,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0;
+        return MenuAnchor(
+          controller: _controller,
+          style: MenuStyle(
+            minimumSize: WidgetStatePropertyAll(Size(width, 0)),
+            maximumSize: WidgetStatePropertyAll(
+              Size(width, metrics.selectMenuMaxHeight),
+            ),
+          ),
+          onOpen: () => setState(() => _open = true),
+          onClose: () => setState(() => _open = false),
+          menuChildren: [
+            SingleChildScrollView(
+              // 不能用 PrimaryScrollController：菜单面板自己也挂了滚动视图，
+              // 两个位置共用同一个 controller 会触发 Scrollbar 的断言。
+              primary: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final item in widget.items)
+                    MenuItemButton(
+                      // 选中项：浅蓝底 + 勾（与侧栏选中态同一套令牌）。
+                      style: ButtonStyle(
+                        backgroundColor: WidgetStatePropertyAll(
+                          item.value == current.value
+                              ? AppColor.accent
+                              : Colors.transparent,
+                        ),
+                      ),
+                      trailingIcon: item.value == current.value
+                          ? const Icon(
+                              Icons.check,
+                              size: 14,
+                              color: AppColor.foreground,
+                            )
+                          : null,
+                      onPressed: () {
+                        _controller.close();
+                        if (item.value != widget.value) {
+                          widget.onChanged(item.value);
+                        }
+                      },
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          builder: (context, controller, _) => InkWell(
+            key: widget.fieldKey,
+            borderRadius: BorderRadius.circular(Dimens.radiusMd),
+            onTap: widget.enabled
+                ? () => _open ? controller.close() : controller.open()
+                : null,
+            child: InputDecorator(
+              isEmpty: false,
+              decoration: InputDecoration(
+                labelText: widget.label,
+                enabled: widget.enabled,
+                suffixIcon: Icon(
+                  _open ? Icons.expand_less : Icons.expand_more,
+                  size: metrics.selectChevronSize,
+                  color: AppColor.textSecondary,
+                ),
+                suffixIconConstraints: BoxConstraints(
+                  minWidth: metrics.selectChevronSize + Dimens.sm,
+                ),
+              ),
+              child: Text(
+                current.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: metrics.fieldTextStyle,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 音频设备下拉框（采集端「本机」卡 / 接收端「运行设置」共用）。
+///
+/// 首项恒为「默认设备」（值 null = 交给系统选）。持久化的设备名可能已被
+/// 拔掉或改名，这时回落到默认项，而不是让下拉框显示一个不存在的幽灵值。
+/// 两个页面的选中态修正逻辑必须只有一份，所以放在这里而不是各自页面里。
+class AudioDeviceDropdown extends StatelessWidget {
+  const AudioDeviceDropdown({
+    super.key,
+    this.fieldKey,
+    required this.label,
+    required this.defaultLabel,
+    required this.devices,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  final Key? fieldKey;
+  final String label;
+  final String defaultLabel;
+
+  /// 桥返回的设备友好名（不含「默认设备」项）。
+  final List<String> devices;
+
+  /// 当前选中项；null = 默认设备。
+  final String? value;
+
+  final ValueChanged<String?> onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    // 设备友好名理论上唯一，但重名/空串会让"选中哪一项"变得不确定，先清洗。
+    final unique = <String>[];
+    for (final device in devices) {
+      final name = device.trim();
+      if (name.isEmpty || unique.contains(name)) continue;
+      unique.add(name);
+    }
+    final current = value != null && unique.contains(value) ? value : null;
+    return HbDropdown<String?>(
+      fieldKey: fieldKey,
+      label: label,
+      enabled: enabled,
+      onChanged: onChanged,
+      value: current,
+      items: [
+        HbDropdownItem<String?>(value: null, label: defaultLabel),
+        for (final device in unique)
+          HbDropdownItem<String?>(value: device, label: device),
+      ],
+    );
+  }
+}

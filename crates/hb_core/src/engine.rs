@@ -149,6 +149,14 @@ struct SlotShared {
     level_dbfs_bits: AtomicU32,
     underruns: AtomicU64,
     overruns: AtomicU64,
+    /// RT：该源在本 epoch 内是否已经真正拉过音频（预缓冲期结束）。
+    ///
+    /// 会话刚建立时播放设备打开要几百毫秒，期间 UDP 环与抖动缓冲里堆的是
+    /// "还没开始播放就已经过期"的积压音频。这部分丢弃属于**预缓冲回收**，
+    /// 不是抖动缓冲溢出，也不该算成网络丢包——否则每次启动都会在界面上
+    /// 记一笔几百毫秒的 `溢出` + 非零丢包率，把健康启动显示成故障。
+    /// 非 RT 端据此把"环形队满丢弃"也归到预缓冲，而不是计入 `lost`。
+    playing: AtomicBool,
     /// RT：静默超宽限时写入"声明 dormant 时的 epoch"（每次发布重申）；
     /// 非 RT 仅当该值等于当前槽位 epoch 才回收——新流复用槽位后陈旧声明自动失效。
     dormant_epoch: AtomicU32,
@@ -218,6 +226,13 @@ struct SourceRt {
     hold: [f32; 2],
     gain_smooth: f32,
     active: bool,
+    /// 本 epoch 内是否已经激活过一次（= 已经真正拉过音频）。
+    ///
+    /// 只在第一次激活时置位，欠载/重缓冲不清零：一旦真正开始播放，之后的
+    /// 突发裁剪就是"抖动缓冲溢出"，要如实计入 `overruns`。
+    ever_played: bool,
+    /// 激活前回收掉的积压帧（预缓冲回收，不计入 `overruns`）。
+    preroll_discards: u64,
     silent_frames: u64,
     underruns: u64,
     overruns: u64,
@@ -260,6 +275,8 @@ impl SourceRt {
             hold: [0.0; 2],
             gain_smooth: 0.0,
             active: false,
+            ever_played: false,
+            preroll_discards: 0,
             silent_frames: 0,
             underruns: 0,
             overruns: 0,
@@ -291,6 +308,8 @@ impl SourceRt {
         self.hold = [0.0; 2];
         self.gain_smooth = 0.0;
         self.active = false;
+        self.ever_played = false;
+        self.preroll_discards = 0;
         self.silent_frames = 0;
         self.underruns = 0;
         self.overruns = 0;
@@ -358,6 +377,7 @@ impl SourceRt {
             if !self.active {
                 if self.level_frames() >= target_frames {
                     self.active = true;
+                    self.ever_played = true;
                     self.env_target = 1.0;
                     // 增益平滑只负责"变化不爆音"；(re)激活的淡入由 env 包络负责，
                     // 故 gain_smooth 直接落在当前目标上，否则激活初期电平偏低。
@@ -479,14 +499,25 @@ impl ReceiverRt {
                     }
                     s.fifo.pop_front();
                 }
-                s.overruns += over as u64;
+                // 还没开始播放就裁掉的积压 = 预缓冲回收（播放设备打开慢
+                // 造成的启动积压），不是抖动缓冲溢出。分开记账，避免每次启动
+                // 都记一笔几百毫秒的"溢出"。
+                if s.ever_played {
+                    s.overruns += over as u64;
+                } else {
+                    s.preroll_discards += over as u64;
+                }
             }
             for f in 0..incoming {
                 if s.fifo.len() + 2 > s.fifo_cap_samples {
                     // 容量兜底：仍丢最老一帧（协议 §3）。
                     s.fifo.pop_front();
                     s.fifo.pop_front();
-                    s.overruns += 1;
+                    if s.ever_played {
+                        s.overruns += 1;
+                    } else {
+                        s.preroll_discards += 1;
+                    }
                 }
                 s.fifo.push_back(pkt.samples[f * 2]);
                 s.fifo.push_back(pkt.samples[f * 2 + 1]);
@@ -556,6 +587,8 @@ impl ReceiverRt {
             }
             let level_frames = s.measured_frames as u32;
             sh.level_frames.store(level_frames, Ordering::Relaxed);
+            // 非 RT 端的"环满丢弃"据此区分预缓冲回收与真实丢音。
+            sh.playing.store(s.ever_played, Ordering::Relaxed);
             sh.drift_ppm_bits
                 .store(((s.ratio - 1.0) as f32 * 1e6).to_bits(), Ordering::Relaxed);
             // 每次发布重申 dormancy（携带声明时 epoch）：陈旧声明对新 epoch 自动失效，
@@ -616,6 +649,8 @@ struct SlotInfo {
     stash: Vec<Option<PktMsg>>,
     delivered: u64,
     lost: u64,
+    /// 开始播放前因环形队满而回收的包：属于启动预缓冲，不计入丢包率。
+    preroll_dropped: u64,
     late: u64,
     underruns_snapshot: u64,
     rtt_ms: f32,
@@ -635,6 +670,7 @@ impl SlotInfo {
             stash: (0..REORDER_WINDOW).map(|_| None).collect(),
             delivered: 0,
             lost: 0,
+            preroll_dropped: 0,
             late: 0,
             underruns_snapshot: 0,
             rtt_ms: 0.0,
@@ -651,6 +687,7 @@ impl SlotInfo {
         self.muted = false;
         self.delivered = 0;
         self.lost = 0;
+        self.preroll_dropped = 0;
         self.late = 0;
         self.underruns_snapshot = 0;
         self.rtt_ms = 0.0;
@@ -853,8 +890,15 @@ impl ReceiverEngine {
         msg.slot = slot as u8;
         match self.producer.push(msg) {
             Ok(()) => self.slots[slot].delivered += 1,
-            // RT 端停滞（环满）：计入丢包（真实丢音）。
-            Err(_) => self.slots[slot].lost += 1,
+            // RT 端停滞（环满）。开始播放前环满 = 播放设备还没打开，属于预缓冲
+            // 回收；开始播放之后环满才是真实丢音（计入丢包率）。
+            Err(_) => {
+                if self.shared[slot].playing.load(Ordering::Relaxed) {
+                    self.slots[slot].lost += 1;
+                } else {
+                    self.slots[slot].preroll_dropped += 1;
+                }
+            }
         }
     }
 
@@ -1574,6 +1618,45 @@ mod tests {
     }
 
     #[test]
+    fn receiver_late_start_is_reported_as_preroll_not_overflow() {
+        // 启动那一次积压是**预缓冲回收**，不是抖动缓冲溢出，也不是网络丢包：
+        // 播放设备打开要几百毫秒，这段音频在开始播放时已经过期，本来就不该播。
+        // 现场症状是每次启动都显示"溢出 758ms + 丢包" → 健康启动被显示成故障。
+        let mut sim = Sim::new(40.0);
+        let mut feed = Feed::new(1, 0.25);
+        for _ in 0..280 {
+            feed.step(&mut sim.eng);
+        }
+        sim.mix();
+        let st = &sim.eng.stats()[0];
+        assert_eq!(st.overruns, 0, "启动预缓冲回收不得计入溢出");
+        assert_eq!(st.loss_pct, 0.0, "启动预缓冲回收不得计入丢包率");
+        let preroll = sim.rt.slots[0].preroll_discards + sim.eng.slots[0].preroll_dropped;
+        assert!(
+            preroll > 0,
+            "启动积压必须被回收（否则水位会停在容量上限），preroll={preroll}"
+        );
+
+        // 播放开始之后的突发仍然如实计入溢出：口径没有被放宽。
+        for _ in 0..200 {
+            feed.step(&mut sim.eng);
+            sim.mix();
+        }
+        for _ in 0..24 {
+            sim.mix();
+        }
+        for _ in 0..24 {
+            feed.step(&mut sim.eng);
+        }
+        let before = sim.eng.stats()[0].overruns;
+        sim.mix();
+        assert!(
+            sim.eng.stats()[0].overruns > before,
+            "播放中的突发裁剪必须继续计入 overruns"
+        );
+    }
+
+    #[test]
     fn receiver_survives_loss_jitter_reorder() {
         // 0.05% 随机丢包 + 3% 相邻乱序（固定种子）。扰动造成的最大交付停滞
         // （乱序窗 9 包 + 偶发换位链 ≈ 12 包 ≈ 30ms）小于 40ms（wifi 档）目标：
@@ -1809,8 +1892,24 @@ mod tests {
     #[test]
     fn receiver_overflow_drops_oldest_and_counts() {
         let mut sim = Sim::new(15.0);
-        // 不混音，灌 0.5s（24000 帧）→ 环(256 包)全收，远超 ~90ms 源缓冲容量
-        for seq in 0..200u32 {
+        // 先让它真正播起来：预缓冲到位之前回收的积压属于"启动预缓冲"，
+        // 不计入 overruns（见 receiver_late_start_is_reported_as_preroll_not_overflow）。
+        for seq in 0..10u32 {
+            sim.eng.on_udp_packet(&audio_pkt(
+                1,
+                seq,
+                seq as u64 * 2_500_000,
+                &[0.1; SAMPLES_PER_PKT],
+            ));
+        }
+        sim.mix();
+        assert!(
+            sim.rt.slots[0].ever_played,
+            "预置包应让源进入播放态（后续溢出才是真溢出）"
+        );
+
+        // 播放中不混音，再灌 0.5s（24000 帧）→ 远超 ~90ms 源缓冲容量。
+        for seq in 10..210u32 {
             sim.eng.on_udp_packet(&audio_pkt(
                 1,
                 seq,
@@ -1823,8 +1922,12 @@ mod tests {
         let st = &sim.eng.stats()[0];
         assert!(
             st.overruns > 10_000,
-            "应大量丢最老帧并计数，实际 {}",
+            "播放中的溢出应大量丢最老帧并计数，实际 {}",
             st.overruns
+        );
+        assert_eq!(
+            sim.rt.slots[0].preroll_discards, 0,
+            "已经开始播放后不得再记预缓冲回收"
         );
         // 继续混音后水位不超过容量
         sim.steps(10);

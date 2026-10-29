@@ -13,12 +13,12 @@
  */
 
 import { MetricHistory, MetricSample } from './Widgets';
-import { DarkColors } from './generated/Theme';
+import { ChartSpec, Colors } from './generated/Theme';
 
-/** Colours for the two series (kept local: chart-specific semantics). */
-const RTT_COLOUR = '#4A8FD4';
-const BUFFER_COLOUR = '#8A9BAE';
-const TARGET_COLOUR = '#6B7A8C';
+/** Colours for the two series come from the shared palette (same as Flutter). */
+const RTT_COLOUR = Colors.chartRtt;
+const BUFFER_COLOUR = Colors.chartBuffer;
+const TARGET_COLOUR = Colors.textTertiary;
 
 const PADDING_LEFT = 2;
 const PADDING_RIGHT = 2;
@@ -99,7 +99,7 @@ export class MetricsChart {
     }
     const ctx = this.ctx;
     ctx.strokeStyle = colour;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = ChartSpec.lineWidth;
     ctx.beginPath();
     for (let i = 0; i < values.length; i++) {
       const x = PADDING_LEFT + (plotWidth * i) / (values.length - 1);

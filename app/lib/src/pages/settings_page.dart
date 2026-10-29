@@ -10,6 +10,7 @@ import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/hb_card.dart';
+import '../widgets/hb_field.dart';
 import '../widgets/hb_segmented.dart';
 
 /// 设置页：设备名、语言（zh/en）、开机自启（占位禁用）、诊断信息。
@@ -188,11 +189,9 @@ class _DeviceNameFieldState extends State<_DeviceNameField> {
       children: [
         Text(s.deviceName, style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: Dimens.sm),
-        TextField(
+        HbTextField(
           controller: _ctrl,
-          decoration: InputDecoration(
-            hintText: s.deviceNameHint,
-          ),
+          hint: s.deviceNameHint,
           onChanged: (v) => context.read<SettingsController>().deviceName = v,
         ),
       ],

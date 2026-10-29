@@ -9,6 +9,7 @@ import '../bridge/api.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import 'receiver_page.dart';
 import 'sender_page.dart';
 import 'settings_page.dart';
@@ -54,11 +55,13 @@ class ShellPage extends StatefulWidget {
   /// 其余（Android/iOS）用底部导航。
   final ShellLayout? layout;
 
-  static const double sidebarWidth = 220;
-  static const double sidebarCollapsedWidth = 72;
+  /// 导航尺寸全部来自令牌（`ui-contract/tokens.json` 的 `control` / `nav`），
+  /// 与鸿蒙端共用同一份数字。
+  static const double sidebarWidth = TokControl.sidebarWidth;
+  static const double sidebarCollapsedWidth = TokControl.sidebarCollapsedWidth;
 
   /// 手机底部导航条高度（不含系统手势条安全区）。
-  static const double bottomNavHeight = 56;
+  static const double bottomNavHeight = TokControl.bottomNavHeight;
 
   /// 窗口窄于该值时侧栏只留图标（安卓手机/窄窗）。
   static const double collapseBreakpoint = 720;

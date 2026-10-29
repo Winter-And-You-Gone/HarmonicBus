@@ -12,6 +12,8 @@ import '../util/format.dart';
 import '../util/start_error.dart';
 import '../widgets/db_slider.dart';
 import '../widgets/hb_card.dart';
+import '../widgets/hb_dropdown.dart';
+import '../widgets/hb_field.dart';
 import '../widgets/hb_segmented.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/metrics_chart.dart';
@@ -370,29 +372,25 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               ),
               SizedBox(
                 width: 200,
-                child: TextField(
-                  key: receiverGroupNameFieldKey,
+                child: HbTextField(
+                  fieldKey: receiverGroupNameFieldKey,
                   controller: _groupCtrl,
                   // 会话已按启动时的群组建立连接，改名不会迁移运行中的会话。
                   enabled: !running,
-                  decoration: InputDecoration(
-                    labelText: s.groupNameLabel,
-                    hintText: s.groupNameHint,
-                  ),
+                  label: s.groupNameLabel,
+                  hint: s.groupNameHint,
                   onChanged: (v) => settings.groupName = v,
                 ),
               ),
               SizedBox(
                 width: 200,
-                child: TextField(
-                  key: receiverGroupPasswordFieldKey,
+                child: HbTextField(
+                  fieldKey: receiverGroupPasswordFieldKey,
                   controller: _passwordCtrl,
                   enabled: !running,
                   obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: s.groupPassword,
-                    hintText: s.groupPasswordHint,
-                  ),
+                  label: s.groupPassword,
+                  hint: s.groupPasswordHint,
                   onChanged: settings.setGroupPassword,
                 ),
               ),
@@ -402,7 +400,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                 SizedBox(
                   width: 200,
                   child: AudioDeviceDropdown(
-                    key: receiverOutputDeviceFieldKey,
+                    fieldKey: receiverOutputDeviceFieldKey,
                     label: s.outputDevice,
                     defaultLabel: s.defaultDevice,
                     devices: _audioDevices,

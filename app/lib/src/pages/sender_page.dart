@@ -12,6 +12,8 @@ import '../util/format.dart';
 import '../util/start_error.dart';
 import '../widgets/diagnostics_log_card.dart';
 import '../widgets/hb_card.dart';
+import '../widgets/hb_dropdown.dart';
+import '../widgets/hb_field.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/status_badge.dart';
 
@@ -427,33 +429,10 @@ class _SenderPageState extends State<SenderPage> {
               Padding(
                 key: silentCaptureHintKey,
                 padding: const EdgeInsets.only(top: Dimens.sm),
-                child: Container(
-                  padding: const EdgeInsets.all(Dimens.sm),
-                  decoration: BoxDecoration(
-                    color: AppColor.warnBg,
-                    borderRadius: BorderRadius.circular(Dimens.radiusMd),
-                    border: Border.all(
-                      color: AppColor.warn.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(
-                        Icons.volume_off_outlined,
-                        size: 16,
-                        color: AppColor.warn,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          s.silentCaptureHint,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: AppColor.warn),
-                        ),
-                      ),
-                    ],
-                  ),
+                child: HbNotice(
+                  tone: AppColor.warn,
+                  icon: Icons.volume_off_outlined,
+                  message: s.silentCaptureHint,
                 ),
               ),
             if (running && Platform.isAndroid && _captureStatus.isNotEmpty)
@@ -491,14 +470,12 @@ class _SenderPageState extends State<SenderPage> {
                         children: [
                           SizedBox(
                             width: fieldWidth,
-                            child: TextField(
-                              key: deviceNameFieldKey,
+                            child: HbTextField(
+                              fieldKey: deviceNameFieldKey,
                               controller: _deviceNameCtrl,
                               enabled: !running,
-                              decoration: InputDecoration(
-                                labelText: s.deviceName,
-                                hintText: s.deviceNameHint,
-                              ),
+                              label: s.deviceName,
+                              hint: s.deviceNameHint,
                               onChanged: (v) => settings.deviceName = v,
                             ),
                           ),
@@ -506,7 +483,7 @@ class _SenderPageState extends State<SenderPage> {
                             SizedBox(
                               width: fieldWidth,
                               child: AudioDeviceDropdown(
-                                key: captureDeviceFieldKey,
+                                fieldKey: captureDeviceFieldKey,
                                 label: s.inputDevice,
                                 defaultLabel: s.defaultDevice,
                                 devices: _audioDevices,
@@ -556,29 +533,25 @@ class _SenderPageState extends State<SenderPage> {
                   const SizedBox(height: Dimens.sm),
                   SizedBox(
                     width: 320,
-                    child: TextField(
-                      key: groupNameFieldKey,
+                    child: HbTextField(
+                      fieldKey: groupNameFieldKey,
                       controller: _groupCtrl,
                       enabled: !running,
-                      decoration: InputDecoration(
-                        labelText: s.groupNameLabel,
-                        hintText: s.groupNameHint,
-                      ),
+                      label: s.groupNameLabel,
+                      hint: s.groupNameHint,
                       onChanged: (v) => settings.groupName = v,
                     ),
                   ),
                   const SizedBox(height: Dimens.sm),
                   SizedBox(
                     width: 320,
-                    child: TextField(
-                      key: groupPasswordFieldKey,
+                    child: HbTextField(
+                      fieldKey: groupPasswordFieldKey,
                       controller: _passwordCtrl,
                       enabled: !running,
                       obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: s.groupPassword,
-                        hintText: s.groupPasswordHint,
-                      ),
+                      label: s.groupPassword,
+                      hint: s.groupPasswordHint,
                       onChanged: settings.setGroupPassword,
                     ),
                   ),
@@ -690,14 +663,12 @@ class _SenderPageState extends State<SenderPage> {
                       ),
                       child: SizedBox(
                         width: 280,
-                        child: TextField(
-                          key: manualHostFieldKey,
+                        child: HbTextField(
+                          fieldKey: manualHostFieldKey,
                           controller: _manualCtrl,
                           enabled: !running,
                           keyboardType: TextInputType.url,
-                          decoration: InputDecoration(
-                            hintText: s.hostManualHint,
-                          ),
+                          hint: s.hostManualHint,
                           onChanged: (_) => setState(() {}),
                         ),
                       ),

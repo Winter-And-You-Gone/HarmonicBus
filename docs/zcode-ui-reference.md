@@ -50,3 +50,29 @@ card `#2b2b2b`、input `#2b2b2b`、border `#ffffff1a`、foreground `#f8f8f8`、b
 - **输入框**：`input` 底（白）+ 1px `input-border` + `radius-md`，高 32px，聚焦时描边 `border-hover`（更深的黑），**没有蓝色聚焦光晕**。
 - **分段控件/标签页**：`surface` 底槽 + `radius-md`，选中项白底 + 1px 描边。
 - **整体气质**：中性灰阶为主，**几乎不用彩色**（除品牌蓝 `#0b7fff` 与错误红）；层级靠"底色深浅 + 1px 描边"，不用投影和渐变；信息密度高、间距紧（8/12px 为主）。
+
+## 4. 表单控件：令牌化后的统一规格（2026-10-30）
+
+ZCode 的输入框/下拉框是同一套"白底 + 1px 描边 + radius 6"的表单语言，只是高度按密度分档。
+本项目的控件规格已全部落到 `ui-contract/tokens.json`（`control` / `select` / `badge` / `notice` / `card` / `nav` 段），
+由 `scripts/gen-ui-tokens.py` 同时生成 Flutter 与 ArkTS 常量。
+
+| 项 | 桌面 | 触摸（Android / HarmonyOS） | 出处 |
+|---|---|---|---|
+| 输入框 / 按钮高度 | 32 | 44 | `control.fieldHeight` / `fieldHeightMobile` |
+| 输入框字号 | 13 | 15 | `control.fieldFont` / `fieldFontMobile` |
+| 输入框内边距（横/纵） | 10 / 7 | 12 / 11 | `control.fieldPadX*` / `fieldPadY*` |
+| 浮动标签字号 | 11 | 12 | `control.fieldLabelFont*` |
+| 下拉框项高 | 32 | 44 | `select.itemHeight` / `itemHeightMobile` |
+| 下拉面板 | 白底 + 1px 描边 + radius 6 + **无阴影** | 同左 | `select.menuRadius`、主题 `menuTheme` |
+| 徽章 | 内边距 6/2、圆点 5、字号 11、描边 alpha 0.16 | 同左 | `badge` |
+| 提示条 | 内边距 8、radius 6、图标 16 | 同左 | `notice` |
+| 卡片 | 内边距 12、radius 8、描边 1 | 同左 | `card` |
+
+设计要点：
+
+1. **下拉框复用输入框的装饰层**（Flutter `InputDecorator`），两者不存在"各写一份"的可能；
+   展开面板走主题的 `menuTheme` / `menuButtonTheme`，所以"白底、细描边、无阴影、项高一致"只写一次。
+2. **触摸平台整体放大一档**，不只是字号：高度、内边距、按钮、下拉项一起改，
+   否则会出现"字大了但点击区还是 32"这种半吊子适配。
+3. 页面里不再出现 `InputDecoration(...)` 字面量——统一用 `HbTextField` / `HbDropdown`。

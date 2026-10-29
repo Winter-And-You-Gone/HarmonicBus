@@ -1,17 +1,20 @@
 /**
  * HarmonicBus for HarmonyOS (ArkTS).
  *
- * One app, two roles (matching Windows/Android):
- *   - Receiver: mixes this LAN group's senders and plays them on the device
- *     output (native OHAudio inside libhb_bridge.so).
- *   - Sender: captures this device's system playback (AVScreenCapture, native)
- *     and streams it to a receiver in the same group.
+ * One app, three tabs (same shape as the Android build):
+ *   - 采集端 (Sender): captures this device's system playback
+ *     (AVScreenCapture, native) and streams it to a receiver in the group.
+ *   - 接收端 (Receiver): mixes this LAN group's senders and plays them on the
+ *     device output (native OHAudio inside libhb_bridge.so).
+ *   - 设置 (Settings): software-level settings only.
  *
  * Design contract: all copy comes from the generated string table
- * (ui-contract/strings.*.json, shared with Flutter) and all colours/spacing
- * from the generated theme (ui-contract/tokens.json). No literals in this file
- * except layout structure — see docs/ui-contract.md.
+ * (ui-contract/strings.*.json, shared with Flutter) and all colours / spacing /
+ * control geometry from the generated theme (ui-contract/tokens.json). The page
+ * composes the shared components in `common/Widgets.ets`; it does not style
+ * anything itself — that is what keeps it identical to the Android build.
  */
+
 import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
@@ -26,13 +29,34 @@ import {
 } from '../common/NativeCore';
 import { AppLocale, LocaleStore, fmt, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
-import { Gap, LevelMeter, MetricHistory, MetricSample, Tone, toneColor } from '../common/Widgets';
+import {
+  Gap,
+  HbBadge,
+  HbButton,
+  HbCard,
+  HbField,
+  HbNotice,
+  HbSegmented,
+  LevelMeter,
+  MetricHistory,
+  MetricSample,
+  meterColour,
+  Tone,
+} from '../common/Widgets';
 import { MetricsChart } from '../common/MetricsChart';
-import { DarkColors } from '../common/generated/Theme';
+import {
+  ChartSpec,
+  Colors,
+  ControlSpec,
+  Dimens,
+  MeterSpec,
+  NavSpec,
+  TextSize,
+} from '../common/generated/Theme';
 import { StringsTable } from '../common/generated/Strings';
 import libCapture from 'libhb.so';
 
-type Role = 'home' | 'receiver' | 'sender' | 'settings';
+type Role = 'receiver' | 'sender' | 'settings';
 
 interface CaptureStats {
   running: boolean;
@@ -56,7 +80,7 @@ class Prefs {
 @Entry
 @Component
 struct Index {
-  @State role: Role = 'home';
+  @State role: Role = 'receiver';
   @State locale: AppLocale = LocaleStore.current();
   @State deviceName: string = Prefs.get('deviceName', 'HarmonyOS');
   @State groupName: string = Prefs.get('groupName', '');
@@ -105,6 +129,15 @@ struct Index {
     return table(this.locale);
   }
 
+  aboutToAppear(): void {
+    // 与 Android 一致：启动停在接收端，并记住上次用的角色。
+    const saved = Prefs.get('role', 'receiver');
+    this.role = saved === 'sender' ? 'sender' : saved === 'settings' ? 'settings' : 'receiver';
+    if (this.role === 'sender') {
+      this.startDiscovery();
+    }
+  }
+
   aboutToDisappear(): void {
     this.stopReceiver();
     this.stopSender();
@@ -113,6 +146,22 @@ struct Index {
   private setLocale(next: AppLocale): void {
     this.locale = next;
     LocaleStore.set(next);
+  }
+
+  private setRole(next: Role): void {
+    if (this.role === next) {
+      return;
+    }
+    this.role = next;
+    Prefs.set('role', next);
+    if (next === 'sender') {
+      this.startDiscovery();
+    } else {
+      this.stopDiscovery();
+    }
+    if (next === 'settings') {
+      this.refreshDiagnostics();
+    }
   }
 
   // ---- Receiver ----------------------------------------------------------
@@ -148,10 +197,6 @@ struct Index {
     this.rxMaxGap = state.maxArrivalGapMs;
     this.rxAvgGap = state.avgArrivalGapMs;
 
-    // Advance each meter one step towards its target and append one history
-    // sample. Driven by the 1 Hz snapshot rather than a 20 fps timer per
-    // source: the attack/release constants still give readable motion, and a
-    // page with 8 sources stays cheap.
     const levels: number[] = [];
     for (const source of state.sources) {
       let meter = this.rxMeters.get(source.streamId);
@@ -382,99 +427,84 @@ struct Index {
       .catch(() => promptAction.showToast({ message: doneMessage }));
   }
 
+  private roleTitle(): string {
+    if (this.role === 'receiver') {
+      return this.s.roleReceive;
+    }
+    if (this.role === 'sender') {
+      return this.s.roleCapture;
+    }
+    return this.s.settings;
+  }
+
   // ---- UI ----------------------------------------------------------------
 
   build() {
     Column() {
-      this.TopBar()
-      if (this.role === 'home') {
-        this.HomeView()
-      } else if (this.role === 'receiver') {
-        this.ReceiverView()
+      this.TitleBar();
+      if (this.role === 'receiver') {
+        this.ReceiverView();
       } else if (this.role === 'sender') {
-        this.SenderView()
+        this.SenderView();
       } else {
-        this.SettingsView()
+        this.SettingsView();
       }
+      this.BottomNav();
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(DarkColors.background)
+    .backgroundColor(Colors.background);
   }
 
+  /** 顶部标题栏：品牌 + 当前页标题（与 Flutter 的内容区标题行同构）。 */
   @Builder
-  TopBar() {
-    Row() {
+  TitleBar() {
+    Row({ space: Gap.sm }) {
+      Text('♪')
+        .fontSize(TextSize.titleMedium)
+        .fontColor(Colors.foreground);
       Text('HarmonicBus')
-        .fontSize(Gap.title)
+        .fontSize(TextSize.titleMedium)
         .fontWeight(FontWeight.Bold)
-        .fontColor(DarkColors.onSurface)
-        .layoutWeight(1)
-      if (this.role !== 'home') {
-        Button(this.s.close)
-          .backgroundColor(DarkColors.surface)
-          .fontColor(DarkColors.onSurfaceVariant)
-          .fontSize(Gap.label)
-          .onClick(() => {
-            this.stopReceiver();
-            this.stopSender();
-            this.role = 'home';
-          })
-      }
+        .fontColor(Colors.foreground);
+      Text(this.roleTitle())
+        .fontSize(TextSize.bodySmall)
+        .fontColor(Colors.textTertiary);
     }
     .width('100%')
-    .padding(Gap.lg)
+    .height(ControlSpec.titleBarHeight)
+    .padding({ left: Dimens.lg, right: Dimens.lg })
+    .backgroundColor(Colors.header)
+    .border({ width: { bottom: 1 }, color: Colors.border });
+  }
+
+  /** 底部导航（手机形态）：三项等分，选中浅蓝底 + 深字。 */
+  @Builder
+  BottomNav() {
+    Row() {
+      this.NavItem(this.s.roleCapture, 'sender');
+      this.NavItem(this.s.roleReceive, 'receiver');
+      this.NavItem(this.s.settings, 'settings');
+    }
+    .width('100%')
+    .height(NavSpec.itemHeightMobile)
+    .backgroundColor(Colors.panel)
+    .border({ width: { top: 1 }, color: Colors.border });
   }
 
   @Builder
-  HomeView() {
-    Column({ space: Gap.lg }) {
-      Button(this.s.roleReceive)
-        .width('100%')
-        .height(52)
-        .backgroundColor(DarkColors.primary)
-        .fontColor(DarkColors.onPrimary)
-        .onClick(() => {
-          this.role = 'receiver';
-          this.startReceiver();
-        })
-      Button(this.s.roleCapture)
-        .width('100%')
-        .height(52)
-        .backgroundColor(DarkColors.surface)
-        .fontColor(DarkColors.onSurface)
-        .onClick(() => {
-          this.role = 'sender';
-          this.startDiscovery();
-        })
-      Button(this.s.settings)
-        .width('100%')
-        .height(44)
-        .backgroundColor(DarkColors.surfaceHigh)
-        .fontColor(DarkColors.onSurface)
-        .onClick(() => {
-          this.refreshDiagnostics();
-          this.role = 'settings';
-        })
-      Blank()
-      Text(this.s.versionFooter)
-        .fontSize(Gap.micro)
-        .fontColor(DarkColors.onSurfaceVariant)
+  NavItem(label: string, target: Role) {
+    Column() {
+      Text(label)
+        .fontSize(NavSpec.labelFontMobile)
+        .fontColor(this.role === target ? Colors.foreground : Colors.textSecondary)
+        .fontWeight(this.role === target ? FontWeight.Bold : FontWeight.Normal);
     }
-    .width('100%')
     .layoutWeight(1)
-    .padding(Gap.xl)
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  StatusBadge(label: string, tone: Tone) {
-    Text(label)
-      .fontSize(Gap.caption)
-      .fontColor(toneColor(tone))
-      .backgroundColor(DarkColors.surfaceHigh)
-      .borderRadius(Gap.radiusSm)
-      .padding({ left: Gap.sm, right: Gap.sm, top: 2, bottom: 2 })
+    .height(NavSpec.itemHeightMobile - 2)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.role === target ? Colors.accent : Color.Transparent)
+    .onClick(() => this.setRole(target));
   }
 
   @Builder
@@ -482,28 +512,17 @@ struct Index {
     Stack({ alignContent: Alignment.Start }) {
       Row()
         .width('100%')
-        .height(10)
-        .backgroundColor(DarkColors.surfaceHigh)
-        .borderRadius(5)
+        .height(MeterSpec.height)
+        .backgroundColor(Colors.surface)
+        .borderRadius(MeterSpec.height / 2);
       Row()
         .width(`${Math.max(2, fraction * 100)}%`)
-        .height(10)
+        .height(MeterSpec.height)
         .backgroundColor(colour)
-        .borderRadius(5)
+        .borderRadius(MeterSpec.height / 2);
     }
     .width('100%')
-    .height(10)
-  }
-
-  /** Colour for a normalised level, matching the Flutter meter gradient. */
-  private meterColour(fraction: number): string {
-    if (fraction > 0.8) {
-      return '#A05050';
-    }
-    if (fraction > 0.5) {
-      return '#8A6A2A';
-    }
-    return '#3E7A50';
+    .height(MeterSpec.height);
   }
 
   @Builder
@@ -511,112 +530,163 @@ struct Index {
     Scroll() {
       Column({ space: Gap.md }) {
         Row({ space: Gap.sm }) {
-          this.StatusBadge(
-            this.rxRunning ? this.s.statusRunning : this.s.statusStopped,
-            this.rxRunning ? Tone.Ok : Tone.Neutral,
-          )
-          Blank()
-          Button(this.rxRunning ? this.s.stopReceiver : this.s.startReceiver)
-            .backgroundColor(this.rxRunning ? DarkColors.surfaceHigh : DarkColors.primary)
-            .fontColor(this.rxRunning ? DarkColors.onSurface : DarkColors.onPrimary)
-            .fontSize(Gap.label)
-            .onClick(() => {
-              if (this.rxRunning) {
-                this.stopReceiver();
-              } else {
-                this.startReceiver();
-              }
-            })
+          HbBadge({
+            label: this.rxRunning ? this.s.statusRunning : this.s.statusStopped,
+            tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
+          });
+          Blank();
         }
-        .width('100%')
+        .width('100%');
 
-        Text(fmt(this.s.bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
-          .fontSize(Gap.caption)
-          .fontColor(DarkColors.onSurfaceVariant)
-        Text(
-          `${this.s.group}: ${this.groupName.length > 0 ? this.groupName : this.s.defaultGroup}` +
-            `${this.groupPassword.length > 0 ? ` · ${this.s.groupPassword}` : ''}`,
-        )
-          .fontSize(Gap.caption)
-          .fontColor(DarkColors.onSurfaceVariant)
-        if (this.rxRunning) {
-          Text(`${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
-            .fontSize(Gap.caption)
-            .fontColor(DarkColors.onSurfaceVariant)
+        HbButton({
+          label: this.rxRunning ? this.s.stopReceiver : this.s.startReceiver,
+          primary: !this.rxRunning,
+          onTap: () => {
+            if (this.rxRunning) {
+              this.stopReceiver();
+            } else {
+              this.startReceiver();
+            }
+          },
+        });
+
+        HbCard({ title: this.s.runtimeSettings }) {
+          Column({ space: Gap.sm }) {
+            Text(fmt(this.s.bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
+              .fontSize(TextSize.bodySmall)
+              .fontColor(Colors.textTertiary);
+            Text(
+              `${this.s.group}: ${this.groupName.length > 0 ? this.groupName : this.s.defaultGroup}`,
+            )
+              .fontSize(TextSize.bodySmall)
+              .fontColor(Colors.textTertiary);
+            if (this.rxRunning) {
+              Text(`${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.textTertiary);
+            }
+            HbSegmented({
+              options: [`${this.s.wired} · 15`, `${this.s.wifi} · 40`, `${this.s.stable} · 85`],
+              selected: this.jitterMs === 15 ? 0 : this.jitterMs === 40 ? 1 : 2,
+              onSelect: (index: number) => {
+                if (this.rxRunning) {
+                  return;
+                }
+                const next = index === 0 ? 15 : index === 1 ? 40 : 85;
+                this.jitterMs = next;
+                Prefs.set('jitterMs', `${next}`);
+              },
+            });
+            HbField({
+              label: this.s.groupNameLabel,
+              hint: this.s.groupNameHint,
+              text: this.groupName,
+              isEnabled: !this.rxRunning,
+              onText: (value: string) => {
+                this.groupName = value.trim();
+                Prefs.set('groupName', this.groupName);
+              },
+            });
+            HbField({
+              label: this.s.groupPassword,
+              hint: this.s.groupPasswordHint,
+              text: this.groupPassword,
+              password: true,
+              isEnabled: !this.rxRunning,
+              onText: (value: string) => {
+                this.groupPassword = value;
+                Prefs.set('groupPassword', value);
+              },
+            });
+            if (this.rxRunning) {
+              Text(
+                fmt(this.s.jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0)),
+              )
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.textTertiary);
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start);
         }
+
         if (this.rxSources.length === 0) {
-          Text(this.rxRunning ? this.s.waitingSources : this.s.idleNoReceiverHint)
-            .fontSize(Gap.body)
-            .fontColor(DarkColors.onSurfaceVariant)
+          HbCard() {
+            Text(this.rxRunning ? this.s.waitingSources : this.s.idleNoReceiverHint)
+              .fontSize(TextSize.bodyMedium)
+              .fontColor(Colors.textSecondary);
+          }
         }
+
         ForEach(
           this.rxSources,
           (source: SourceStats, index: number) => {
-            Column({ space: Gap.sm }) {
-              Row() {
-                Text(source.name)
-                  .fontSize(Gap.heading)
-                  .fontColor(DarkColors.onSurface)
-                  .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: !source.muted })
-                  .onChange((on: boolean) => {
-                    this.rx?.setMute(source.streamId, !on);
+            HbCard() {
+              Column({ space: Gap.sm }) {
+                Row() {
+                  Text(source.name)
+                    .fontSize(TextSize.titleSmall)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Colors.foreground)
+                    .layoutWeight(1);
+                  Toggle({ type: ToggleType.Switch, isOn: !source.muted })
+                    .onChange((on: boolean) => {
+                      this.rx?.setMute(source.streamId, !on);
+                    });
+                }
+                .width('100%');
+
+                Row({ space: Gap.md }) {
+                  Text(`${this.s.rtt} ${source.rttMs.toFixed(0)} ms`)
+                    .fontSize(TextSize.bodySmall)
+                    .fontColor(Colors.textSecondary);
+                  Text(`${this.s.loss} ${source.lossPct.toFixed(2)}%`)
+                    .fontSize(TextSize.bodySmall)
+                    .fontColor(Colors.textSecondary);
+                  Text(`${this.s.buffer} ${source.bufferedMs.toFixed(0)} ms`)
+                    .fontSize(TextSize.bodySmall)
+                    .fontColor(Colors.textSecondary);
+                }
+                .width('100%');
+
+                this.LevelBarView(
+                  index < this.rxLevels.length ? this.rxLevels[index] : 0,
+                  meterColour(index < this.rxLevels.length ? this.rxLevels[index] : 0),
+                );
+
+                // 5-minute history: RTT + buffer watermark (Flutter parity).
+                Canvas(this.chartFor(source.streamId).context())
+                  .width('100%')
+                  .height(ChartSpec.height)
+                  .borderRadius(Dimens.radiusSm)
+                  .backgroundColor(Colors.surface)
+                  .onAreaChange((_old: Area, now: Area) => {
+                    const chart = this.chartFor(source.streamId);
+                    chart.resize(Number(now.width), Number(now.height));
+                    this.redrawChart(source.streamId, chart);
                   })
+                  .onReady(() => {
+                    this.redrawChart(source.streamId, this.chartFor(source.streamId));
+                  });
+                Text(
+                  `${this.s.chartWindow} · ${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`,
+                )
+                  .fontSize(TextSize.labelSmall)
+                  .fontColor(Colors.textTertiary);
               }
               .width('100%')
-
-              Row({ space: Gap.md }) {
-                Text(`${this.s.rtt} ${source.rttMs.toFixed(0)} ms`)
-                  .fontSize(Gap.caption)
-                  .fontColor(DarkColors.onSurfaceVariant)
-                Text(`${this.s.loss} ${source.lossPct.toFixed(2)}%`)
-                  .fontSize(Gap.caption)
-                  .fontColor(DarkColors.onSurfaceVariant)
-                Text(`${this.s.buffer} ${source.bufferedMs.toFixed(0)} ms`)
-                  .fontSize(Gap.caption)
-                  .fontColor(DarkColors.onSurfaceVariant)
-              }
-              .width('100%')
-
-              this.LevelBarView(
-                index < this.rxLevels.length ? this.rxLevels[index] : 0,
-                this.meterColour(index < this.rxLevels.length ? this.rxLevels[index] : 0),
-              )
-
-              // 5-minute history: RTT + buffer watermark (Flutter parity).
-              // The drawing area is reported by onAreaChange; the Canvas must
-              // not assume a width, or the plot would be drawn off-scale.
-              Canvas(this.chartFor(source.streamId).context())
-                .width('100%')
-                .height(56)
-                .borderRadius(Gap.radiusSm)
-                .backgroundColor(DarkColors.surfaceHigh)
-                .onAreaChange((_old: Area, now: Area) => {
-                  const chart = this.chartFor(source.streamId);
-                  chart.resize(Number(now.width), Number(now.height));
-                  this.redrawChart(source.streamId, chart);
-                })
-                .onReady(() => {
-                  this.redrawChart(source.streamId, this.chartFor(source.streamId));
-                })
-              Text(`${this.s.chartWindow} · ${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
-                .fontSize(Gap.micro)
-                .fontColor(DarkColors.onSurfaceVariant)
+              .alignItems(HorizontalAlign.Start);
             }
-            .width('100%')
-            .padding(Gap.md)
-            .backgroundColor(DarkColors.surface)
-            .borderRadius(Gap.radiusLg)
-            .alignItems(HorizontalAlign.Start)
           },
           (source: SourceStats) => `${source.streamId}`,
-        )
+        );
       }
       .width('100%')
-      .padding(Gap.lg)
-      .alignItems(HorizontalAlign.Start)
+      .padding(Dimens.lg)
+      .alignItems(HorizontalAlign.Start);
     }
     .layoutWeight(1)
+    .scrollBar(BarState.Auto);
   }
 
   @Builder
@@ -624,233 +694,296 @@ struct Index {
     Scroll() {
       Column({ space: Gap.md }) {
         Row({ space: Gap.sm }) {
-          this.StatusBadge(
-            this.txConnected
+          HbBadge({
+            label: this.txConnected
               ? this.s.linkConnected
               : this.txRunning
                 ? this.s.linkConnecting
                 : this.s.linkIdle,
-            this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
-          )
-          Blank()
-          Button(this.txRunning ? this.s.stopSending : this.s.startSending)
-            .backgroundColor(this.txRunning ? DarkColors.surfaceHigh : DarkColors.primary)
-            .fontColor(this.txRunning ? DarkColors.onSurface : DarkColors.onPrimary)
-            .fontSize(Gap.label)
-            .onClick(() => {
-              if (this.txRunning) {
-                this.stopSender();
-              } else {
-                this.startSender();
-              }
-            })
+            tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
+          });
+          Blank();
         }
-        .width('100%')
+        .width('100%');
 
-        Text(`${this.s.group}: ${this.groupName.length > 0 ? this.groupName : this.s.defaultGroup}`)
-          .fontSize(Gap.caption)
-          .fontColor(DarkColors.onSurfaceVariant)
+        HbButton({
+          label: this.txRunning ? this.s.stopSending : this.s.startSending,
+          primary: !this.txRunning,
+          onTap: () => {
+            if (this.txRunning) {
+              this.stopSender();
+            } else {
+              this.startSender();
+            }
+          },
+        });
 
         if (this.txError.length > 0) {
-          Text(`${this.s.connectionIssue}: ${this.txError}`)
-            .fontSize(Gap.caption)
-            .fontColor(DarkColors.error)
+          HbNotice({
+            message: `${this.s.connectionIssue}: ${this.txError}`,
+            tone: Tone.Bad,
+          });
         }
 
-        if (this.txRunning) {
-          Row({ space: Gap.lg }) {
-            Column({ space: 2 }) {
-              Text(this.s.rtt).fontSize(Gap.micro).fontColor(DarkColors.onSurfaceVariant)
-              Text(`${this.txRtt.toFixed(0)} ms`).fontSize(Gap.heading).fontColor(DarkColors.onSurface)
-            }
-            Column({ space: 2 }) {
-              Text(this.s.packetsSent).fontSize(Gap.micro).fontColor(DarkColors.onSurfaceVariant)
-              Text(`${this.txSent}`).fontSize(Gap.heading).fontColor(DarkColors.onSurface)
-            }
-            Column({ space: 2 }) {
-              Text(this.s.captureState).fontSize(Gap.micro).fontColor(DarkColors.onSurfaceVariant)
-              Text(`${this.captureChunks}`).fontSize(Gap.heading).fontColor(DarkColors.onSurface)
-            }
+        HbCard({ title: this.s.group }) {
+          Column({ space: Gap.sm }) {
+            Text(this.s.groupHint)
+              .fontSize(TextSize.bodySmall)
+              .fontColor(Colors.textTertiary);
+            HbField({
+              label: this.s.groupNameLabel,
+              hint: this.s.groupNameHint,
+              text: this.groupName,
+              isEnabled: !this.txRunning,
+              onText: (value: string) => {
+                this.groupName = value.trim();
+                Prefs.set('groupName', this.groupName);
+                this.startDiscovery();
+              },
+            });
+            HbField({
+              label: this.s.groupPassword,
+              hint: this.s.groupPasswordHint,
+              text: this.groupPassword,
+              password: true,
+              isEnabled: !this.txRunning,
+              onText: (value: string) => {
+                this.groupPassword = value;
+                Prefs.set('groupPassword', value);
+              },
+            });
           }
           .width('100%')
-          this.LevelBarView(this.txMeter.current, this.meterColour(this.txMeter.current))
+          .alignItems(HorizontalAlign.Start);
         }
 
-        Text(this.s.discoveredHosts).fontSize(Gap.label).fontColor(DarkColors.onSurface)
-        if (this.hosts.length === 0) {
-          Text(this.s.discoverySearching).fontSize(Gap.caption).fontColor(DarkColors.onSurfaceVariant)
-        }
-        ForEach(
-          this.hosts,
-          (host: DiscoveredReceiver) => {
-            Row({ space: Gap.sm }) {
-              Text(`${host.name}  ${host.address}`)
-                .fontSize(Gap.body)
-                .fontColor(DarkColors.onSurface)
-                .layoutWeight(1)
-              Button(this.selectedAddress === host.address ? '✓' : '→')
+        HbCard({ title: this.s.targetHost }) {
+          Column({ space: Gap.sm }) {
+            Text(this.s.discoveredHosts)
+              .fontSize(TextSize.bodySmall)
+              .fontColor(Colors.textTertiary);
+            if (this.hosts.length === 0) {
+              Text(this.s.discoverySearching)
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.textTertiary);
+            }
+            ForEach(
+              this.hosts,
+              (host: DiscoveredReceiver) => {
+                Row({ space: Gap.sm }) {
+                  Column({ space: 2 }) {
+                    Text(host.name)
+                      .fontSize(TextSize.bodyMedium)
+                      .fontColor(Colors.foreground);
+                    Text(host.address)
+                      .fontSize(TextSize.bodySmall)
+                      .fontColor(Colors.textTertiary);
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start);
+                  Text(this.selectedAddress === host.address ? '✓' : '→')
+                    .fontSize(TextSize.bodyMedium)
+                    .fontColor(
+                      this.selectedAddress === host.address ? Colors.info : Colors.textTertiary,
+                    );
+                }
+                .width('100%')
+                .padding({ left: Dimens.sm, right: Dimens.sm, top: 6, bottom: 6 })
                 .backgroundColor(
-                  this.selectedAddress === host.address ? DarkColors.primary : DarkColors.surfaceHigh,
+                  this.selectedAddress === host.address ? Colors.accent : Color.Transparent,
                 )
-                .fontSize(Gap.label)
+                .borderRadius(Dimens.radiusMd)
                 .onClick(() => {
                   this.selectedAddress = host.address;
                   this.manualHost = '';
-                })
+                });
+              },
+              (host: DiscoveredReceiver) => host.instance,
+            );
+            HbField({
+              label: this.s.hostManual,
+              hint: this.s.hostManualHint,
+              text: this.manualHost,
+              isEnabled: !this.txRunning,
+              onText: (value: string) => {
+                this.manualHost = value;
+                this.selectedAddress = '';
+                Prefs.set('manualHost', value);
+              },
+            });
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start);
+        }
+
+        if (this.txRunning) {
+          HbCard() {
+            Column({ space: Gap.sm }) {
+              Row({ space: Gap.lg }) {
+                Column({ space: 2 }) {
+                  Text(this.s.rtt)
+                    .fontSize(TextSize.labelSmall)
+                    .fontColor(Colors.textTertiary);
+                  Text(`${this.txRtt.toFixed(0)} ms`)
+                    .fontSize(TextSize.titleSmall)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Colors.foreground);
+                }
+                Column({ space: 2 }) {
+                  Text(this.s.packetsSent)
+                    .fontSize(TextSize.labelSmall)
+                    .fontColor(Colors.textTertiary);
+                  Text(`${this.txSent}`)
+                    .fontSize(TextSize.titleSmall)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Colors.foreground);
+                }
+                Column({ space: 2 }) {
+                  Text(this.s.captureState)
+                    .fontSize(TextSize.labelSmall)
+                    .fontColor(Colors.textTertiary);
+                  Text(`${this.captureChunks}`)
+                    .fontSize(TextSize.titleSmall)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Colors.foreground);
+                }
+              }
+              .width('100%');
+              this.LevelBarView(this.txMeter.current, this.txMeter.colour);
             }
             .width('100%')
-            .padding(Gap.sm)
-            .backgroundColor(DarkColors.surface)
-            .borderRadius(Gap.radiusMd)
-          },
-          (host: DiscoveredReceiver) => host.instance,
-        )
+            .alignItems(HorizontalAlign.Start);
+          }
+        }
 
-        Text(this.s.hostManual).fontSize(Gap.label).fontColor(DarkColors.onSurface)
-        TextInput({ text: this.manualHost, placeholder: this.s.hostManualHint }).onChange(
-          (value: string) => {
-            this.manualHost = value;
-            this.selectedAddress = '';
-            Prefs.set('manualHost', value);
-          },
-        )
-
-        Text(this.s.diagnosticsLog).fontSize(Gap.label).fontColor(DarkColors.onSurface)
-        this.DiagnosticsLogCard()
+        this.DiagnosticsLogCard();
       }
       .width('100%')
-      .padding(Gap.lg)
-      .alignItems(HorizontalAlign.Start)
+      .padding(Dimens.lg)
+      .alignItems(HorizontalAlign.Start);
     }
     .layoutWeight(1)
+    .scrollBar(BarState.Auto);
   }
 
   @Builder
   DiagnosticsLogCard() {
-    Column({ space: Gap.xs }) {
-      Row({ space: Gap.sm }) {
-        Text(this.s.diagnosticsLogHint)
-          .fontSize(Gap.micro)
-          .fontColor(DarkColors.onSurfaceVariant)
-          .layoutWeight(1)
-        Button(this.s.logClear)
-          .fontSize(Gap.micro)
-          .backgroundColor(DarkColors.surfaceHigh)
-          .onClick(() => {
-            DiagnosticsLog.clear();
-            this.logVersion++;
-          })
-        Button(this.s.logCopy)
-          .fontSize(Gap.micro)
-          .backgroundColor(DarkColors.surfaceHigh)
-          .onClick(() => this.copyText(DiagnosticsLog.tail(240), this.s.logCopied))
+    HbCard({ title: this.s.diagnosticsLog }) {
+      Column({ space: Gap.xs }) {
+        Row({ space: Gap.sm }) {
+          Text(this.s.diagnosticsLogHint)
+            .fontSize(TextSize.labelSmall)
+            .fontColor(Colors.textTertiary)
+            .layoutWeight(1);
+          Text(this.s.logClear)
+            .fontSize(TextSize.labelSmall)
+            .fontColor(Colors.foreground)
+            .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
+            .backgroundColor(Colors.surface)
+            .borderRadius(Dimens.radiusSm)
+            .onClick(() => {
+              DiagnosticsLog.clear();
+              this.logVersion++;
+            });
+          Text(this.s.logCopy)
+            .fontSize(TextSize.labelSmall)
+            .fontColor(Colors.foreground)
+            .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
+            .backgroundColor(Colors.surface)
+            .borderRadius(Dimens.radiusSm)
+            .onClick(() => this.copyText(DiagnosticsLog.tail(240), this.s.logCopied));
+        }
+        .width('100%');
+
+        if (DiagnosticsLog.isEmpty) {
+          Text(this.s.logEmpty)
+            .fontSize(TextSize.labelSmall)
+            .fontColor(Colors.textTertiary);
+        } else {
+          Text(DiagnosticsLog.tail(20))
+            .fontSize(9)
+            .fontColor(Colors.textSecondary)
+            .fontFamily('monospace')
+            .width('100%')
+            .maxLines(12)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+        }
       }
       .width('100%')
-
-      if (DiagnosticsLog.isEmpty) {
-        Text(this.s.logEmpty).fontSize(Gap.micro).fontColor(DarkColors.onSurfaceVariant)
-      } else {
-        Text(DiagnosticsLog.tail(20))
-          .fontSize(9)
-          .fontColor(DarkColors.onSurfaceVariant)
-          .fontFamily('monospace')
-          .width('100%')
-          .maxLines(12)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
+      .alignItems(HorizontalAlign.Start);
     }
-    .width('100%')
-    .padding(Gap.sm)
-    .backgroundColor(DarkColors.surface)
-    .borderRadius(Gap.radiusMd)
-    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   SettingsView() {
     Scroll() {
       Column({ space: Gap.md }) {
-        Text(this.s.deviceName).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
-        TextInput({ text: this.deviceName, placeholder: this.s.deviceNameHint }).onChange(
-          (value: string) => {
-            this.deviceName = value;
-            Prefs.set('deviceName', value);
-          },
-        )
-
-        Text(this.s.group).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
-        TextInput({ text: this.groupName, placeholder: this.s.defaultGroup }).onChange(
-          (value: string) => {
-            this.groupName = value.trim();
-            Prefs.set('groupName', value.trim());
-          },
-        )
-        Text(this.s.groupPassword).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
-        TextInput({ text: this.groupPassword, placeholder: this.s.groupPasswordHint })
-          .type(InputType.Password)
-          .onChange((value: string) => {
-            this.groupPassword = value;
-            Prefs.set('groupPassword', value);
+        HbCard({ title: this.s.deviceName }) {
+          HbField({
+            hint: this.s.deviceNameHint,
+            text: this.deviceName,
+            onText: (value: string) => {
+              this.deviceName = value;
+              Prefs.set('deviceName', value);
+            },
           })
-        Text(this.s.groupHint).fontSize(Gap.micro).fontColor(DarkColors.onSurfaceVariant)
+        }
 
-        Text(this.s.runtimeSettings).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
-        Row({ space: Gap.sm }) {
-          ForEach(
-            [15, 40, 85],
-            (ms: number) => {
-              Button(`${ms} ms`)
-                .fontSize(Gap.caption)
-                .backgroundColor(this.jitterMs === ms ? DarkColors.primary : DarkColors.surface)
-                .onClick(() => {
-                  this.jitterMs = ms;
-                  Prefs.set('jitterMs', `${ms}`);
-                })
+        HbCard({ title: this.s.language }) {
+          HbSegmented({
+            options: [LocaleStore.label(AppLocale.Zh), LocaleStore.label(AppLocale.En)],
+            selected: this.locale === AppLocale.Zh ? 0 : 1,
+            onSelect: (index: number) => {
+              this.setLocale(index === 0 ? AppLocale.Zh : AppLocale.En);
             },
-            (ms: number) => `${ms}`,
-          )
+          })
         }
 
-        Text(this.s.language).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
-        Row({ space: Gap.sm }) {
-          ForEach(
-            [AppLocale.Zh, AppLocale.En],
-            (loc: AppLocale) => {
-              Button(LocaleStore.label(loc))
-                .fontSize(Gap.caption)
-                .backgroundColor(this.locale === loc ? DarkColors.primary : DarkColors.surface)
-                .onClick(() => this.setLocale(loc))
-            },
-            (loc: AppLocale) => loc,
-          )
-        }
+        HbCard({ title: this.s.diagnostics }) {
+          Column({ space: Gap.sm }) {
+            Row({ space: Gap.sm }) {
+              Text(this.s.diagnosticsRefresh)
+                .fontSize(TextSize.labelSmall)
+                .fontColor(Colors.foreground)
+                .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
+                .backgroundColor(Colors.surface)
+                .borderRadius(Dimens.radiusSm)
+                .onClick(() => this.refreshDiagnostics());
+              Text(this.s.diagnosticsCopy)
+                .fontSize(TextSize.labelSmall)
+                .fontColor(Colors.foreground)
+                .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
+                .backgroundColor(Colors.surface)
+                .borderRadius(Dimens.radiusSm)
+                .onClick(() => this.copyText(this.diagText, this.s.diagnosticsCopied));
+            }
+            .width('100%');
 
-        Text(this.s.diagnostics).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
-        Row({ space: Gap.sm }) {
-          Button(this.s.diagnosticsRefresh)
-            .fontSize(Gap.micro)
-            .backgroundColor(DarkColors.surfaceHigh)
-            .onClick(() => this.refreshDiagnostics())
-          Button(this.s.diagnosticsCopy)
-            .fontSize(Gap.micro)
-            .backgroundColor(DarkColors.surfaceHigh)
-            .onClick(() => this.copyText(this.diagText, this.s.diagnosticsCopied))
-        }
-        Text(this.diagText.length > 0 ? this.diagText : '—')
-          .fontSize(9)
-          .fontFamily('monospace')
-          .fontColor(DarkColors.onSurfaceVariant)
+            Text(this.diagText.length > 0 ? this.diagText : '—')
+              .fontSize(9)
+              .fontFamily('monospace')
+              .fontColor(Colors.textSecondary)
+              .width('100%');
+          }
           .width('100%')
+          .alignItems(HorizontalAlign.Start);
+        }
 
         Text(this.s.autoSaveHint)
-          .fontSize(Gap.micro)
-          .fontColor(DarkColors.onSurfaceVariant)
-          .width('100%')
+          .fontSize(TextSize.labelSmall)
+          .fontColor(Colors.textTertiary)
+          .width('100%');
+        Text(this.s.versionFooter)
+          .fontSize(TextSize.labelSmall)
+          .fontColor(Colors.textTertiary)
+          .width('100%');
       }
       .width('100%')
-      .padding(Gap.lg)
-      .alignItems(HorizontalAlign.Start)
+      .padding(Dimens.lg)
+      .alignItems(HorizontalAlign.Start);
     }
     .layoutWeight(1)
+    .scrollBar(BarState.Auto);
   }
 }
+

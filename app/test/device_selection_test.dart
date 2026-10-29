@@ -10,6 +10,7 @@ import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:harmonic_bus/src/theme/app_theme.dart';
+import 'package:harmonic_bus/src/widgets/hb_dropdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'test_surface.dart';
@@ -83,7 +84,7 @@ void main() {
     });
   });
 
-  group('AudioDeviceDropdown', () {
+  group('HbDropdown / AudioDeviceDropdown', () {
     Future<void> pumpDropdown(
       WidgetTester tester, {
       required List<String> devices,
@@ -127,7 +128,7 @@ void main() {
       );
       expect(find.text('默认设备'), findsOneWidget);
 
-      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.tap(find.byType(HbDropdown<String?>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('耳机').last);
       await tester.pumpAndSettle();
@@ -144,16 +145,18 @@ void main() {
       expect(find.text('已拔掉的 USB 声卡'), findsNothing);
     });
 
-    testWidgets('重名/空设备名被清洗（Dropdown 断言每个值唯一）', (tester) async {
+    testWidgets('重名/空设备名被清洗（每项只出现一次）', (tester) async {
       await pumpDropdown(
         tester,
         devices: const ['扬声器', '扬声器', '  ', '耳机'],
         value: '扬声器',
       );
-      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.tap(find.byType(HbDropdown<String?>));
       await tester.pumpAndSettle();
-      expect(find.text('扬声器'), findsNWidgets(2)); // 按钮内 + 菜单项各一
+      expect(find.text('扬声器'), findsNWidgets(2)); // 锚点内 + 菜单项各一
       expect(find.text('耳机'), findsOneWidget);
+      // 菜单项数量 = 默认设备 + 两个去重后的设备。
+      expect(find.byType(MenuItemButton), findsNWidgets(3));
       await tester.tapAt(const Offset(400, 600)); // 关闭菜单
       await tester.pumpAndSettle();
     });
@@ -165,13 +168,26 @@ void main() {
         value: null,
         enabled: false,
       );
-      final field = tester.widget<DropdownButtonFormField<String?>>(
+      await tester.tap(find.byType(HbDropdown<String?>));
+      await tester.pumpAndSettle();
+      expect(find.byType(MenuItemButton), findsNothing, reason: '禁用时不应展开菜单');
+    });
+
+    testWidgets('外观与输入框同源：闭合态用同一份 InputDecoration', (tester) async {
+      await pumpDropdown(
+        tester,
+        devices: const ['扬声器'],
+        value: '扬声器',
+      );
+      // 下拉框的锚点内必须有 InputDecorator（浮动标签/描边），这样它和
+      // HbTextField 的外观由同一套主题决定，不会各写一份。
+      expect(
         find.descendant(
           of: find.byType(AudioDeviceDropdown),
-          matching: find.byType(DropdownButtonFormField<String?>),
+          matching: find.byType(InputDecorator),
         ),
+        findsOneWidget,
       );
-      expect(field.onChanged, isNull);
     });
   });
 
@@ -320,7 +336,7 @@ void main() {
     if (Platform.isWindows) {
       expect(find.byKey(receiverOutputDeviceFieldKey), findsOneWidget);
       expect(find.text('默认设备'), findsWidgets);
-      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.tap(find.byKey(receiverOutputDeviceFieldKey));
       await tester.pumpAndSettle();
       await tester.tap(find.text('耳机 (USB)').last);
       await tester.pumpAndSettle();
@@ -339,16 +355,11 @@ void main() {
 
     // 运行中仍可切换（2026-10-29）：只重开播放 worker，会话与引擎不动。
     if (Platform.isWindows) {
-      final field = tester.widget<DropdownButtonFormField<String?>>(
-        find.descendant(
-          of: find.byKey(receiverOutputDeviceFieldKey),
-          matching: find.byType(DropdownButtonFormField<String?>),
-        ),
-      );
-      expect(field.onChanged, isNotNull, reason: '运行中应允许切换播放设备');
-      // 切换时必须真的调用运行中切换接口，而不只是改设置。
-      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      // 运行中仍能展开菜单 = 该控件没有被禁用。
+      await tester.tap(find.byKey(receiverOutputDeviceFieldKey));
       await tester.pumpAndSettle();
+      expect(find.byType(MenuItemButton), findsWidgets, reason: '运行中应允许切换播放设备');
+      // 切换时必须真的调用运行中切换接口，而不只是改设置。
       await tester.tap(find.text('默认设备').last);
       await tester.pumpAndSettle();
       expect(bridge.lastSwitchedOutputDevice, isNull, reason: '默认设备应传 null');
@@ -388,15 +399,9 @@ void main() {
     );
     if (Platform.isWindows) {
       // 采集设备可以运行中切换（2026-10-29）：只重开采集 worker。
-      final field = tester.widget<DropdownButtonFormField<String?>>(
-        find.descendant(
-          of: find.byKey(captureDeviceFieldKey),
-          matching: find.byType(DropdownButtonFormField<String?>),
-        ),
-      );
-      expect(field.onChanged, isNotNull, reason: '运行中应允许切换采集设备');
-      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.tap(find.byKey(captureDeviceFieldKey));
       await tester.pumpAndSettle();
+      expect(find.byType(MenuItemButton), findsWidgets, reason: '运行中应允许切换采集设备');
       await tester.tap(find.text('耳机 (USB)').last);
       await tester.pumpAndSettle();
       expect(bridge.lastSwitchedCaptureDevice, '耳机 (USB)');
