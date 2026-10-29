@@ -153,6 +153,10 @@ pub(crate) struct ReceiverCore {
     /// here on drop) and opens the new one from the same slot — the engine,
     /// its jitter buffers and the network session are never rebuilt.
     rt_slot: Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>,
+    /// Serializes output-device switches against `stop` (both own the
+    /// playback worker). Never taken while holding `inner` (order:
+    /// switch_lock → inner).
+    switch_lock: Mutex<()>,
 }
 
 impl ReceiverCore {
@@ -436,6 +440,7 @@ impl ReceiverCore {
                 _bcast: bcast,
             })),
             rt_slot,
+            switch_lock: Mutex::new(()),
         })
     }
 
@@ -451,44 +456,56 @@ impl ReceiverCore {
     /// — a bad pick must not silence a running session.
     pub(crate) fn switch_output_device(&self, device: Option<String>) -> anyhow::Result<()> {
         let device = device.filter(|d| !d.trim().is_empty());
-        let mut guard = self.inner.lock().unwrap();
-        let Some(running) = guard.as_mut() else {
-            return Err(anyhow::anyhow!("receiver is not running"));
+        // Serialized against `stop`; the slow part (worker join + device
+        // open, both bounded in hb_audio_win) runs outside `inner` so a
+        // concurrent teardown never waits on a device call.
+        let _switch = self.switch_lock.lock().unwrap();
+        let mut running = {
+            let mut guard = self.inner.lock().unwrap();
+            match guard.take() {
+                Some(r) => r,
+                None => return Err(anyhow::anyhow!("receiver is not running")),
+            }
         };
         if running.output.is_none() {
             // Synthetic/testing playback: nothing to switch.
+            *self.inner.lock().unwrap() = Some(running);
             return Err(anyhow::anyhow!("playback device is not selectable here"));
         }
         // Stop the current worker first; its drop returns rt to the slot.
         let old = running.output.take();
         drop(old);
         let opened = {
-            let mut slot = self.rt_slot.lock().unwrap();
-            let Some(rt) = slot.take() else {
-                return Err(anyhow::anyhow!("mixer handle unavailable; session stopped"));
-            };
-            open_playback(&device, rt, Some(Arc::clone(&self.rt_slot)))
+            let taken = { self.rt_slot.lock().unwrap().take() };
+            match taken {
+                Some(rt) => open_playback(&device, rt, Some(Arc::clone(&self.rt_slot))),
+                None => Err(anyhow::anyhow!("mixer handle unavailable; session stopped")),
+            }
         };
         match opened {
             Ok(handle) => {
                 running.output = Some(handle);
                 running.output_device = device;
+                *self.inner.lock().unwrap() = Some(running);
                 Ok(())
             }
             Err(e) => {
                 // Roll back to the endpoint that was working before.
                 let previous = running.output_device.clone();
                 let restored = {
-                    let mut slot = self.rt_slot.lock().unwrap();
-                    slot.take()
-                        .map(|rt| open_playback(&previous, rt, Some(Arc::clone(&self.rt_slot))))
+                    let taken = { self.rt_slot.lock().unwrap().take() };
+                    taken.map(|rt| open_playback(&previous, rt, Some(Arc::clone(&self.rt_slot))))
                 };
                 match restored {
                     Some(Ok(handle)) => {
                         running.output = Some(handle);
+                        *self.inner.lock().unwrap() = Some(running);
                         Err(e.context("switching output device failed; previous device restored"))
                     }
-                    _ => Err(e.context("switching output device failed and restore also failed")),
+                    _ => {
+                        *self.inner.lock().unwrap() = Some(running);
+                        Err(e.context("switching output device failed and restore also failed"))
+                    }
                 }
             }
         }
@@ -517,6 +534,9 @@ impl ReceiverCore {
     /// 50 ms flush first; then playback stops, the UDP thread is unblocked,
     /// and the server shuts down (host order).
     pub(crate) fn stop(&self) {
+        // Wait for an in-flight output switch first (bounded by the platform
+        // setup timeout) so teardown never races the worker swap.
+        let _switch = self.switch_lock.lock().unwrap();
         self.stop.store(true, Ordering::SeqCst);
         let running = self.inner.lock().unwrap().take();
         if let Some(r) = running {

@@ -331,7 +331,7 @@ class _TitleBar extends StatelessWidget {
               'HarmonicBus',
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
                 fontSize: 12.5,
-                fontWeight: FontWeight.w500,
+                fontWeight: FontWeight.w400,
                 color: AppColor.textSecondary,
               ),
             ),
@@ -346,7 +346,7 @@ class _TitleBar extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                   fontSize: 14,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -732,7 +732,7 @@ class _BottomNavItem extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     fontSize: 11,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
                     color: foreground,
                   ),
                 ),
@@ -822,7 +822,7 @@ class _NavItem extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w400,
                           color: foreground,
                         ),
                       ),

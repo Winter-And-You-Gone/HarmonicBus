@@ -59,7 +59,7 @@ class StatusBadge extends StatelessWidget {
             label,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               fontSize: 11,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w400,
               color: color,
               height: 1.25,
             ),

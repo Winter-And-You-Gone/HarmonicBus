@@ -649,7 +649,7 @@ class _SourceCard extends StatelessWidget {
                   source.name,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontSize: 14,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w700,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

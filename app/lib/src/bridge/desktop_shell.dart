@@ -245,7 +245,7 @@ class BridgeInitErrorApp extends StatelessWidget {
                             s.initErrorTitle,
                             style: const TextStyle(
                               fontSize: 20,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -274,7 +274,7 @@ class BridgeInitErrorApp extends StatelessWidget {
                     const SizedBox(height: 16),
                     Text(
                       s.errorDetailsTitle,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 8),
                     Flexible(

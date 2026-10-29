@@ -22,6 +22,7 @@ import 'platform_channel.dart';
 /// Dart 侧无法引用 Rust 常量，两处须同步修改。
 const int _ctrlPort = 46000;
 
+
 /// RealBridge：[HarmonicBusBridge] 的 flutter_rust_bridge 实现，
 /// 包装 crates/hb_bridge 的 ReceiverSession/SenderSession。
 ///
@@ -515,8 +516,14 @@ class RealBridge implements HarmonicBusBridge {
       DiagnosticsLog.instance.add('sender stop');
     }
     try {
-      await sub?.cancel();
-      if (session != null) await session.stop();
+      await sub?.cancel().timeout(const Duration(seconds: 5));
+      if (session != null) {
+        // Rust 侧的采集/播放 join 已各有上限，这里再加一道总时限：
+        // 任何平台层卡死都不允许把"停止"按钮永远留在转圈状态。
+        await session.stop().timeout(const Duration(seconds: 15));
+      }
+    } on TimeoutException catch (error) {
+      DiagnosticsLog.instance.add('sender stop timed out: $error');
     } finally {
       _senderCtrl.add(SenderSnapshot.idle);
     }

@@ -58,7 +58,6 @@ class HbSegmentChip extends StatelessWidget {
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
           fontSize: 12,
           height: 1.2,
-          fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
           color: selected ? AppColor.foreground : AppColor.textSecondary,
         ),
       ),

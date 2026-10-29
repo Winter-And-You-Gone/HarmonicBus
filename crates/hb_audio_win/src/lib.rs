@@ -41,6 +41,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
+#[cfg(windows)]
+use std::time::Duration;
+
+/// How long [`start_loopback_capture`] waits for its worker to finish device
+/// setup. WASAPI init on a wedged endpoint (virtual/aggregate devices whose
+/// backing render stream is being reconfigured) can block indefinitely; an
+/// unbounded wait there would freeze the caller's stop path forever.
+#[cfg(windows)]
+const CAPTURE_READY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Upper bound on the worker join performed by the handle drops. A worker
+/// stuck inside a WASAPI call must not freeze the UI's stop button; when the
+/// bound elapses the thread is detached and finishes on its own.
+#[cfg(windows)]
+const WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Errors surfaced by this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,8 +93,28 @@ impl std::fmt::Display for AudioError {
 
 impl std::error::Error for AudioError {}
 
+/// Join a stream worker without letting a wedged WASAPI call block the
+/// caller (the UI's stop button) forever. The reaper thread owns the join;
+/// if the bound elapses we simply stop waiting — the worker keeps its stop
+/// flag and exits whenever its current syscall returns.
+#[cfg(windows)]
+fn join_worker_bounded(join: JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("hb-audio-join".to_owned())
+        .spawn(move || {
+            let _ = join.join();
+            let _ = tx.send(());
+        });
+    // Spawn failure detaches the worker: dropping the un-run closure drops
+    // the JoinHandle, which is the documented "do not wait" path.
+    if spawned.is_ok() {
+        let _ = rx.recv_timeout(WORKER_JOIN_TIMEOUT);
+    }
+}
+
 /// Handle for a running loopback capture. Dropping stops the stream and joins
-/// the worker thread (blocks at most ~`WAIT_TIMEOUT_MS` + one engine period).
+/// the worker thread (blocks at most ~`WORKER_JOIN_TIMEOUT`).
 #[derive(Debug)]
 pub struct CaptureHandle {
     stop: Arc<AtomicBool>,
@@ -90,13 +125,16 @@ impl Drop for CaptureHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
+            #[cfg(windows)]
+            join_worker_bounded(join);
+            #[cfg(not(windows))]
             let _ = join.join();
         }
     }
 }
 
 /// Handle for a running playback stream. Dropping stops the stream and joins
-/// the worker thread (blocks at most ~50 ms).
+/// the worker thread (blocks at most ~`WORKER_JOIN_TIMEOUT`).
 #[derive(Debug)]
 pub struct OutputHandle {
     stop: Arc<AtomicBool>,
@@ -107,6 +145,9 @@ impl Drop for OutputHandle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(join) = self.join.take() {
+            #[cfg(windows)]
+            join_worker_bounded(join);
+            #[cfg(not(windows))]
             let _ = join.join();
         }
     }
@@ -150,18 +191,32 @@ pub fn start_loopback_capture(
         .name("hb-audio-capture".to_owned())
         .spawn(move || capture::run(job))
         .map_err(|e| AudioError::Backend(format!("spawn capture thread: {e}")))?;
-    let outcome = ready_rx.recv().unwrap_or_else(|_| {
-        Err(AudioError::Backend(
+    let outcome = match ready_rx.recv_timeout(CAPTURE_READY_TIMEOUT) {
+        Ok(outcome) => outcome,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            // Worker is wedged in device setup (endpoint reconfiguring,
+            // virtual device, driver hang). Tell it to stop and detach: it
+            // will exit as soon as setup returns. Blocking here used to
+            // freeze the caller's stop path indefinitely.
+            stop.store(true, Ordering::Relaxed);
+            return Err(AudioError::Backend(format!(
+                "capture device did not start within {} ms",
+                CAPTURE_READY_TIMEOUT.as_millis()
+            )));
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(AudioError::Backend(
             "capture worker died during setup".to_owned(),
-        ))
-    });
+        )),
+    };
     match outcome {
         Ok(()) => Ok(CaptureHandle {
             stop,
             join: Some(join),
         }),
         Err(e) => {
-            let _ = join.join();
+            // Setup failed fast: the worker has already sent its verdict and
+            // is exiting, so this join is bounded by construction.
+            join_worker_bounded(join);
             Err(e)
         }
     }
@@ -228,18 +283,28 @@ fn open_output(
         .name("hb-audio-playback".to_owned())
         .spawn(move || playback::run(job))
         .map_err(|e| AudioError::Backend(format!("spawn playback thread: {e}")))?;
-    let outcome = ready_rx.recv().unwrap_or_else(|_| {
-        Err(AudioError::Backend(
+    // Same bounded wait as capture: a wedged render endpoint must surface as
+    // an error, not as a frozen caller (device switch while running).
+    let outcome = match ready_rx.recv_timeout(CAPTURE_READY_TIMEOUT) {
+        Ok(outcome) => outcome,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            stop.store(true, Ordering::Relaxed);
+            return Err(AudioError::Backend(format!(
+                "playback device did not start within {} ms",
+                CAPTURE_READY_TIMEOUT.as_millis()
+            )));
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(AudioError::Backend(
             "playback worker died during setup".to_owned(),
-        ))
-    });
+        )),
+    };
     match outcome {
         Ok(()) => Ok(OutputHandle {
             stop,
             join: Some(join),
         }),
         Err(e) => {
-            let _ = join.join();
+            join_worker_bounded(join);
             Err(e)
         }
     }

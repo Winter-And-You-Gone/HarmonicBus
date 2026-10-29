@@ -13,24 +13,18 @@ class AppTheme {
   /// 只按名字查系统字体，不打包字体文件（不新增 pubspec assets）。
   static const fontFamily = 'Microsoft YaHei';
 
-  /// 字体族回退：YaHei UI 是雅黑的面板变体，Segoe UI 兜住极端缺字，
-  /// sans-serif 让非 Windows 平台走各自的默认无衬线族。
-  static const fontFallback = <String>[
-    'Microsoft YaHei UI',
-    'Segoe UI',
-    'sans-serif',
-  ];
+  /// 字重只有两档，且都落在微软雅黑的**真实字面**上。
+  ///
+  /// 雅黑只有 Regular(400) 与 Bold(700)。此前用 w500/w600，引擎会把它们
+  /// 分别吸附到 400/700 两个不同字面，于是同一页相邻文字时粗时细，看起来
+  /// 像"字体不适配"。全应用只用这两档后，粗细完全由字面决定，没有中间态
+  /// 的伪半粗，也不会出现同一段文字里部分字重不同。
+  static const weightRegular = FontWeight.w400;
+  static const weightStrong = FontWeight.w700;
 
-  /// 等宽展示（日志 / 诊断 / 原始错误）：日志必须等宽才能对齐时间列；
-  /// 回退链保证日志里混入的中文不会变成方块。
-  static const monoTextStyle = TextStyle(
-    fontFamily: 'monospace',
-    fontFamilyFallback: <String>[
-      'Microsoft YaHei UI',
-      'Microsoft YaHei',
-      'Segoe UI',
-    ],
-  );
+  /// 等宽展示（日志 / 诊断 / 原始错误）：日志必须等宽才能对齐时间列。
+  /// 不指定中文回退族——缺字交给引擎默认回退，避免正文与日志用两套字面。
+  static const monoTextStyle = TextStyle(fontFamily: 'monospace');
 
   static ThemeData light() {
     const scheme = ColorScheme(
@@ -78,7 +72,6 @@ class AppTheme {
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       fontFamily: fontFamily,
-      fontFamilyFallback: fontFallback,
       scaffoldBackgroundColor: AppColor.background,
       hoverColor: AppColor.hover,
       highlightColor: AppColor.hover,
@@ -309,7 +302,7 @@ class AppTheme {
     ),
     elevation: const WidgetStatePropertyAll(0),
     textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.2),
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.2),
     ),
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.disabled)
@@ -342,7 +335,7 @@ class AppTheme {
     ),
     elevation: const WidgetStatePropertyAll(0),
     textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.2),
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w400, height: 1.2),
     ),
     side: const WidgetStatePropertyAll(BorderSide(color: AppColor.border)),
     backgroundColor: WidgetStateProperty.resolveWith(
@@ -367,7 +360,7 @@ class AppTheme {
       ),
     ),
     textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 13, fontWeight: FontWeight.w500, height: 1.2),
+      TextStyle(fontSize: 13, fontWeight: FontWeight.w400, height: 1.2),
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
     overlayColor: const WidgetStatePropertyAll(AppColor.hover),
@@ -404,7 +397,7 @@ class AppTheme {
           visualDensity: VisualDensity.compact,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.2),
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w400, height: 1.2),
           ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(
@@ -445,25 +438,26 @@ class AppTheme {
     );
 
     return base.copyWith(
-      displayLarge: style(base.displayLarge, 28, FontWeight.w600, height: 1.2),
-      displayMedium: style(base.displayMedium, 24, FontWeight.w600, height: 1.2),
-      displaySmall: style(base.displaySmall, 20, FontWeight.w600, height: 1.25),
-      headlineLarge: style(base.headlineLarge, 18, FontWeight.w600, height: 1.3),
+      displayLarge: style(base.displayLarge, 28, FontWeight.w700, height: 1.2),
+      displayMedium: style(base.displayMedium, 24, FontWeight.w700, height: 1.2),
+      displaySmall: style(base.displaySmall, 20, FontWeight.w700, height: 1.25),
+      headlineLarge: style(base.headlineLarge, 18, FontWeight.w700, height: 1.3),
       headlineMedium: style(
         base.headlineMedium,
         17,
-        FontWeight.w600,
+        FontWeight.w700,
         height: 1.3,
       ),
-      headlineSmall: style(base.headlineSmall, 16, FontWeight.w600, height: 1.3),
-      titleLarge: style(base.titleLarge, 16, FontWeight.w600, height: 1.3),
-      titleMedium: style(base.titleMedium, 15, FontWeight.w600, height: 1.3),
-      titleSmall: style(base.titleSmall, 14, FontWeight.w500, height: 1.35),
-      labelLarge: style(base.labelLarge, 14, FontWeight.w500, height: 1.2),
+      headlineSmall: style(base.headlineSmall, 16, FontWeight.w700, height: 1.3),
+      titleLarge: style(base.titleLarge, 16, FontWeight.w700, height: 1.3),
+      titleMedium: style(base.titleMedium, 15, FontWeight.w700, height: 1.3),
+      // 卡片/分区标题（「本机」「群组」…）走粗体：层级只靠 400/700 两档表达。
+      titleSmall: style(base.titleSmall, 14, FontWeight.w700, height: 1.35),
+      labelLarge: style(base.labelLarge, 14, FontWeight.w400, height: 1.2),
       labelMedium: style(
         base.labelMedium,
         12,
-        FontWeight.w500,
+        FontWeight.w400,
         height: 1.2,
         color: AppColor.textSecondary,
       ),

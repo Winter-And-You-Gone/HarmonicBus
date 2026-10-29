@@ -69,8 +69,32 @@ fn stats(&self) -> SenderStats
 - `DiscoverySession::start(group)`：只列出该群组的接收端；群组切换须重启浏览会话
   （Dart 侧在群组设置变化时自动 restart）。
 
-### Android JNI（第 4/6 期）
+### 停止/切换的时限契约（2026-10-29，修「停止发送一直转圈」）
 
+现场反馈：运行中把采集设备换成虚拟声卡后，点「停止发送」一直转圈。根因有两层，
+现都写成契约，改动这条路径必须守住：
+
+1. **parking 槽不可在持有其锁时再调用 `open_capture`**。`open_capture` 自己会
+   `lock(park)` 取环形生产者；std 互斥量不可重入，先前"先 take 再调 open_capture"
+   的写法会自死锁，而它发生在持有会话锁 `inner` 期间，于是随后的 `stop()` 永远
+   等不到锁 → UI 无限转圈。切换一律写成"先 drop 旧 handle（回调把生产者放回槽），
+   再让 `open_capture` 自己取"。
+2. **所有平台等待必须有上限**（hb_audio_win）：
+   - 采集/播放 worker 的**就绪等待 5 s**（`CAPTURE_READY_TIMEOUT`）——虚拟声卡初始化
+     可能永久阻塞，超时按错误返回并让 worker 自行退出；
+   - handle 的 `Drop` **join 上限 500 ms**（`WORKER_JOIN_TIMEOUT`）——卡在 WASAPI
+     调用里的 worker 不再冻结调用线程，超时后分离。
+3. **`stop()` 与设备切换串行**：`ReceiverCore` / `SenderCore` 各有一把 `switch_lock`，
+   切换与 `stop` 都先取它；切换不再持 `inner` 做慢操作（旧 worker join + 设备打开），
+   因此 `stop` 最多等一次切换（≤ 一个就绪超时）。
+4. **Dart 侧再兜一道**：`_teardownSender` 对 `sub.cancel()` / `session.stop()` 分别
+   加了 5 s / 15 s 超时，超时写诊断日志并照常把 UI 复位——任何平台层卡死都不允许把
+   按钮永远留在转圈状态。
+
+回归测试：`crates/hb_bridge/tests/stop_bounds.rs`（不可打开的设备必须快速报错；
+运行中切换后 `stop` 必须有界；死锁表现为失败而不是挂死）。
+
+### Android JNI（第 4/6 期）
 - ~~Android 采集~~：已实现（第 4 期）——Kotlin 采集线程读 AudioRecord 后经 **JNI 原生方法**（`Java_dev_harmonicbus_harmonic_1bus_CaptureBridge_native*`，GetPrimitiveArrayCritical 零拷贝）直接喂 Rust 发送引擎，不经过 Dart（与"C ABI"原案的原理一致——音频不过 UI 层）。
 - ~~Android 接收~~：已实现（第 5 期）——hb_bridge 的 ReceiverSession 在安卓走 hb_audio_android（Oboe）播放，cfg 门控，Windows 路径零变化。
 - Android 接收保活（第 6 期）：`ReceiverSession::start` 在 Android 上把会话注册进

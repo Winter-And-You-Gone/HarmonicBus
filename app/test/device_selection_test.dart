@@ -22,45 +22,64 @@ void main() {
   });
 
   group('AppTheme', () {
-    test('全应用统一字体族：微软雅黑 + 回退链，且不依赖打包字体', () {
+    test('全应用统一字体族：单一微软雅黑，不依赖打包字体', () {
       final theme = AppTheme.light();
       expect(AppTheme.fontFamily, 'Microsoft YaHei');
-      expect(AppTheme.fontFallback.first, 'Microsoft YaHei UI');
       // ThemeData.apply 会把 fontFamily 铺到每个 textTheme 样式上。
       expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
       expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.fontFamily);
       expect(theme.textTheme.labelLarge?.fontFamily, AppTheme.fontFamily);
-      expect(
-        theme.textTheme.bodyMedium?.fontFamilyFallback,
-        AppTheme.fontFallback,
-      );
+      // 不指定回退族：多族回退会让部分字形落到别的字面，出现"有粗有细"。
+      expect(theme.textTheme.bodyMedium?.fontFamilyFallback, isNull);
     });
 
-    test('字重层级：标题 600、卡片标题/按钮 500、正文/辅助 400', () {
+    test('字重只有 400/700 两档（雅黑真实字面），不存在 w500/w600', () {
       final text = AppTheme.light().textTheme;
-      expect(text.headlineSmall?.fontWeight, FontWeight.w600);
-      expect(text.titleLarge?.fontWeight, FontWeight.w600);
-      expect(text.titleMedium?.fontWeight, FontWeight.w600);
-      // ZCode 风格：14px 卡片标题只到 medium，不滥用 semibold。
-      expect(text.titleSmall?.fontWeight, FontWeight.w500);
-      expect(text.labelLarge?.fontWeight, FontWeight.w500);
+      // 标题（含卡片标题）粗体。
+      expect(text.headlineSmall?.fontWeight, FontWeight.w700);
+      expect(text.titleLarge?.fontWeight, FontWeight.w700);
+      expect(text.titleMedium?.fontWeight, FontWeight.w700);
+      expect(text.titleSmall?.fontWeight, FontWeight.w700);
+      // 正文/标签/按钮常规。
+      expect(text.labelLarge?.fontWeight, FontWeight.w400);
       expect(text.bodyLarge?.fontWeight, FontWeight.w400);
       expect(text.bodyMedium?.fontWeight, FontWeight.w400);
       expect(text.bodySmall?.fontWeight, FontWeight.w400);
+
+      // 全量表只允许这两档，杜绝引擎把中间字重吸附到不同字面。
+      final allowed = <FontWeight?>{FontWeight.w400, FontWeight.w700};
+      for (final style in <TextStyle?>[
+        text.displayLarge,
+        text.displayMedium,
+        text.displaySmall,
+        text.headlineLarge,
+        text.headlineMedium,
+        text.headlineSmall,
+        text.titleLarge,
+        text.titleMedium,
+        text.titleSmall,
+        text.labelLarge,
+        text.labelMedium,
+        text.labelSmall,
+        text.bodyLarge,
+        text.bodyMedium,
+        text.bodySmall,
+      ]) {
+        expect(allowed.contains(style?.fontWeight), isTrue,
+            reason: 'unexpected weight: ${style?.fontWeight}');
+      }
     });
 
     test('AppBar 标题继承统一字体族（不自造 TextStyle 丢字体）', () {
       final theme = AppTheme.light();
       expect(theme.appBarTheme.titleTextStyle?.fontFamily, AppTheme.fontFamily);
-      expect(theme.appBarTheme.titleTextStyle?.fontWeight, FontWeight.w600);
+      expect(theme.appBarTheme.titleTextStyle?.fontWeight, FontWeight.w700);
     });
 
-    test('等宽样式保留 monospace 并带中文回退', () {
+    test('等宽样式保留 monospace（缺字交给引擎默认回退）', () {
       expect(AppTheme.monoTextStyle.fontFamily, 'monospace');
-      expect(
-        AppTheme.monoTextStyle.fontFamilyFallback,
-        contains('Microsoft YaHei'),
-      );
+      // 不再显式指定中文回退族：那会让日志里混入第二套字面。
+      expect(AppTheme.monoTextStyle.fontFamilyFallback, isNull);
     });
   });
 

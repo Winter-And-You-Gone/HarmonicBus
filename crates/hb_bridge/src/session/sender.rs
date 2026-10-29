@@ -127,6 +127,11 @@ pub(crate) struct SenderCore {
     /// handle of their own.
     feed: Arc<Mutex<Option<PcmRingTx>>>,
     inner: Mutex<Option<TxRunning>>,
+    /// Serializes device switches against `stop`: a switch installs a new
+    /// capture worker, so teardown must not interleave with one. Never taken
+    /// while holding `inner` (same order everywhere: switch → inner).
+    #[cfg_attr(any(target_os = "android", target_env = "ohos"), allow(dead_code))]
+    switch_lock: Mutex<()>,
     /// Capture endpoint currently in use (`None` = default device), kept for
     /// rollback when a switch fails. The producer parking slot lives in
     /// [`TxRunning`] (`None` there = device-less session, not switchable).
@@ -171,6 +176,7 @@ impl SenderCore {
             peer: opts.peer_ctrl,
             feed: Arc::new(Mutex::new(feed)),
             inner: Mutex::new(Some(running)),
+            switch_lock: Mutex::new(()),
             capture_device: Mutex::new(match &opts.capture {
                 #[cfg(not(any(target_os = "android", target_env = "ohos")))]
                 CaptureMode::Device { device } => device.clone(),
@@ -380,55 +386,64 @@ impl SenderCore {
     /// device (the platform/JNI host supplies PCM) and return an error.
     pub(crate) fn switch_capture_device(&self, device: Option<String>) -> anyhow::Result<()> {
         let device = device.filter(|d| !d.trim().is_empty());
-        let mut guard = self.inner.lock().unwrap();
-        let Some(running) = guard.as_mut() else {
-            return Err(anyhow::anyhow!("sender is not running"));
-        };
-        let Some(park) = running.capture_park.clone() else {
-            return Err(anyhow::anyhow!(
-                "capture device is supplied by the platform and cannot be switched"
-            ));
+        // Serialized against `stop` (both install/dismantle the capture
+        // worker). Held across the slow part on purpose: the teardown then
+        // waits for a switch instead of racing it, and the switch itself is
+        // bounded by the platform's setup timeout.
+        let _switch = self.switch_lock.lock().unwrap();
+        let mut running = {
+            let mut guard = self.inner.lock().unwrap();
+            match guard.take() {
+                Some(r) => r,
+                None => return Err(anyhow::anyhow!("sender is not running")),
+            }
         };
         #[cfg(any(target_os = "android", target_env = "ohos"))]
         {
-            let _ = (&park, &device);
+            let _ = (&device, &mut running);
+            *self.inner.lock().unwrap() = Some(running);
             Err(anyhow::anyhow!(
                 "capture device is supplied by the platform and cannot be switched"
             ))
         }
         #[cfg(not(any(target_os = "android", target_env = "ohos")))]
         {
-            // Stop the old worker; its callback drop returns the producer.
+            let Some(park) = running.capture_park.clone() else {
+                *self.inner.lock().unwrap() = Some(running);
+                return Err(anyhow::anyhow!(
+                    "capture device is supplied by the platform and cannot be switched"
+                ));
+            };
+            // Stop the old worker outside `inner`: its callback drop parks the
+            // ring producer again, and the join is bounded but can still take
+            // a few hundred ms.
             drop(running.capture.take());
 
-            let opened = {
-                let mut slot = park.lock().unwrap();
-                slot.take()
-                    .map(|tx| (tx, ()))
-                    .ok_or(hb_audio_win::AudioError::Backend(
-                        "capture producer unavailable; session stopped".to_owned(),
-                    ))
-                    .and_then(|(_, ())| open_capture(&device, Some(Arc::clone(&park))))
-            };
+            // `open_capture` takes the producer out of the parking slot itself
+            // (and the new callback parks it back on drop). Never pre-take it
+            // here: that both empties the slot and — because `open_capture`
+            // locks the same mutex — used to self-deadlock while `inner` was
+            // held, which made the UI's stop button spin forever.
+            let opened = open_capture(&device, Some(Arc::clone(&park)));
             match opened {
                 Ok(handle) => {
                     running.capture = Some(handle);
                     *self.capture_device.lock().unwrap() = device;
+                    *self.inner.lock().unwrap() = Some(running);
                     Ok(())
                 }
                 Err(e) => {
                     let previous = self.capture_device.lock().unwrap().clone();
                     let restore = open_capture(&previous, Some(Arc::clone(&park))).ok();
+                    let restore_failed = restore.is_none();
                     let context = anyhow::Error::from(e);
-                    match restore {
-                        Some(handle) => {
-                            running.capture = Some(handle);
-                            Err(context
-                                .context("switching capture device failed; previous restored"))
-                        }
-                        None => Err(context
-                            .context("switching capture device failed and restore also failed")),
-                    }
+                    running.capture = restore;
+                    *self.inner.lock().unwrap() = Some(running);
+                    Err(if restore_failed {
+                        context.context("switching capture device failed and restore also failed")
+                    } else {
+                        context.context("switching capture device failed; previous restored")
+                    })
                 }
             }
         }
@@ -450,6 +465,12 @@ impl SenderCore {
 
     /// Idempotent teardown (host order): bye (flushed) if in a session, then
     /// stop the workers and join them.
+    ///
+    /// Waits for an in-flight `switch_capture_device` first: that call owns
+    /// the capture worker while it swaps it, and letting teardown interleave
+    /// would leave an orphan. The wait is bounded because device setup has
+    /// its own timeout (see `hb_audio_win`), so the UI's stop button always
+    /// settles.
     pub(crate) fn stop(&self) {
         // Android seam: drop the JNI registry entry if it points at this
         // core (no-op elsewhere; Drop implies stop, so both teardown paths
@@ -458,6 +479,7 @@ impl SenderCore {
         super::android_feed::unregister_if(self);
         #[cfg(target_env = "ohos")]
         super::ohos_feed::unregister_if(self);
+        let _switch = self.switch_lock.lock().unwrap();
         unregister_current_if(self);
         self.client.disconnect("user exit");
         self.stop.store(true, Ordering::SeqCst);
