@@ -59,4 +59,41 @@ void main() {
     recorder.record(ReceiverSnapshot.idle);
     await recorder.stop();
   });
+
+  test('运行期间不 stop 也能读到已写入的行（IOSink 需显式 flush）', () async {
+    final dir = await Directory.systemTemp.createTemp('hb_metrics_flush_');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final recorder = MetricsRecorder.start(directory: dir);
+    expect(recorder.path, isNotNull);
+    recorder.record(
+      const ReceiverSnapshot(
+        running: true,
+        jitterTargetMs: 40,
+        sources: [
+          SourceSnapshot(
+            streamId: 7,
+            name: '客厅 PC',
+            gainDb: 0,
+            muted: false,
+            levelDbfs: -10,
+            bufferedMs: 40,
+            jitterMs: 2,
+            rttMs: 5,
+            lossPct: 0,
+            underruns: 0,
+            overruns: 0,
+            driftPpm: 0,
+          ),
+        ],
+      ),
+    );
+    // 模拟"会话仍在运行、用户去抓日志"：此时文件里必须已有数据行，
+    // 不能只有表头（现场拿到过 135 字节空文件）。
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    final text = await File(recorder.path!).readAsString();
+    expect(text.split('\n').length, greaterThanOrEqualTo(3), reason: text);
+    expect(text, contains('"客厅 PC"'));
+    await recorder.stop();
+  });
 }

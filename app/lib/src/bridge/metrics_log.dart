@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -14,7 +15,12 @@ class MetricsRecorder {
 
   /// 当前日志文件路径；no-op 实例为 null。
   final String? path;
-  final IOSink? _sink;
+
+  /// 追加写句柄。用 `writeAsStringSync(append: true)` 而不是 `IOSink`：
+  /// IOSink 有缓冲且 `flush()` 不可并发（会抛 "StreamSink is bound to a
+  /// stream"），现场表现为会话运行期间文件只有表头。1 Hz 同步追加一行
+  /// （几十字节）的开销可忽略，换来的是"随时可抓"。
+  final File? _sink;
   final DateTime _started = DateTime.now();
   bool _failed = false;
 
@@ -38,12 +44,13 @@ class MetricsRecorder {
       final file = File(
         '${dir.path}${Platform.pathSeparator}receiver-$stamp.csv',
       );
-      final sink = file.openWrite(mode: FileMode.write);
-      sink.writeln(
+      file.writeAsStringSync(
         'timestamp,elapsed_s,stream_id,name,rtt_ms,jitter_ms,buffered_ms,'
-        'loss_pct,underruns,overruns,drift_ppm,level_dbfs,max_gap_ms,avg_gap_ms',
+        'loss_pct,underruns,overruns,drift_ppm,level_dbfs,max_gap_ms,'
+        'avg_gap_ms\n',
+        flush: true,
       );
-      return MetricsRecorder._(file.path, sink);
+      return MetricsRecorder._(file.path, file);
     } on Object catch (error) {
       debugPrint('MetricsRecorder: disabled ($error)');
       return MetricsRecorder._(null, null);
@@ -68,8 +75,9 @@ class MetricsRecorder {
     try {
       final now = DateTime.now();
       final elapsed = now.difference(_started).inMilliseconds / 1000.0;
+      final buf = StringBuffer();
       for (final s in snapshot.sources) {
-        sink.writeln(
+        buf.writeln(
           '${now.toIso8601String()},${elapsed.toStringAsFixed(1)},'
           '${s.streamId},"${s.name.replaceAll('"', '""')}",'
           '${s.rttMs.toStringAsFixed(2)},${s.jitterMs.toStringAsFixed(2)},'
@@ -80,21 +88,22 @@ class MetricsRecorder {
           '${snapshot.avgArrivalGapMs.toStringAsFixed(1)}',
         );
       }
+      if (buf.isEmpty) return;
+      // 同步追加 + flush：会话运行期间随时可抓（不需要先停止接收）。
+      // 用 File 而不是 IOSink —— 后者有缓冲，且 flush() 不可并发。
+      sink.writeAsStringSync(
+        buf.toString(),
+        mode: FileMode.append,
+        flush: true,
+      );
     } on Object catch (error) {
       _failed = true;
       debugPrint('MetricsRecorder: write failed, disabled ($error)');
     }
   }
 
-  /// 关闭文件；幂等。
+  /// 关闭文件；幂等。同步追加模式下没有需要收尾的缓冲。
   Future<void> stop() async {
-    final sink = _sink;
-    if (sink == null) return;
-    try {
-      await sink.flush();
-      await sink.close();
-    } on Object catch (error) {
-      debugPrint('MetricsRecorder: close failed ($error)');
-    }
+    // 每行写入时已 flush 落盘，无需额外收尾。
   }
 }
