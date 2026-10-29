@@ -74,6 +74,24 @@ class ReceiverSession {
     password: password,
   );
 
+  /// Same as [`Self::start`] but plays through a named render endpoint
+  /// (Windows: a friendly name from [`crate::api::system::list_audio_devices`]).
+  /// `None`/blank means the system default device. Non-Windows targets
+  /// ignore it (the platform picks its own output).
+  static Future<ReceiverSession> startWithOutput({
+    required String name,
+    required double jitterMs,
+    required String group,
+    required String password,
+    String? outputDevice,
+  }) => RustLib.instance.api.crateApiReceiverReceiverSessionStartWithOutput(
+    name: name,
+    jitterMs: jitterMs,
+    group: group,
+    password: password,
+    outputDevice: outputDevice,
+  );
+
   /// Kick every live source (bye), flush, and tear down. Idempotent.
   Future<void> stop() =>
       RustLib.instance.api.crateApiReceiverReceiverSessionStop(that: this);

@@ -19,6 +19,8 @@ class SettingsData {
     this.lastRole,
     this.groupName,
     this.groupPassword,
+    this.captureDevice,
+    this.outputDevice,
   });
 
   final String? deviceName;
@@ -31,6 +33,12 @@ class SettingsData {
 
   /// 群组口令；null/空 = 群组不设密码。只用于计算应答，不上网传输。
   final String? groupPassword;
+
+  /// 采集源设备友好名；null/空 = 系统默认设备（仅 Windows 可选）。
+  final String? captureDevice;
+
+  /// 播放设备友好名；null/空 = 系统默认设备（仅 Windows 可选）。
+  final String? outputDevice;
 }
 
 /// Settings persistence boundary.
@@ -50,6 +58,8 @@ class SettingsStore {
   static const _kLastRole = 'settings.lastRole';
   static const _kGroupName = 'settings.groupName';
   static const _kGroupPassword = 'settings.groupPassword';
+  static const _kCaptureDevice = 'settings.captureDevice';
+  static const _kOutputDevice = 'settings.outputDevice';
 
   Future<SettingsData> load() async {
     try {
@@ -61,6 +71,8 @@ class SettingsStore {
         lastRole: _parseRole(prefs.getString(_kLastRole)),
         groupName: prefs.getString(_kGroupName),
         groupPassword: prefs.getString(_kGroupPassword),
+        captureDevice: prefs.getString(_kCaptureDevice),
+        outputDevice: prefs.getString(_kOutputDevice),
       );
     } on Object catch (error) {
       debugPrint('SettingsStore: load failed: $error');
@@ -106,6 +118,18 @@ class SettingsStore {
         await prefs.remove(_kGroupPassword);
       } else {
         await prefs.setString(_kGroupPassword, groupPassword);
+      }
+      final captureDevice = data.captureDevice;
+      if (captureDevice == null) {
+        await prefs.remove(_kCaptureDevice);
+      } else {
+        await prefs.setString(_kCaptureDevice, captureDevice);
+      }
+      final outputDevice = data.outputDevice;
+      if (outputDevice == null) {
+        await prefs.remove(_kOutputDevice);
+      } else {
+        await prefs.setString(_kOutputDevice, outputDevice);
       }
     } on Object catch (error) {
       debugPrint('SettingsStore: save failed: $error');

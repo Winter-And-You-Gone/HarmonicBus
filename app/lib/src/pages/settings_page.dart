@@ -12,7 +12,7 @@ import '../theme/app_theme.dart';
 
 /// 设置页：设备名、语言（zh/en）、开机自启（占位禁用）、诊断信息。
 ///
-/// 群组与抖动缓冲档位属于运行参数，已移到接收端/采集端页面就地编辑。
+/// 只放软件级设置；群组/缓冲档位等运行参数在接收端/采集端页面就地编辑。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -28,29 +28,7 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(Dimens.lg),
         children: [
-          TextFormField(
-            initialValue: settings.deviceName,
-            decoration: InputDecoration(
-              labelText: s.deviceName,
-              hintText: s.deviceNameHint,
-            ),
-            onChanged: (v) => settings.deviceName = v,
-          ),
-          const SizedBox(height: Dimens.lg),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.info_outline, size: 16, color: variantColor),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  s.runtimeMovedHint,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: variantColor),
-                ),
-              ),
-            ],
-          ),
+          const _DeviceNameField(),
           const SizedBox(height: Dimens.xl),
           _SectionLabel(s.language),
           const SizedBox(height: Dimens.sm),
@@ -115,10 +93,54 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: Theme.of(context).textTheme.labelLarge
-          ?.copyWith(fontWeight: FontWeight.w600),
+    return Text(text, style: Theme.of(context).textTheme.labelLarge);
+  }
+}
+
+/// 设备名（软件级设置）。用 controller 而不是 `initialValue`：采集端页也有
+/// 同一个值的输入框，Controller 通知过来时要能把文字换掉；`initialValue`
+/// 只在首次构建生效，会留下陈旧文字。
+class _DeviceNameField extends StatefulWidget {
+  const _DeviceNameField();
+
+  @override
+  State<_DeviceNameField> createState() => _DeviceNameFieldState();
+}
+
+class _DeviceNameFieldState extends State<_DeviceNameField> {
+  final _ctrl = TextEditingController();
+  SettingsController? _settings;
+
+  @override
+  void initState() {
+    super.initState();
+    _settings = context.read<SettingsController>();
+    _ctrl.text = _settings!.deviceName;
+    _settings!.addListener(_syncFromSettings);
+  }
+
+  @override
+  void dispose() {
+    _settings?.removeListener(_syncFromSettings);
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _syncFromSettings() {
+    final name = _settings?.deviceName;
+    if (name != null && name != _ctrl.text) _ctrl.text = name;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<SettingsController>().strings;
+    return TextField(
+      controller: _ctrl,
+      decoration: InputDecoration(
+        labelText: s.deviceName,
+        hintText: s.deviceNameHint,
+      ),
+      onChanged: (v) => context.read<SettingsController>().deviceName = v,
     );
   }
 }
@@ -170,8 +192,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
                 Expanded(
                   child: Text(
                     s.diagnostics,
-                    style: Theme.of(context).textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: Theme.of(context).textTheme.labelLarge,
                   ),
                 ),
                 IconButton(
@@ -214,8 +235,8 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
                       ),
                       child: SelectableText(
                         text,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
+                        // 诊断文本列对齐依赖等宽字体。
+                        style: AppTheme.monoTextStyle.copyWith(
                           fontSize: 11,
                           height: 1.35,
                         ),

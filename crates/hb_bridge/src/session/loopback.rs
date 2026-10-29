@@ -99,6 +99,7 @@ fn receiver_and_sender_sessions_interoperate_over_udp_loopback() {
         ctrl_bind: loopback(0), // ephemeral: never collides with a running host
         audio_bind: loopback(0),
         advertise: false,
+        output_device: None,
         playback: PlaybackMode::Synthetic {
             period: Duration::from_millis(10),
             frames: 480,

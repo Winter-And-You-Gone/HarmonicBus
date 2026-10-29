@@ -1,0 +1,424 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harmonic_bus/main.dart';
+import 'package:harmonic_bus/src/bridge/api.dart';
+import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
+import 'package:harmonic_bus/src/pages/receiver_page.dart';
+import 'package:harmonic_bus/src/pages/sender_page.dart';
+import 'package:harmonic_bus/src/settings/settings_controller.dart';
+import 'package:harmonic_bus/src/theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'test_surface.dart';
+
+/// 设备选择与字体统一：主题字体族/字重层级、设备名双入口同步、采集/播放
+/// 设备下拉框的枚举、持久化与运行中禁用。
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('AppTheme', () {
+    test('全应用统一字体族：微软雅黑 + 回退链，且不依赖打包字体', () {
+      final theme = AppTheme.light();
+      expect(AppTheme.fontFamily, 'Microsoft YaHei');
+      expect(AppTheme.fontFallback.first, 'Microsoft YaHei UI');
+      // ThemeData.apply 会把 fontFamily 铺到每个 textTheme 样式上。
+      expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
+      expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.fontFamily);
+      expect(theme.textTheme.labelLarge?.fontFamily, AppTheme.fontFamily);
+      expect(
+        theme.textTheme.bodyMedium?.fontFamilyFallback,
+        AppTheme.fontFallback,
+      );
+    });
+
+    test('字重层级：标题 600、正文/辅助 400', () {
+      final text = AppTheme.light().textTheme;
+      expect(text.headlineSmall?.fontWeight, FontWeight.w600);
+      expect(text.titleLarge?.fontWeight, FontWeight.w600);
+      expect(text.titleMedium?.fontWeight, FontWeight.w600);
+      expect(text.titleSmall?.fontWeight, FontWeight.w600);
+      expect(text.labelLarge?.fontWeight, FontWeight.w600);
+      expect(text.bodyLarge?.fontWeight, FontWeight.w400);
+      expect(text.bodyMedium?.fontWeight, FontWeight.w400);
+      expect(text.bodySmall?.fontWeight, FontWeight.w400);
+    });
+
+    test('AppBar 标题继承统一字体族（不自造 TextStyle 丢字体）', () {
+      final theme = AppTheme.light();
+      expect(theme.appBarTheme.titleTextStyle?.fontFamily, AppTheme.fontFamily);
+      expect(theme.appBarTheme.titleTextStyle?.fontWeight, FontWeight.w600);
+    });
+
+    test('等宽样式保留 monospace 并带中文回退', () {
+      expect(AppTheme.monoTextStyle.fontFamily, 'monospace');
+      expect(
+        AppTheme.monoTextStyle.fontFamilyFallback,
+        contains('Microsoft YaHei'),
+      );
+    });
+  });
+
+  group('AudioDeviceDropdown', () {
+    Future<void> pumpDropdown(
+      WidgetTester tester, {
+      required List<String> devices,
+      required String? value,
+      ValueChanged<String?>? onChanged,
+      bool enabled = true,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: AudioDeviceDropdown(
+            label: '采集设备',
+            defaultLabel: '默认设备',
+            devices: devices,
+            value: value,
+            enabled: enabled,
+            onChanged: onChanged ?? (_) {},
+          ),
+        ),
+      ),
+    );
+
+    testWidgets('首项恒为默认设备，选中项按值回显', (tester) async {
+      await pumpDropdown(
+        tester,
+        devices: const ['扬声器 (Realtek)', '耳机'],
+        value: '耳机',
+      );
+      expect(find.text('采集设备'), findsOneWidget);
+      expect(find.text('耳机'), findsOneWidget);
+      expect(find.text('扬声器 (Realtek)'), findsNothing); // 未展开的菜单不构建
+    });
+
+    testWidgets('选择设备回调值', (tester) async {
+      String? picked = 'unset';
+      await pumpDropdown(
+        tester,
+        devices: const ['扬声器 (Realtek)', '耳机'],
+        value: null,
+        onChanged: (v) => picked = v,
+      );
+      expect(find.text('默认设备'), findsOneWidget);
+
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('耳机').last);
+      await tester.pumpAndSettle();
+      expect(picked, '耳机');
+    });
+
+    testWidgets('持久化设备已消失时回落到默认设备（不崩、不显示幽灵项）', (tester) async {
+      await pumpDropdown(
+        tester,
+        devices: const ['扬声器 (Realtek)'],
+        value: '已拔掉的 USB 声卡',
+      );
+      expect(find.text('默认设备'), findsOneWidget);
+      expect(find.text('已拔掉的 USB 声卡'), findsNothing);
+    });
+
+    testWidgets('重名/空设备名被清洗（Dropdown 断言每个值唯一）', (tester) async {
+      await pumpDropdown(
+        tester,
+        devices: const ['扬声器', '扬声器', '  ', '耳机'],
+        value: '扬声器',
+      );
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      expect(find.text('扬声器'), findsNWidgets(2)); // 按钮内 + 菜单项各一
+      expect(find.text('耳机'), findsOneWidget);
+      await tester.tapAt(const Offset(400, 600)); // 关闭菜单
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('disabled 时不可展开', (tester) async {
+      await pumpDropdown(
+        tester,
+        devices: const ['扬声器'],
+        value: null,
+        enabled: false,
+      );
+      final field = tester.widget<DropdownButtonFormField<String?>>(
+        find.descendant(
+          of: find.byType(AudioDeviceDropdown),
+          matching: find.byType(DropdownButtonFormField<String?>),
+        ),
+      );
+      expect(field.onChanged, isNull);
+    });
+  });
+
+  testWidgets('采集设备/播放设备可跨控制器恢复，空白折叠为默认设备', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final first = SettingsController(bridge: bridge);
+    addTearDown(first.dispose);
+    await first.load();
+    expect(first.captureDevice, isNull);
+    expect(first.outputDevice, isNull);
+
+    first.captureDevice = '扬声器 (Realtek)';
+    first.outputDevice = '耳机';
+    await first.flush();
+
+    final restored = SettingsController(bridge: bridge);
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.captureDevice, '扬声器 (Realtek)');
+    expect(restored.outputDevice, '耳机');
+
+    restored.captureDevice = '   ';
+    expect(restored.captureDevice, isNull, reason: '空白设备名等价于默认设备');
+  });
+
+  testWidgets('设备下拉的持久化值被拔掉后回落到默认设备', (tester) async {
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    settings.captureDevice = '旧声卡';
+    settings.outputDevice = '旧音箱';
+
+    settings.reconcileCaptureDevice(const ['扬声器']);
+    settings.reconcileOutputDevice(const ['扬声器']);
+    expect(settings.captureDevice, isNull);
+    expect(settings.outputDevice, isNull);
+
+    // 枚举失败（空列表）不能清掉用户选择。
+    settings.captureDevice = '扬声器';
+    settings.reconcileCaptureDevice(const []);
+    expect(settings.captureDevice, '扬声器');
+    settings.reconcileCaptureDevice(const ['扬声器']);
+    expect(settings.captureDevice, '扬声器');
+  });
+
+  testWidgets('采集端「本机」卡：设备名与设置页双向同步', (tester) async {
+    final bridge = _DeviceBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    useDesktopSurface(tester);
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    expect(find.text('本机'), findsOneWidget);
+    expect(find.byKey(deviceNameFieldKey), findsOneWidget);
+
+    await tester.enterText(find.byKey(deviceNameFieldKey), '客厅 PC');
+    await tester.pump();
+    expect(settings.deviceName, '客厅 PC');
+
+    // 设置页改同一字段：采集页回填。
+    settings.deviceName = '书房 PC';
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byKey(deviceNameFieldKey)).controller?.text,
+      '书房 PC',
+    );
+  });
+
+  testWidgets('设置页改设备名 → 采集端页回填（同一持久化值）', (tester) async {
+    final bridge = _DeviceBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    useDesktopSurface(tester);
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '书房 PC');
+    await tester.pump();
+    expect(settings.deviceName, '书房 PC');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byKey(deviceNameFieldKey)).controller?.text,
+      '书房 PC',
+    );
+  });
+
+  testWidgets('采集端开始发送时把设备名与采集设备传给桥', (tester) async {
+    final bridge = _DeviceBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    settings.deviceName = '客厅 PC';
+    settings.captureDevice = '扬声器 (Realtek)';
+    useDesktopSurface(tester);
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手动输入'));
+    await tester.pump();
+    await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
+    await tester.pump();
+    await tester.tap(find.text('开始发送'));
+    await tester.pump();
+
+    expect(bridge.senderCalls.single.deviceName, '客厅 PC');
+    // 非 Windows 没有枚举入口，采集设备恒为 null（安卓由系统屏幕采集决定）。
+    expect(
+      bridge.senderCalls.single.captureDevice,
+      Platform.isWindows ? '扬声器 (Realtek)' : isNull,
+    );
+    if (!Platform.isWindows) {
+      expect(find.text('安卓端由系统屏幕采集决定，无法选择设备'), findsOneWidget);
+    }
+
+    await tester.tap(find.text('停止发送'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+  });
+
+  testWidgets('接收端运行设置：播放设备下拉框并随启动传给桥', (tester) async {
+    final bridge = _DeviceBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    useDesktopSurface(tester);
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.text('接收端'));
+    await tester.pumpAndSettle();
+
+    if (Platform.isWindows) {
+      expect(find.byKey(receiverOutputDeviceFieldKey), findsOneWidget);
+      expect(find.text('默认设备'), findsWidgets);
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('耳机 (USB)').last);
+      await tester.pumpAndSettle();
+      expect(settings.outputDevice, '耳机 (USB)');
+    } else {
+      expect(find.byKey(receiverOutputDeviceFieldKey), findsNothing);
+      expect(find.text('安卓端由系统屏幕采集决定，无法选择设备'), findsOneWidget);
+    }
+
+    await tester.tap(find.text('启动接收'));
+    await tester.pump();
+    expect(
+      bridge.receiverCalls.single.outputDevice,
+      Platform.isWindows ? '耳机 (USB)' : isNull,
+    );
+
+    // 运行中下拉框不可用（会话构造期已打开输出设备）。
+    if (Platform.isWindows) {
+      final field = tester.widget<DropdownButtonFormField<String?>>(
+        find.descendant(
+          of: find.byKey(receiverOutputDeviceFieldKey),
+          matching: find.byType(DropdownButtonFormField<String?>),
+        ),
+      );
+      expect(field.onChanged, isNull);
+    }
+
+    await tester.tap(find.text('停止接收'));
+    await tester.pump();
+  });
+
+  testWidgets('采集端运行中禁用设备名与采集设备选择', (tester) async {
+    final bridge = _DeviceBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    useDesktopSurface(tester);
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+
+    await tester.tap(find.text('采集端'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手动输入'));
+    await tester.pump();
+    await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
+    await tester.pump();
+    await tester.tap(find.text('开始发送'));
+    await tester.pump();
+
+    expect(
+      tester.widget<TextField>(find.byKey(deviceNameFieldKey)).enabled,
+      isFalse,
+    );
+    if (Platform.isWindows) {
+      final field = tester.widget<DropdownButtonFormField<String?>>(
+        find.descendant(
+          of: find.byKey(captureDeviceFieldKey),
+          matching: find.byType(DropdownButtonFormField<String?>),
+        ),
+      );
+      expect(field.onChanged, isNull);
+    }
+
+    await tester.tap(find.text('停止发送'));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byKey(deviceNameFieldKey)).enabled,
+      isTrue,
+    );
+  });
+}
+
+/// 固定设备列表 + 记录启动参数的桥（模拟 WASAPI 端点枚举）。
+class _DeviceBridge extends MockBridge {
+  static const devices = <String>['扬声器 (Realtek)', '耳机 (USB)'];
+
+  final senderCalls = <({String deviceName, String? captureDevice})>[];
+  final receiverCalls = <({String deviceName, String? outputDevice})>[];
+
+  @override
+  Future<List<String>> listAudioDevices() async =>
+      List<String>.unmodifiable(devices);
+
+  @override
+  Future<void> startSender({
+    required String host,
+    required String deviceName,
+    String group = '',
+    String password = '',
+    String? captureDevice,
+  }) {
+    senderCalls.add((deviceName: deviceName, captureDevice: captureDevice));
+    return super.startSender(
+      host: host,
+      deviceName: deviceName,
+      group: group,
+      password: password,
+      captureDevice: captureDevice,
+    );
+  }
+
+  @override
+  Future<void> startReceiver({
+    required String deviceName,
+    required JitterTier jitterTier,
+    String group = '',
+    String password = '',
+    String? outputDevice,
+  }) {
+    receiverCalls.add((deviceName: deviceName, outputDevice: outputDevice));
+    return super.startReceiver(
+      deviceName: deviceName,
+      jitterTier: jitterTier,
+      group: group,
+      password: password,
+      outputDevice: outputDevice,
+    );
+  }
+}

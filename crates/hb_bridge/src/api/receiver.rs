@@ -76,12 +76,27 @@ impl ReceiverSession {
         group: String,
         password: String,
     ) -> Result<ReceiverSession> {
+        Self::start_with_output(name, jitter_ms, group, password, None)
+    }
+
+    /// Same as [`Self::start`] but plays through a named render endpoint
+    /// (Windows: a friendly name from [`crate::api::system::list_audio_devices`]).
+    /// `None`/blank means the system default device. Non-Windows targets
+    /// ignore it (the platform picks its own output).
+    pub fn start_with_output(
+        name: String,
+        jitter_ms: f32,
+        group: String,
+        password: String,
+        output_device: Option<String>,
+    ) -> Result<ReceiverSession> {
         if !jitter_ms.is_finite() {
             return Err(anyhow!("jitter target must be finite"));
         }
         let jitter_ms = jitter_override(jitter_ms).clamp(JITTER_MIN_MS, JITTER_MAX_MS);
+        let output_device = output_device.filter(|d| !d.trim().is_empty());
         let core = Arc::new(session::ReceiverCore::start(
-            session::ReceiverOptions::production(name, jitter_ms, group, password),
+            session::ReceiverOptions::production(name, jitter_ms, group, password, output_device),
         )?);
         // Android keep-alive service probes this registry (foreground
         // service + WifiLock while the receiver runs in the background).

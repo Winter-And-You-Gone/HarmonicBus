@@ -33,6 +33,8 @@ class SettingsController extends ChangeNotifier {
   AppRole? _lastRole;
   String _groupName = '';
   String _groupPassword = '';
+  String? _captureDevice;
+  String? _outputDevice;
   bool _loaded = false;
 
   /// Serializes writes so the last edit always wins even if the platform
@@ -60,6 +62,12 @@ class SettingsController extends ChangeNotifier {
   /// Trimmed group name for bridge calls ("" = 默认群组).
   String get effectiveGroupName => _groupName.trim();
 
+  /// 采集源设备友好名；null = 系统默认设备（仅 Windows 有枚举入口）。
+  String? get captureDevice => _captureDevice;
+
+  /// 播放设备友好名；null = 系统默认设备（仅 Windows 有枚举入口）。
+  String? get outputDevice => _outputDevice;
+
   Strings get strings => Strings.of(_locale);
 
   /// Loads persisted settings (idempotent). Failures/timeouts keep defaults;
@@ -84,6 +92,8 @@ class SettingsController extends ChangeNotifier {
     if (groupName != null) _groupName = groupName;
     final groupPassword = data.groupPassword;
     if (groupPassword != null) _groupPassword = groupPassword;
+    _captureDevice = _normalizeDevice(data.captureDevice);
+    _outputDevice = _normalizeDevice(data.outputDevice);
     _lastRole = data.lastRole;
     _applyJitterTarget();
     notifyListeners();
@@ -135,6 +145,50 @@ class SettingsController extends ChangeNotifier {
   /// 供 TextField.onChanged 直接引用（发送页内联口令输入）。
   void setGroupPassword(String value) => groupPassword = value;
 
+  /// 采集设备；null/空白 = 系统默认设备。
+  set captureDevice(String? value) {
+    final device = _normalizeDevice(value);
+    if (device == _captureDevice) return;
+    _captureDevice = device;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  /// 播放设备；null/空白 = 系统默认设备。
+  set outputDevice(String? value) {
+    final device = _normalizeDevice(value);
+    if (device == _outputDevice) return;
+    _outputDevice = device;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  /// 供 Dropdown.onChanged 直接引用。
+  void setCaptureDevice(String? value) => captureDevice = value;
+
+  /// 供 Dropdown.onChanged 直接引用。
+  void setOutputDevice(String? value) => outputDevice = value;
+
+  /// 持久化的采集设备已不在枚举结果里（拔掉/改名）：回落到默认设备，
+  /// 否则启动会拿着一个底层不认识的友好名失败。[devices] 为空说明本次
+  /// 枚举没成功，此时不动用户选择。
+  void reconcileCaptureDevice(List<String> devices) =>
+      _reconcileDevice(devices, () => _captureDevice, (v) => captureDevice = v);
+
+  /// 播放设备版本的 [reconcileCaptureDevice]。
+  void reconcileOutputDevice(List<String> devices) =>
+      _reconcileDevice(devices, () => _outputDevice, (v) => outputDevice = v);
+
+  static void _reconcileDevice(
+    List<String> devices,
+    String? Function() read,
+    void Function(String?) write,
+  ) {
+    final current = read();
+    if (current == null || devices.isEmpty || devices.contains(current)) return;
+    write(null);
+  }
+
   /// Awaits all scheduled writes (tests / graceful shutdown).
   Future<void> flush() => _saveChain;
 
@@ -155,9 +209,17 @@ class SettingsController extends ChangeNotifier {
       lastRole: _lastRole,
       groupName: _groupName,
       groupPassword: _groupPassword,
+      captureDevice: _captureDevice,
+      outputDevice: _outputDevice,
     );
     _saveChain = _saveChain.then((_) => _store.save(data)).catchError((Object error) {
       debugPrint('SettingsController: save failed: $error');
     });
+  }
+
+  /// 空白设备名没有意义：统一折叠成 null（= 系统默认设备）。
+  static String? _normalizeDevice(String? raw) {
+    final trimmed = raw?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 }

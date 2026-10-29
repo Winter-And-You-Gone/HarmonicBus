@@ -210,6 +210,7 @@ class RealBridge implements HarmonicBusBridge {
     required JitterTier jitterTier,
     String group = '',
     String password = '',
+    String? outputDevice,
   }) async {
     final generation = ++_receiverGeneration;
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
@@ -228,11 +229,12 @@ class RealBridge implements HarmonicBusBridge {
     }
     gen.ReceiverSession? session;
     try {
-      session = await gen.ReceiverSession.start(
+      session = await gen.ReceiverSession.startWithOutput(
         name: deviceName,
         jitterMs: jitterTier.targetMs,
         group: group,
         password: password,
+        outputDevice: outputDevice,
       );
       if (_disposed || generation != _receiverGeneration) {
         // stop/dispose 与 start 竞争：锁只在仍是本代持有时释放。
@@ -323,6 +325,17 @@ class RealBridge implements HarmonicBusBridge {
   Future<bool> defaultOutputIsBluetooth() => gen.defaultOutputIsBluetooth();
 
   @override
+  Future<List<String>> listAudioDevices() async {
+    try {
+      return gen.listAudioDevices();
+    } on Object catch (error) {
+      // 枚举失败不该让运行页崩：UI 会只显示「默认设备」并记日志。
+      debugPrint('RealBridge: listAudioDevices failed: $error');
+      return const [];
+    }
+  }
+
+  @override
   Future<void> setSourceGain(int streamId, double gainDb) async {
     await _receiver?.setSourceGain(
       streamId: streamId,
@@ -341,6 +354,7 @@ class RealBridge implements HarmonicBusBridge {
     required String deviceName,
     String group = '',
     String password = '',
+    String? captureDevice,
   }) async {
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
     await _teardownSender();
@@ -349,6 +363,9 @@ class RealBridge implements HarmonicBusBridge {
       final session = await gen.SenderSession.start(
         peer: withCtrlPort(host),
         name: deviceName,
+        device: (captureDevice != null && captureDevice.trim().isNotEmpty)
+            ? captureDevice
+            : null,
         group: group,
         password: password,
       );

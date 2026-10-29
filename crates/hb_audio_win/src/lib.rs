@@ -196,12 +196,33 @@ pub fn start_loopback_capture(
 pub fn open_default_output(
     pull: impl FnMut(&mut [f32]) + Send + 'static,
 ) -> Result<OutputHandle, AudioError> {
+    open_output(None, pull)
+}
+
+/// Open a named render endpoint (friendly name from [`list_render_devices`]).
+/// `None` behaves exactly like [`open_default_output`]. An unknown or
+/// unplugged name is an error (`NoDevice`) rather than a silent fallback to
+/// the default device: the UI already picked that name.
+#[cfg(windows)]
+pub fn open_named_output(
+    device: &str,
+    pull: impl FnMut(&mut [f32]) + Send + 'static,
+) -> Result<OutputHandle, AudioError> {
+    open_output(Some(device.to_owned()), pull)
+}
+
+#[cfg(windows)]
+fn open_output(
+    device: Option<String>,
+    pull: impl FnMut(&mut [f32]) + Send + 'static,
+) -> Result<OutputHandle, AudioError> {
     let (ready_tx, ready_rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let job = playback::PlaybackJob {
         pull: Box::new(pull),
         stop: Arc::clone(&stop),
         ready: ready_tx,
+        device,
     };
     let join = std::thread::Builder::new()
         .name("hb-audio-playback".to_owned())
@@ -227,6 +248,17 @@ pub fn open_default_output(
 /// Non-Windows stub: same signature, no backend.
 #[cfg(not(windows))]
 pub fn open_default_output(
+    _pull: impl FnMut(&mut [f32]) + Send + 'static,
+) -> Result<OutputHandle, AudioError> {
+    Err(AudioError::Backend(
+        "WASAPI playback is Windows-only".to_owned(),
+    ))
+}
+
+/// Non-Windows stub: named output is Windows-only.
+#[cfg(not(windows))]
+pub fn open_named_output(
+    _device: &str,
     _pull: impl FnMut(&mut [f32]) + Send + 'static,
 ) -> Result<OutputHandle, AudioError> {
     Err(AudioError::Backend(

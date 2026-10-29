@@ -14,6 +14,8 @@ import 'package:harmonic_bus/src/widgets/mute_button.dart';
 import 'package:harmonic_bus/src/widgets/status_badge.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'test_surface.dart';
+
 /// 页面级走查：首页 → 接收端/采集端/设置，均由 MockBridge 驱动。
 /// 时间推进全部走 tester.pump 的虚拟时钟（MockBridge 1Hz 定时器）。
 void main() {
@@ -25,6 +27,9 @@ void main() {
     WidgetTester tester, {
     MockBridge? bridge,
   }) async {
+    // 真实桌面窗口 1120x780；默认 800x600 会让采集端页下半部分落在视口外
+    // （列表本就可滚动，测试 tap 不会自动滚）。
+    useDesktopSurface(tester);
     final b = bridge ?? MockBridge();
     addTearDown(b.dispose);
     final app = HarmonicBusApp(bridge: b);
@@ -206,11 +211,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('设备名'), findsOneWidget);
-    // 群组与缓冲档位已移到运行页：设置页只保留软件本身设置。
+    // 设置页只保留软件本身设置：群组/缓冲档位在运行页，且不再有「已移到…」
+    // 之类的解释性提示（用户反馈这类文案只会增加噪音）。
     expect(find.text('群组'), findsNothing);
     expect(find.text('Group'), findsNothing);
     expect(find.text('有线 · 15 ms'), findsNothing);
-    expect(find.text('群组与缓冲档位已移到接收端/采集端页面'), findsOneWidget);
+    expect(find.textContaining('已移到'), findsNothing);
     final sw = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
     expect(sw.onChanged, isNull); // 占位：disabled
     expect(sw.value, isFalse);
@@ -218,10 +224,7 @@ void main() {
     await tester.tap(find.text('English'));
     await tester.pump();
     expect(find.text('Launch at startup'), findsOneWidget);
-    expect(
-      find.text('Group and buffer settings moved to the receiver/sender pages'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('moved to'), findsNothing);
     expect(find.text('设置'), findsNothing);
   });
 
@@ -395,15 +398,28 @@ void main() {
     expect(en.groupNameHint, 'Empty = default group');
     expect(zh.jitterLockedHintFmt, contains('{ms}'));
     expect(en.jitterLockedHintFmt, contains('{ms}'));
-    expect(zh.runtimeMovedHint, contains('接收端/采集端'));
-    expect(en.runtimeMovedHint, contains('receiver/sender'));
+    // 设备相关文案（本机卡片 + 采集/播放设备下拉框）。
+    expect(zh.deviceSection, '本机');
+    expect(en.deviceSection, 'This device');
+    expect(zh.defaultDevice, '默认设备');
+    expect(en.defaultDevice, 'Default device');
+    expect(zh.inputDevice, '采集设备');
+    expect(en.inputDevice, 'Capture device');
+    expect(zh.outputDevice, '播放设备');
+    expect(en.outputDevice, 'Output device');
+    expect(zh.deviceUnsupported, contains('安卓'));
+    expect(en.deviceUnsupported, contains('Android'));
 
     // 成对键不得互相回退（防漏译）。
     expect(zh.runtimeSettings, isNot(en.runtimeSettings));
     expect(zh.groupNameLabel, isNot(en.groupNameLabel));
     expect(zh.groupNameHint, isNot(en.groupNameHint));
     expect(zh.jitterLockedHintFmt, isNot(en.jitterLockedHintFmt));
-    expect(zh.runtimeMovedHint, isNot(en.runtimeMovedHint));
+    expect(zh.deviceSection, isNot(en.deviceSection));
+    expect(zh.defaultDevice, isNot(en.defaultDevice));
+    expect(zh.inputDevice, isNot(en.inputDevice));
+    expect(zh.outputDevice, isNot(en.outputDevice));
+    expect(zh.deviceUnsupported, isNot(en.deviceUnsupported));
   });
   testWidgets('发现列表短暂抖动不清空选中（群组模式广播漏应答）', (tester) async {
     final bridge = MockBridge();

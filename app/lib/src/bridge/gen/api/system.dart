@@ -22,3 +22,15 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// backend instead of a Windows default device.
 Future<bool> defaultOutputIsBluetooth() =>
     RustLib.instance.api.crateApiSystemDefaultOutputIsBluetooth();
+
+/// Render (playback) endpoints to choose from, as friendly names. The UI's
+/// device dropdown adds an implicit "default device" entry; these are the
+/// explicit ones.
+///
+/// Windows: WASAPI render endpoint enumeration, run on a short-lived thread
+/// (same STA-safety policy as the Bluetooth probe). Other targets return an
+/// empty list — Android/HarmonyOS hand audio to the system output and an app
+/// cannot pick an endpoint. Enumeration failure is an error, not an empty
+/// list, so the UI can explain instead of showing a blank dropdown.
+List<String> listAudioDevices() =>
+    RustLib.instance.api.crateApiSystemListAudioDevices();

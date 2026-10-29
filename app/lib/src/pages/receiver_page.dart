@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -22,6 +25,9 @@ const receiverGroupNameFieldKey = Key('receiver.groupName');
 
 /// 接收端页群组口令输入框。
 const receiverGroupPasswordFieldKey = Key('receiver.groupPassword');
+
+/// 播放设备下拉框（仅 Windows 有枚举入口）。
+const receiverOutputDeviceFieldKey = Key('receiver.outputDevice');
 
 /// 接收端混音台：启停接收、每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
 class ReceiverPage extends StatelessWidget {
@@ -126,6 +132,10 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
   late final TextEditingController _groupCtrl;
   late final TextEditingController _passwordCtrl;
 
+  /// 可选的播放设备（Windows WASAPI 渲染端点）；枚举失败/非 Windows 为空。
+  List<String> _audioDevices = const [];
+  bool _audioDevicesLoaded = false;
+
   @override
   void initState() {
     super.initState();
@@ -133,6 +143,8 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     _groupCtrl = TextEditingController(text: _settings.groupName);
     _passwordCtrl = TextEditingController(text: _settings.groupPassword);
     _settings.addListener(_syncFromSettings);
+    // 设备枚举只在 Windows 有意义：安卓接收混音走系统默认输出。
+    if (Platform.isWindows) unawaited(_loadAudioDevices());
   }
 
   @override
@@ -141,6 +153,25 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     _groupCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
+  }
+
+  /// 枚举可选音频设备；失败降级为「只有默认设备」，不影响接收。
+  Future<void> _loadAudioDevices() async {
+    try {
+      final devices = await context
+          .read<HarmonicBusBridge>()
+          .listAudioDevices();
+      if (!mounted) return;
+      setState(() {
+        _audioDevices = List<String>.unmodifiable(devices);
+        _audioDevicesLoaded = true;
+      });
+      _settings.reconcileOutputDevice(_audioDevices);
+    } on Object catch (error) {
+      debugPrint('ReceiverPage: listAudioDevices failed: $error');
+      if (!mounted) return;
+      setState(() => _audioDevicesLoaded = true);
+    }
   }
 
   /// 采集端页也可能改同一个持久化值：外部变化时回填输入框。
@@ -168,6 +199,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
           jitterTier: settings.jitterTier,
           group: settings.effectiveGroupName,
           password: settings.groupPassword,
+          outputDevice: settings.outputDevice,
         );
       }
     } on Object catch (error) {
@@ -262,8 +294,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
           const SizedBox(height: Dimens.md),
           Text(
             s.runtimeSettings,
-            style: Theme.of(context).textTheme.labelLarge
-                ?.copyWith(fontWeight: FontWeight.w600),
+            style: Theme.of(context).textTheme.labelLarge,
           ),
           const SizedBox(height: Dimens.xs),
           // 三个可编辑控件同排（窄屏自动折行），尽量少占列表高度。
@@ -327,8 +358,32 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                   onChanged: settings.setGroupPassword,
                 ),
               ),
+              // 播放设备在会话构造期打开，运行中改不了；非 Windows 无枚举入口。
+              if (Platform.isWindows)
+                SizedBox(
+                  width: 200,
+                  child: AudioDeviceDropdown(
+                    key: receiverOutputDeviceFieldKey,
+                    label: s.outputDevice,
+                    defaultLabel: s.defaultDevice,
+                    devices: _audioDevices,
+                    value: settings.outputDevice,
+                    enabled: !running && _audioDevicesLoaded,
+                    onChanged: settings.setOutputDevice,
+                  ),
+                ),
             ],
           ),
+          if (!Platform.isWindows)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                s.deviceUnsupported,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           const SizedBox(height: 6),
           Text(
             running
@@ -502,11 +557,7 @@ class _EmptyState extends StatelessWidget {
           children: [
             Icon(icon, size: 48, color: scheme.onSurfaceVariant),
             const SizedBox(height: Dimens.md),
-            Text(
-              title,
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
-            ),
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 6),
             Text(
               hint,
@@ -549,8 +600,7 @@ class _SourceCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   source.name,
-                  style: Theme.of(context).textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: Theme.of(context).textTheme.titleSmall,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

@@ -58,6 +58,11 @@ class Strings {
     required this.senderFootnote,
     required this.deviceName,
     required this.deviceNameHint,
+    required this.deviceSection,
+    required this.defaultDevice,
+    required this.inputDevice,
+    required this.outputDevice,
+    required this.deviceUnsupported,
     required this.wired,
     required this.wifi,
     required this.stable,
@@ -65,7 +70,6 @@ class Strings {
     required this.presetHint,
     required this.runtimeSettings,
     required this.jitterLockedHintFmt,
-    required this.runtimeMovedHint,
     required this.language,
     required this.autoStart,
     required this.autoStartHint,
@@ -201,6 +205,21 @@ class Strings {
   final String senderFootnote;
   final String deviceName;
   final String deviceNameHint;
+
+  /// 「本机」卡片标题：本机设备名 + 采集/播放设备。
+  final String deviceSection;
+
+  /// 设备下拉框首项（null 值 = 交给系统默认设备）。
+  final String defaultDevice;
+
+  /// 采集源设备下拉框标签（采集端页）。
+  final String inputDevice;
+
+  /// 播放设备下拉框标签（接收端页）。
+  final String outputDevice;
+
+  /// 非 Windows 平台无法枚举设备时的说明（安卓走系统屏幕采集）。
+  final String deviceUnsupported;
   final String wired;
   final String wifi;
 
@@ -217,8 +236,6 @@ class Strings {
   /// '{ms}' 为当前会话水位；运行中禁用档位时的说明。
   final String jitterLockedHintFmt;
 
-  /// 设置页提示：运行相关设置已移到运行页。
-  final String runtimeMovedHint;
   final String language;
   final String autoStart;
   final String autoStartHint;
@@ -345,6 +362,11 @@ class Strings {
     senderFootnote: '水位 / 丢包以接收端视角统计为准（发送端无逐包 ACK，不可观测）',
     deviceName: '设备名',
     deviceNameHint: '在接收端混音台中显示的名字',
+    deviceSection: '本机',
+    defaultDevice: '默认设备',
+    inputDevice: '采集设备',
+    outputDevice: '播放设备',
+    deviceUnsupported: '安卓端由系统屏幕采集决定，无法选择设备',
     wired: '有线',
     wifi: 'Wi-Fi',
     stable: '稳定',
@@ -352,12 +374,11 @@ class Strings {
     presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；运行中的会话沿用启动时水位',
     runtimeSettings: '运行设置',
     jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
-    runtimeMovedHint: '群组与缓冲档位已移到接收端/采集端页面',
     language: '语言 / Language',
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.3.7',
+    versionFooter: 'HarmonicBus v1.3.8',
     connectionIssue: '连接问题',
     captureState: '采集状态',
     diagnostics: '诊断信息',
@@ -459,6 +480,11 @@ class Strings {
     senderFootnote: 'Buffer and loss stats reflect the receiver side (no per-packet ACK on the sender)',
     deviceName: 'Device name',
     deviceNameHint: 'Shown in the receiver mixer',
+    deviceSection: 'This device',
+    defaultDevice: 'Default device',
+    inputDevice: 'Capture device',
+    outputDevice: 'Output device',
+    deviceUnsupported: 'On Android the system screen capture decides the source; no device selection',
     wired: 'Wired',
     wifi: 'Wi-Fi',
     stable: 'Stable',
@@ -466,13 +492,11 @@ class Strings {
     presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
     runtimeSettings: 'Runtime settings',
     jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
-    runtimeMovedHint:
-        'Group and buffer settings moved to the receiver/sender pages',
     language: 'Language / 语言',
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.3.7',
+    versionFooter: 'HarmonicBus v1.3.8',
     connectionIssue: 'Connection problem',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',

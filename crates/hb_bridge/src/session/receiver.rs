@@ -82,6 +82,9 @@ pub(crate) struct ReceiverOptions {
     pub audio_bind: SocketAddr,
     /// mDNS advertise `_harmonicbus._tcp` (best effort; failure is a warning).
     pub advertise: bool,
+    /// Render endpoint friendly name for playback; `None` = default device.
+    /// Windows-only (Android/HarmonyOS pick the system output themselves).
+    pub output_device: Option<String>,
     pub playback: PlaybackMode,
 }
 
@@ -91,6 +94,7 @@ impl ReceiverOptions {
         jitter_target_ms: f32,
         group: String,
         password: String,
+        output_device: Option<String>,
     ) -> Self {
         Self {
             name,
@@ -100,6 +104,7 @@ impl ReceiverOptions {
             ctrl_bind: SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
             audio_bind: SocketAddr::from(([0, 0, 0, 0], AUDIO_PORT)),
             advertise: true,
+            output_device,
             playback: PlaybackMode::Device,
         }
     }
@@ -560,10 +565,15 @@ fn start_playback(
             #[cfg(target_env = "ohos")]
             let opened = hb_audio_ohos::open_default_output(move |out| rt.mix_into(out));
             #[cfg(not(any(target_os = "android", target_env = "ohos")))]
-            let opened = hb_audio_win::open_default_output(move |out| rt.mix_into(out));
+            let opened = match opts.output_device.as_deref() {
+                // Named endpoint: an unknown/unplugged name is a hard error,
+                // never a silent fallback (the user picked that device).
+                Some(name) => hb_audio_win::open_named_output(name, move |out| rt.mix_into(out)),
+                None => hb_audio_win::open_default_output(move |out| rt.mix_into(out)),
+            };
             let output = opened
                 .map_err(anyhow::Error::from)
-                .context("open default output")?;
+                .context("open output device")?;
             Ok((Some(output), None))
         }
         PlaybackMode::Synthetic { period, frames } => {

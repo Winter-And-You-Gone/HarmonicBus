@@ -24,7 +24,13 @@ const groupPasswordFieldKey = Key('sender.groupPassword');
 /// 群组名文本框。
 const groupNameFieldKey = Key('sender.groupName');
 
-/// 采集端发送页：目标主机选择、连接状态、RTT / 已发包 / 电平。
+/// 本机设备名文本框（与设置页共用同一个持久化值）。
+const deviceNameFieldKey = Key('sender.deviceName');
+
+/// 采集设备下拉框（仅 Windows 有枚举入口）。
+const captureDeviceFieldKey = Key('sender.captureDevice');
+
+/// 采集端发送页：本机设备/采集设备、群组、目标主机、连接状态、RTT / 已发包 / 电平。
 class SenderPage extends StatefulWidget {
   const SenderPage({super.key});
 
@@ -51,6 +57,13 @@ class _SenderPageState extends State<SenderPage> {
   /// 手动输入的口令（群组口令；空 = 无）。与设置页共享同一个持久化值，
   /// 这里只是页面内联编辑入口。
   final _passwordCtrl = TextEditingController();
+
+  /// 本机设备名（与设置页同一个持久化值，双入口双向同步）。
+  final _deviceNameCtrl = TextEditingController();
+
+  /// 可选的采集源设备（Windows WASAPI 渲染端点）；枚举失败/非 Windows 为空。
+  List<String> _audioDevices = const [];
+  bool _audioDevicesLoaded = false;
 
   /// 当前发现列表（全量快照）。
   List<DiscoveredHost> _hosts = const [];
@@ -87,12 +100,15 @@ class _SenderPageState extends State<SenderPage> {
     _settings = context.read<SettingsController>();
     _groupCtrl.text = _settings.groupName;
     _passwordCtrl.text = _settings.groupPassword;
+    _deviceNameCtrl.text = _settings.deviceName;
     // 群组变化（接收端页编辑/持久化恢复）需要重新浏览：不同群组的接收端互不可见。
     _settings.addListener(_onSettingsChanged);
     // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
     _browsedGroup = _settings.effectiveGroupName;
     unawaited(_startDiscovery());
+    // 设备枚举只在 Windows 有意义：安卓采集源由系统屏幕采集决定。
+    if (Platform.isWindows) unawaited(_loadAudioDevices());
     // Android：采集授权/帧数状态轮询（"已连接但没声音"时直接看这里）。
     if (Platform.isAndroid) {
       _captureTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
@@ -116,11 +132,12 @@ class _SenderPageState extends State<SenderPage> {
     _manualCtrl.dispose();
     _groupCtrl.dispose();
     _passwordCtrl.dispose();
+    _deviceNameCtrl.dispose();
     super.dispose();
   }
 
-  /// 群组/口令被外部改动（另一页面或持久化恢复）：回填输入框；群组变了
-  /// 还要重新浏览——已发现的列表属于旧群组。
+  /// 群组/口令/设备名被外部改动（另一页面或持久化恢复）：回填输入框；群组
+  /// 变了还要重新浏览——已发现的列表属于旧群组。
   void _onSettingsChanged() {
     if (!mounted) return;
     if (_groupCtrl.text != _settings.groupName) {
@@ -129,10 +146,30 @@ class _SenderPageState extends State<SenderPage> {
     if (_passwordCtrl.text != _settings.groupPassword) {
       _passwordCtrl.text = _settings.groupPassword;
     }
+    if (_deviceNameCtrl.text != _settings.deviceName) {
+      _deviceNameCtrl.text = _settings.deviceName;
+    }
     final group = _settings.effectiveGroupName;
     if (group == _browsedGroup) return;
     _browsedGroup = group;
     unawaited(_restartDiscovery());
+  }
+
+  /// 枚举可选音频设备；失败降级为「只有默认设备」，不影响采集。
+  Future<void> _loadAudioDevices() async {
+    try {
+      final devices = await _bridge.listAudioDevices();
+      if (!mounted) return;
+      setState(() {
+        _audioDevices = List<String>.unmodifiable(devices);
+        _audioDevicesLoaded = true;
+      });
+      _settings.reconcileCaptureDevice(_audioDevices);
+    } on Object catch (error) {
+      debugPrint('SenderPage: listAudioDevices failed: $error');
+      if (!mounted) return;
+      setState(() => _audioDevicesLoaded = true);
+    }
   }
 
   Future<void> _startDiscovery() async {
@@ -258,6 +295,7 @@ class _SenderPageState extends State<SenderPage> {
           deviceName: settings.effectiveDeviceName,
           group: settings.effectiveGroupName,
           password: _passwordCtrl.text,
+          captureDevice: settings.captureDevice,
         );
       }
     } on Object catch (error) {
@@ -345,6 +383,75 @@ class _SenderPageState extends State<SenderPage> {
                   ),
                 ),
               const SizedBox(height: Dimens.lg),
+              // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
+              // ——名字随会话握手已发出，采集设备在会话构造期固定。
+              HbCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Dimens.lg,
+                  vertical: Dimens.md,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.deviceSection,
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: Dimens.xs),
+                    // 两个控件同排：宽屏只占一行高度（列表尽量短），窄屏
+                    // （安卓 360dp）退回整宽，避免固定宽撑破卡片。
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final fieldWidth = constraints.maxWidth >= 664
+                            ? 320.0
+                            : constraints.maxWidth;
+                        return Wrap(
+                          spacing: Dimens.sm,
+                          runSpacing: Dimens.sm,
+                          children: [
+                            SizedBox(
+                              width: fieldWidth,
+                              child: TextField(
+                                key: deviceNameFieldKey,
+                                controller: _deviceNameCtrl,
+                                enabled: !running,
+                                decoration: InputDecoration(
+                                  labelText: s.deviceName,
+                                  hintText: s.deviceNameHint,
+                                ),
+                                onChanged: (v) => settings.deviceName = v,
+                              ),
+                            ),
+                            if (Platform.isWindows)
+                              SizedBox(
+                                width: fieldWidth,
+                                child: AudioDeviceDropdown(
+                                  key: captureDeviceFieldKey,
+                                  label: s.inputDevice,
+                                  defaultLabel: s.defaultDevice,
+                                  devices: _audioDevices,
+                                  value: settings.captureDevice,
+                                  enabled: !running && _audioDevicesLoaded,
+                                  onChanged: settings.setCaptureDevice,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                    if (!Platform.isWindows)
+                      Padding(
+                        padding: const EdgeInsets.only(top: Dimens.xs),
+                        child: Text(
+                          s.deviceUnsupported,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: Dimens.lg),
               // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
               // 会话不会因改名迁移到别的群组）。
               HbCard(
@@ -357,8 +464,7 @@ class _SenderPageState extends State<SenderPage> {
                   children: [
                     Text(
                       s.group,
-                      style: Theme.of(context).textTheme.labelLarge
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                      style: Theme.of(context).textTheme.labelLarge,
                     ),
                     const SizedBox(height: Dimens.xs),
                     Text(
@@ -412,8 +518,7 @@ class _SenderPageState extends State<SenderPage> {
                         Expanded(
                           child: Text(
                             s.targetHost,
-                            style: Theme.of(context).textTheme.labelLarge
-                                ?.copyWith(fontWeight: FontWeight.w600),
+                            style: Theme.of(context).textTheme.labelLarge,
                           ),
                         ),
                         IconButton(
@@ -637,10 +742,8 @@ class _StatTile extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             value,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+            style: Theme.of(context).textTheme.titleLarge
+                ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
         ],
       ),

@@ -12,6 +12,8 @@ import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'test_surface.dart';
+
 /// 启动错误反馈、蓝牙黄条、链路质量徽章、托盘双语文案。
 void main() {
   // 本文件大部分用例走默认 SettingsController（不 load）；超长群组名用例
@@ -19,6 +21,7 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<void> pumpApp(WidgetTester tester, MockBridge bridge) async {
+    useDesktopSurface(tester);
     addTearDown(bridge.dispose);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge));
   }

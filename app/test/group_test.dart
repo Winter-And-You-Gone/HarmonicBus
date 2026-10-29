@@ -8,6 +8,8 @@ import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'test_surface.dart';
+
 /// 群组功能（docs/protocol.md §1「群组」）：设置持久化、运行页（采集端/
 /// 接收端）编辑、采集页群组展示与口令输入框随设置同步。
 void main() {
@@ -56,6 +58,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.text('采集端'));
     await tester.pumpAndSettle();
@@ -81,6 +84,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.text('接收端'));
     await tester.pumpAndSettle();
@@ -110,6 +114,7 @@ void main() {
     addTearDown(settings.dispose);
     await settings.load();
     settings.groupName = '客厅';
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.text('采集端'));
     await tester.pumpAndSettle();
@@ -135,6 +140,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.text('采集端'));
     await tester.pumpAndSettle();
@@ -158,6 +164,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.text('采集端'));
     await tester.pumpAndSettle();

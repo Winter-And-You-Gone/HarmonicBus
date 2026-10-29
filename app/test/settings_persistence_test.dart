@@ -8,6 +8,8 @@ import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:harmonic_bus/src/settings/settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'test_surface.dart';
+
 /// 设置持久化：控制器读写、设置页落盘、角色记忆与抖动档即时写入。
 void main() {
   setUp(() {
@@ -71,11 +73,12 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextFormField).first, '书房 PC');
+    await tester.enterText(find.byType(TextField).first, '书房 PC');
     await tester.tap(find.text('English'));
     await tester.pump();
     await settings.flush();
@@ -94,6 +97,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.text('接收端'));
     await tester.pumpAndSettle();
@@ -136,6 +140,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
     await tester.tap(find.text('接收端'));
@@ -157,6 +162,7 @@ void main() {
     final settings = SettingsController(bridge: bridge);
     addTearDown(settings.dispose);
     await settings.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
     await tester.tap(find.text('接收端'));
@@ -184,6 +190,7 @@ void main() {
     final first = SettingsController(bridge: bridge);
     addTearDown(first.dispose);
     await first.load();
+    useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: first));
 
     await tester.tap(find.text('接收端'));

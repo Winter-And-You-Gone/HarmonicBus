@@ -128,6 +128,7 @@ class MockBridge implements HarmonicBusBridge {
     required JitterTier jitterTier,
     String group = '',
     String password = '',
+    String? outputDevice,
   }) async {
     final startError = receiverStartError;
     if (startError != null) throw startError;
@@ -194,6 +195,15 @@ class MockBridge implements HarmonicBusBridge {
   @override
   Future<bool> defaultOutputIsBluetooth() async => bluetoothOutput;
 
+  /// 测试注入的假设备列表；默认两台（模拟有多块声卡的机器）。
+  List<String> audioDevices = const [
+    'Speakers (Realtek(R) Audio)',
+    'Headphones (USB Audio Device)',
+  ];
+
+  @override
+  Future<List<String>> listAudioDevices() async => audioDevices;
+
   @override
   Future<String> diagnostics() async => const String.fromEnvironment(
     'HB_MOCK_DIAGNOSTICS',
@@ -229,6 +239,7 @@ class MockBridge implements HarmonicBusBridge {
     required String deviceName,
     String group = '',
     String password = '',
+    String? captureDevice,
   }) async {
     final startError = senderStartError;
     if (startError != null) throw startError;

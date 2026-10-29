@@ -213,6 +213,7 @@ abstract class HarmonicBusBridge {
     required JitterTier jitterTier,
     String group = '',
     String password = '',
+    String? outputDevice,
   });
 
   Future<void> stopReceiver();
@@ -239,13 +240,19 @@ abstract class HarmonicBusBridge {
 
   /// 开始向 [host] 推流。`group`/`password` 指定要加入的群组（空串 =
   /// 默认群组 / 无口令）；接收端群组不同或口令错误时会拒绝入会，错误经
-  /// 发送快照的 `lastError` 呈现。
+  /// 发送快照的 `lastError` 呈现。`captureDevice` 是 loopback 采集的**渲染
+  /// 端点友好名**（Windows；null/空 = 默认设备），Android 上忽略。
   Future<void> startSender({
     required String host,
     required String deviceName,
     String group = '',
     String password = '',
+    String? captureDevice,
   });
+
+  /// 可选的音频设备友好名（Windows：WASAPI 渲染端点；其他平台返回空列表，
+  /// 不抛错）。运行页的设备下拉框在此基础上自行补一项「默认设备」。
+  Future<List<String>> listAudioDevices();
 
   Future<void> stopSender();
 

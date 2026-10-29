@@ -35,12 +35,19 @@ pub(crate) struct PlaybackJob {
     pub(crate) pull: Box<PullCallback>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) ready: Sender<Result<(), AudioError>>,
+    /// Render endpoint friendly name; `None` = system default device.
+    pub(crate) device: Option<String>,
 }
 
 pub(crate) fn run(job: PlaybackJob) {
-    let PlaybackJob { pull, stop, ready } = job;
+    let PlaybackJob {
+        pull,
+        stop,
+        ready,
+        device,
+    } = job;
     let mut pull = pull;
-    match setup(&mut pull) {
+    match setup(&mut pull, device.as_deref()) {
         Err(e) => {
             let _ = ready.send(Err(e));
         }
@@ -50,6 +57,37 @@ pub(crate) fn run(job: PlaybackJob) {
             let _ = s.audio.stop_stream();
         }
     }
+}
+
+/// Locate a render endpoint by friendly name. Active devices are preferred;
+/// an unplugged/renamed device yields `NoDevice` so the caller surfaces a
+/// clear error instead of silently playing on the default device.
+fn find_render_device(
+    enumerator: &DeviceEnumerator,
+    name: &str,
+) -> Result<wasapi::Device, AudioError> {
+    let collection = enumerator
+        .get_device_collection(&Direction::Render)
+        .map_err(|e| AudioError::Backend(format!("render device collection: {e}")))?;
+    let count = collection
+        .get_nbr_devices()
+        .map_err(|e| AudioError::Backend(format!("device count: {e}")))?;
+    let mut first_match = None;
+    for i in 0..count {
+        let dev = collection
+            .get_device_at_index(i)
+            .map_err(|e| AudioError::Backend(format!("device {i}: {e}")))?;
+        let friendly = dev.get_friendlyname().unwrap_or_default();
+        if friendly == name {
+            // Active/connected endpoints are the usable ones; keep looking in
+            // case a disconnected duplicate shares the name.
+            match dev.get_state() {
+                Ok(wasapi::DeviceState::Active) => return Ok(dev),
+                _ => first_match.get_or_insert(dev),
+            };
+        }
+    }
+    first_match.ok_or_else(|| AudioError::NoDevice(format!("no render device named {name:?}")))
 }
 
 struct PlaybackSetup {
@@ -63,7 +101,10 @@ struct PlaybackSetup {
     byte_scratch: Vec<u8>,
 }
 
-fn setup(pull: &mut dyn FnMut(&mut [f32])) -> Result<PlaybackSetup, AudioError> {
+fn setup(
+    pull: &mut dyn FnMut(&mut [f32]),
+    device: Option<&str>,
+) -> Result<PlaybackSetup, AudioError> {
     let hr = wasapi::initialize_mta();
     if hr.is_err() {
         return Err(AudioError::Backend(format!(
@@ -72,9 +113,12 @@ fn setup(pull: &mut dyn FnMut(&mut [f32])) -> Result<PlaybackSetup, AudioError> 
     }
     let enumerator = DeviceEnumerator::new()
         .map_err(|e| AudioError::Backend(format!("device enumerator: {e}")))?;
-    let dev = enumerator
-        .get_default_device(&Direction::Render)
-        .map_err(|e| AudioError::NoDevice(format!("default render device: {e}")))?;
+    let dev = match device {
+        Some(name) => find_render_device(&enumerator, name)?,
+        None => enumerator
+            .get_default_device(&Direction::Render)
+            .map_err(|e| AudioError::NoDevice(format!("default render device: {e}")))?,
+    };
     let mut audio = dev
         .get_iaudioclient()
         .map_err(|e| AudioError::Backend(format!("activate audio client: {e}")))?;

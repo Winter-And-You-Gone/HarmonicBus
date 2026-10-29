@@ -22,6 +22,27 @@ pub fn default_output_is_bluetooth() -> bool {
     }
 }
 
+/// Render (playback) endpoints to choose from, as friendly names. The UI's
+/// device dropdown adds an implicit "default device" entry; these are the
+/// explicit ones.
+///
+/// Windows: WASAPI render endpoint enumeration, run on a short-lived thread
+/// (same STA-safety policy as the Bluetooth probe). Other targets return an
+/// empty list — Android/HarmonyOS hand audio to the system output and an app
+/// cannot pick an endpoint. Enumeration failure is an error, not an empty
+/// list, so the UI can explain instead of showing a blank dropdown.
+#[flutter_rust_bridge::frb(sync)]
+pub fn list_audio_devices() -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        hb_audio_win::list_capture_devices().map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(Vec::new())
+    }
+}
+
 #[cfg(windows)]
 fn default_output_is_bluetooth_windows() -> bool {
     // Enumerate on a short-lived thread, exactly like

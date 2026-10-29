@@ -29,8 +29,7 @@ class DiagnosticsLogCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     s.diagnosticsLog,
-                    style: Theme.of(context).textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: Theme.of(context).textTheme.labelLarge,
                   ),
                 ),
                 IconButton(
@@ -74,8 +73,8 @@ class DiagnosticsLogCard extends StatelessWidget {
                   ),
                   child: SelectableText(
                     text.isEmpty ? s.logEmpty : text,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
+                    // 日志必须等宽：时间列/字段列对齐才能一眼看出间隔抖动。
+                    style: AppTheme.monoTextStyle.copyWith(
                       fontSize: 10,
                       height: 1.3,
                     ),
