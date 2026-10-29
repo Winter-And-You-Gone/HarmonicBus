@@ -89,3 +89,17 @@ Flutter 端已改为**单一外壳 + 左侧栏导航**（`app/lib/src/pages/shel
 鸿蒙端（`harmonyos/.../pages/Index.ets`）目前仍是**按钮式首页**（接收端 / 采集端 / 设置三个按钮），与 Flutter 的结构尚未对齐 —— 已在 `docs/manual-test-checklist.md` 记为待办。两端的**文案与配色**仍由 `ui-contract/` 统一（105 键），这一层没有漂移。
 
 > 改文案后必须运行 `python scripts/export-ui-contract.py && python scripts/gen-arkts-ui.py`；ArkTS 侧引用已删除的键会直接编译失败（`Property 'x' does not exist on type 'StringsTable'`），这是契约生效的表现。
+
+## 6. 视觉系统：ZCode 风格（2026-10-29）
+
+Flutter 端视觉按 ZCode 复刻，令牌与视觉要点见 `docs/zcode-ui-reference.md`（从 ZCode 真实样式表提取，不是凭印象配色）。要点：
+
+- **中性灰阶 + 1px 描边分层**，不用投影和渐变。底色 `#f8f8f8`、侧栏 `#f0f0f0`、标题栏/面板/卡片 `#ffffff`、描边 `#0d0d0d1a`、主文字 `#0d0d0d`。
+- **主按钮黑底白字**（`#000`），高 32 px、radius 6、14/500；品牌蓝 `#0b7fff` 只用于强调与信息态，危险红 `#e03131`。
+- **圆角尺度固定 2/4/6/8/12**，禁止 Material 默认的胶囊（StadiumBorder）与 16+ 大圆角。
+- **输入框白底 + 1px 描边**，聚焦只加深描边，没有 Material 的蓝色光晕。
+- **窗口**：Windows 去系统边框（`window_manager.setAsFrameless`），顶部 38 px 自绘标题栏（品牌 + 页面标题 + 最小化/最大化/关闭），空白处可拖动、双击最大化；关闭按钮悬停变红并仍走"隐藏到托盘"（`setPreventClose` 逻辑不变）。非最大化时整窗 radius 12 + 1px 描边，原生窗口用 Win32 region 按 DPI 裁出同一半径（见 `windows/runner/win32_window.cpp`）。
+
+页面**不得自造色值/圆角/间距**，一律从 `app/lib/src/theme/app_theme.dart` 的 `AppColor` / `Dimens` 取；`components_test.dart` 里有令牌回归断言（主按钮不是品牌蓝、radius 尺度、控件高度）。
+
+鸿蒙端仍是深色自绘主题，未跟随本次复刻 —— 两端的**文案**由 `ui-contract/` 统一，**配色/形状**目前各自独立，已在 `docs/manual-test-checklist.md` 记为待办。

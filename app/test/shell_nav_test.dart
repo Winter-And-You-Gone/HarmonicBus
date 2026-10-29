@@ -5,6 +5,7 @@ import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
+import 'package:harmonic_bus/src/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 单壳侧栏导航：初始 section（lastRole）、切页保活、窄屏折叠。
@@ -132,5 +133,42 @@ void main() {
     expect(find.text('HarmonicBus'), findsOneWidget);
     // 侧栏底部版本号（设置页也有一份，因此至少一处）。
     expect(find.textContaining('HarmonicBus v'), findsWidgets);
+  });
+
+  testWidgets('自绘标题栏：38 高、整窗宽、含页面标题与三个窗口按钮', (tester) async {
+    await pumpShell(tester);
+    final bar = tester.getSize(find.byKey(shellTitleBarKey));
+    expect(bar.height, Dimens.titleBarHeight);
+    // 标题栏横跨整窗，侧栏在它下面。
+    expect(bar.width, 1120);
+
+    expect(contentTitle(tester), '接收端 · 混音台');
+    await tester.tap(find.byKey(navSettingsKey));
+    await tester.pumpAndSettle();
+    expect(contentTitle(tester), '设置');
+
+    // Windows 桌面才画窗口按钮。
+    expect(find.byKey(shellMinimizeKey), findsOneWidget);
+    expect(find.byKey(shellMaximizeKey), findsOneWidget);
+    expect(find.byKey(shellCloseKey), findsOneWidget);
+  });
+
+  testWidgets('自绘标题栏：窗口按钮在无原生窗口时静默失败', (tester) async {
+    await pumpShell(tester);
+    // 单测环境没有真实窗口；插件调用失败必须被吞掉，否则用户点一下崩一次。
+    await tester.tap(find.byKey(shellMinimizeKey));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(shellMaximizeKey));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // 关闭走 windowManager.close → onWindowClose → 隐藏驻留托盘；
+    // 无窗口时只静默失败，不能把页面从树上拆掉。
+    await tester.tap(find.byKey(shellCloseKey));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(shellTitleBarKey), findsOneWidget);
   });
 }

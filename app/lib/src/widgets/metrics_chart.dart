@@ -73,15 +73,15 @@ class _MetricsChartState extends State<MetricsChart> {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsController>().strings;
-    final scheme = Theme.of(context).colorScheme;
     if (_samples.length < 2) {
       return SizedBox(
         height: 40,
         child: Center(
           child: Text(
             s.chartWindow,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: AppColor.textTertiary,
+            ),
           ),
         ),
       );
@@ -97,21 +97,21 @@ class _MetricsChartState extends State<MetricsChart> {
       children: [
         Row(
           children: [
-            _LegendDot(color: scheme.primary, label: s.rtt),
+            _LegendDot(color: AppColor.chartRtt, label: s.rtt),
             const SizedBox(width: 4),
             Text(
               '${last.rtt.toStringAsFixed(0)} ms',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(width: Dimens.md),
-            _LegendDot(color: scheme.tertiary, label: s.buffer),
+            _LegendDot(color: AppColor.chartBuffer, label: s.buffer),
             const SizedBox(width: 4),
             Text(
               '${last.buffer.toStringAsFixed(0)} ms',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(width: Dimens.md),
-            _LegendDot(color: scheme.onSurfaceVariant, label: s.gapLabel),
+            _LegendDot(color: AppColor.textTertiary, label: s.gapLabel),
             const SizedBox(width: 4),
             Text(
               '${widget.maxGapMs.toStringAsFixed(0)}/'
@@ -122,8 +122,9 @@ class _MetricsChartState extends State<MetricsChart> {
         ),
         Text(
           '${s.chartWindow} · 0–${maxY.toStringAsFixed(0)} ms',
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: scheme.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: AppColor.textTertiary,
+          ),
         ),
         const SizedBox(height: 4),
         SizedBox(
@@ -133,9 +134,10 @@ class _MetricsChartState extends State<MetricsChart> {
               samples: List<_Sample>.unmodifiable(_samples),
               maxY: maxY,
               targetMs: widget.targetMs,
-              grid: scheme.outlineVariant,
-              rtt: scheme.primary,
-              buffer: scheme.tertiary,
+              grid: AppColor.grid,
+              targetLine: AppColor.borderHover,
+              rtt: AppColor.chartRtt,
+              buffer: AppColor.chartBuffer,
             ),
             size: Size.infinite,
           ),
@@ -157,9 +159,12 @@ class _LegendDot extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(1),
+          ),
         ),
         const SizedBox(width: 4),
         Text(label, style: Theme.of(context).textTheme.bodySmall),
@@ -181,6 +186,7 @@ class _ChartPainter extends CustomPainter {
     required this.maxY,
     required this.targetMs,
     required this.grid,
+    required this.targetLine,
     required this.rtt,
     required this.buffer,
   });
@@ -189,6 +195,7 @@ class _ChartPainter extends CustomPainter {
   final double maxY;
   final double targetMs;
   final Color grid;
+  final Color targetLine;
   final Color rtt;
   final Color buffer;
 
@@ -202,9 +209,10 @@ class _ChartPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
+    // 目标水位参考线：比网格更深一档的虚线。
     final targetY = size.height - (targetMs / maxY) * size.height;
     final dashPaint = Paint()
-      ..color = grid
+      ..color = targetLine
       ..strokeWidth = 1;
     for (double x = 0; x < size.width; x += 6) {
       canvas.drawLine(Offset(x, targetY), Offset(x + 3, targetY), dashPaint);
@@ -237,7 +245,7 @@ class _ChartPainter extends CustomPainter {
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
+        ..strokeWidth = 1.2
         ..strokeJoin = StrokeJoin.round,
     );
   }
@@ -246,7 +254,9 @@ class _ChartPainter extends CustomPainter {
   bool shouldRepaint(covariant _ChartPainter old) {
     if (old.samples.length != samples.length ||
         old.maxY != maxY ||
-        old.targetMs != targetMs) {
+        old.targetMs != targetMs ||
+        old.grid != grid ||
+        old.targetLine != targetLine) {
       return true;
     }
     if (samples.isEmpty) return false;

@@ -126,4 +126,31 @@ void main() {
     expect(linkStateLabel(s, SenderLinkState.idle), s.linkIdle);
     expect(linkStateLabel(s, SenderLinkState.connected), s.linkConnected);
   });
+
+  group('ZCode 设计令牌', () {
+    test('浅色主题：中性灰阶、主按钮黑底、无圆角胶囊', () {
+      final theme = AppTheme.light();
+      expect(theme.scaffoldBackgroundColor, AppColor.background);
+      expect(theme.colorScheme.primary, AppColor.foreground);
+      // ZCode 浅色主题不用品牌蓝做按钮底色；蓝只做强调/信息。
+      expect(theme.colorScheme.primary, isNot(AppColor.brand));
+      expect(AppColor.background, const Color(0xFFF8F8F8));
+      expect(AppColor.sidebar, const Color(0xFFF0F0F0));
+      expect(AppColor.foreground, const Color(0xFF0D0D0D));
+      // 圆角尺度必须是 2/4/6/8/12，不能回到 Material 的 20+ 胶囊。
+      expect(Dimens.radiusXl, 12);
+      expect(Dimens.radiusMd, 6);
+    });
+
+    test('组件尺寸：按钮 32 高、标题栏 38 高', () {
+      expect(Dimens.controlHeight, 32);
+      expect(Dimens.titleBarHeight, 38);
+    });
+
+    test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌蓝', () {
+      expect(HbTone.ok, isNot(HbTone.warn));
+      expect(HbTone.warn, isNot(HbTone.bad));
+      expect(HbTone.ok, isNot(AppColor.brand));
+    });
+  });
 }

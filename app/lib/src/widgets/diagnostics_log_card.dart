@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../diagnostics/diagnostics_log.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import 'hb_card.dart';
 
 /// 发送页底部的内存诊断日志卡片：每秒一行指标，现场直接截图或复制。
 /// 不落盘；`dt` 明显大于 1.2s 时行尾带 `!!GAP`（系统冻结/限流的证据）。
@@ -14,76 +15,79 @@ class DiagnosticsLogCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsController>().strings;
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(Dimens.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.terminal, size: 18, color: scheme.onSurfaceVariant),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    s.diagnosticsLog,
-                    style: Theme.of(context).textTheme.labelLarge,
+    return HbCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.terminal,
+                size: 16,
+                color: AppColor.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  s.diagnosticsLog,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              IconButton(
+                onPressed: () => DiagnosticsLog.instance.clear(),
+                tooltip: s.logClear,
+                icon: const Icon(Icons.delete_outline, size: 16),
+              ),
+              IconButton(
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: DiagnosticsLog.instance.tail(60)),
+                  );
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text(s.logCopied)));
+                },
+                tooltip: s.logCopy,
+                icon: const Icon(Icons.copy_all_outlined, size: 16),
+              ),
+            ],
+          ),
+          Text(
+            s.diagnosticsLogHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: AppColor.textTertiary,
+            ),
+          ),
+          const SizedBox(height: Dimens.sm),
+          StreamBuilder<List<String>>(
+            stream: DiagnosticsLog.instance.stream,
+            initialData: DiagnosticsLog.instance.lines,
+            builder: (context, snap) {
+              final lines = snap.data ?? const <String>[];
+              final text = lines.length > 16
+                  ? lines.sublist(lines.length - 16).join('\n')
+                  : lines.join('\n');
+              return Container(
+                padding: const EdgeInsets.all(Dimens.sm),
+                decoration: BoxDecoration(
+                  // 日志底比卡片再深一档：读代码块的层级。
+                  color: AppColor.background,
+                  borderRadius: BorderRadius.circular(Dimens.radiusMd),
+                  border: Border.all(color: AppColor.border),
+                ),
+                child: SelectableText(
+                  text.isEmpty ? s.logEmpty : text,
+                  // 日志必须等宽：时间列/字段列对齐才能一眼看出间隔抖动。
+                  style: AppTheme.monoTextStyle.copyWith(
+                    fontSize: 11,
+                    height: 1.4,
+                    color: AppColor.textSecondary,
                   ),
                 ),
-                IconButton(
-                  onPressed: () => DiagnosticsLog.instance.clear(),
-                  tooltip: s.logClear,
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                ),
-                IconButton(
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: DiagnosticsLog.instance.tail(60)),
-                    );
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(SnackBar(content: Text(s.logCopied)));
-                  },
-                  tooltip: s.logCopy,
-                  icon: const Icon(Icons.copy_all_outlined, size: 18),
-                ),
-              ],
-            ),
-            Text(
-              s.diagnosticsLogHint,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: 6),
-            StreamBuilder<List<String>>(
-              stream: DiagnosticsLog.instance.stream,
-              initialData: DiagnosticsLog.instance.lines,
-              builder: (context, snap) {
-                final lines = snap.data ?? const <String>[];
-                final text = lines.length > 16
-                    ? lines.sublist(lines.length - 16).join('\n')
-                    : lines.join('\n');
-                return Container(
-                  padding: const EdgeInsets.all(Dimens.sm),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: SelectableText(
-                    text.isEmpty ? s.logEmpty : text,
-                    // 日志必须等宽：时间列/字段列对齐才能一眼看出间隔抖动。
-                    style: AppTheme.monoTextStyle.copyWith(
-                      fontSize: 10,
-                      height: 1.3,
-                    ),
-                  ),
-                );
-              },
-            ),
-          ],
-        ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }

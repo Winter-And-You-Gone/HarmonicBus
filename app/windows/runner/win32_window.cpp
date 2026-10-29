@@ -3,6 +3,8 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <cmath>
+
 #include "resource.h"
 
 namespace {
@@ -11,10 +13,67 @@ namespace {
 ///
 /// Redefined in case the developer's machine has a Windows SDK older than
 /// version 10.0.22000.0.
-/// See: https://docs.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
+/// See: https://docs.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
+
+/// Rounded window corners (Windows 11 22000+) - kept for reference; the app
+/// uses a DPI-scaled window region instead so the native radius matches the
+/// Flutter-drawn border radius exactly at every scale factor.
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWCP_ROUND
+#define DWMWCP_ROUND 2
+#endif
+
+/// Corner radius in logical pixels; must match the Flutter frame radius
+/// (Dimens.radiusXl = 12 in app_theme.dart).
+constexpr int kWindowCornerRadius = 12;
+
+/// Applies a rounded (or square) window outline.
+///
+/// Why a window region instead of DWMWA_WINDOW_CORNER_PREFERENCE: DWM's
+/// rounded-corner attribute uses a fixed 8 *physical* pixel radius, so at
+/// 125/150 % scaling it would not match the Flutter frame's 12 *logical*
+/// pixel radius and the 1px border would visibly detach from the window edge.
+/// A region is computed from the actual window DPI, so the native outline and
+/// the Flutter border share one curve at any scale factor. Trade-off: the
+/// outline is a 1-bit clip, so the corner is not anti-aliased (see the manual
+/// test checklist for the high-DPI look).
+void UpdateWindowCornerRegion(HWND window) {
+  if (window == nullptr) {
+    return;
+  }
+  if (IsZoomed(window) || IsIconic(window)) {
+    // Maximized/minimized: no rounding, the window fills the work area.
+    SetWindowRgn(window, nullptr, TRUE);
+    return;
+  }
+
+  UINT dpi = FlutterDesktopGetDpiForHWND(window);
+  double scale = dpi / 96.0;
+  int radius = static_cast<int>(std::lround(kWindowCornerRadius * scale));
+  if (radius < 2) {
+    radius = 2;
+  }
+
+  RECT rect;
+  GetWindowRect(window, &rect);
+  const int width = rect.right - rect.left;
+  const int height = rect.bottom - rect.top;
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  // CreateRoundRectRgn takes the corner ellipse diameter, i.e. 2 * radius.
+  HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2,
+                                   radius * 2);
+  if (region != nullptr) {
+    // The window owns the region after SetWindowRgn succeeds.
+    SetWindowRgn(window, region, TRUE);
+  }
+}
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
@@ -194,7 +253,7 @@ Win32Window::MessageHandler(HWND hwnd,
 
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-
+      UpdateWindowCornerRegion(hwnd);
       return 0;
     }
     case WM_SIZE: {
@@ -204,6 +263,8 @@ Win32Window::MessageHandler(HWND hwnd,
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
       }
+      // Maximize/restore changes the corner treatment (see the helper).
+      UpdateWindowCornerRegion(hwnd);
       return 0;
     }
 

@@ -12,6 +12,7 @@ import '../util/format.dart';
 import '../util/start_error.dart';
 import '../widgets/db_slider.dart';
 import '../widgets/hb_card.dart';
+import '../widgets/hb_segmented.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/metrics_chart.dart';
 import '../widgets/mute_button.dart';
@@ -60,18 +61,12 @@ class ReceiverPage extends StatelessWidget {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(
                 Dimens.lg,
-                Dimens.md,
+                Dimens.lg,
                 Dimens.lg,
                 Dimens.md,
               ),
               sliver: SliverToBoxAdapter(
                 child: _ReceiverHeader(snapshot: rs),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: Divider(
-                height: 1,
-                color: Theme.of(context).colorScheme.outlineVariant,
               ),
             ),
             if (!rs.running)
@@ -94,7 +89,12 @@ class ReceiverPage extends StatelessWidget {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.all(Dimens.lg),
+                padding: const EdgeInsets.fromLTRB(
+                  Dimens.lg,
+                  0,
+                  Dimens.lg,
+                  Dimens.lg,
+                ),
                 sliver: SliverList.separated(
                   itemCount: rs.sources.length,
                   separatorBuilder: (_, _) =>
@@ -247,7 +247,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
         ? s.defaultGroup
         : settings.effectiveGroupName;
     return HbCard(
-      padding: const EdgeInsets.all(Dimens.md),
+      padding: const EdgeInsets.all(Dimens.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -256,7 +256,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               Expanded(
                 child: Wrap(
                   spacing: Dimens.sm,
-                  runSpacing: 4,
+                  runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     StatusBadge(
@@ -280,15 +280,15 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               FilledButton.icon(
                 onPressed: _busy ? null : () => _toggle(running: running),
                 icon: _busy
-                    ? SizedBox(
-                        width: 16,
-                        height: 16,
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Theme.of(context).colorScheme.onPrimary,
+                          color: AppColor.onBrand,
                         ),
                       )
-                    : Icon(running ? Icons.stop : Icons.play_arrow),
+                    : Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
                 label: Text(running ? s.stopReceiver : s.startReceiver),
               ),
             ],
@@ -297,7 +297,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
           // 只读摘要：当前水位与正在服务的群组（可编辑控件在下方，不重复）。
           Wrap(
             spacing: Dimens.md,
-            runSpacing: 4,
+            runSpacing: 6,
             children: [
               _RuntimeFact(
                 icon: Icons.waterfall_chart,
@@ -316,43 +316,57 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
             ],
           ),
           const SizedBox(height: Dimens.md),
+          // 分隔线只做很淡的一条，避免整卡被切成两半。
+          const Divider(height: 1),
+          const SizedBox(height: Dimens.md),
           Text(
             s.runtimeSettings,
-            style: Theme.of(context).textTheme.labelLarge,
+            style: Theme.of(context).textTheme.titleSmall,
           ),
-          const SizedBox(height: Dimens.xs),
+          const SizedBox(height: Dimens.sm),
           // 三个可编辑控件同排（窄屏自动折行），尽量少占列表高度。
           Wrap(
             spacing: Dimens.sm,
             runSpacing: Dimens.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SegmentedButton<JitterTier>(
-                key: receiverJitterSelectorKey,
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              HbSegmentedGroove(
+                child: SegmentedButton<JitterTier>(
+                  key: receiverJitterSelectorKey,
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  segments: [
+                    ButtonSegment(
+                      value: JitterTier.wired,
+                      label: HbSegmentChip(
+                        label: '${s.wired} · 15',
+                        selected: settings.jitterTier == JitterTier.wired,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: JitterTier.wifi,
+                      label: HbSegmentChip(
+                        label: '${s.wifi} · 40',
+                        selected: settings.jitterTier == JitterTier.wifi,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: JitterTier.stable,
+                      label: HbSegmentChip(
+                        label: '${s.stable} · 85',
+                        selected: settings.jitterTier == JitterTier.stable,
+                      ),
+                    ),
+                  ],
+                  selected: {settings.jitterTier},
+                  // 引擎在会话构造期固定水位：运行中改档只影响下次启动，故禁用。
+                  onSelectionChanged: running
+                      ? null
+                      : (selection) => settings.jitterTier = selection.first,
                 ),
-                segments: [
-                  ButtonSegment(
-                    value: JitterTier.wired,
-                    label: Text('${s.wired} · 15'),
-                  ),
-                  ButtonSegment(
-                    value: JitterTier.wifi,
-                    label: Text('${s.wifi} · 40'),
-                  ),
-                  ButtonSegment(
-                    value: JitterTier.stable,
-                    label: Text('${s.stable} · 85'),
-                  ),
-                ],
-                selected: {settings.jitterTier},
-                // 引擎在会话构造期固定水位：运行中改档只影响下次启动，故禁用。
-                onSelectionChanged: running
-                    ? null
-                    : (selection) => settings.jitterTier = selection.first,
               ),
               SizedBox(
                 width: 200,
@@ -405,11 +419,11 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               child: Text(
                 s.deviceUnsupported,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: AppColor.textTertiary,
                 ),
               ),
             ),
-          const SizedBox(height: 6),
+          const SizedBox(height: Dimens.sm),
           Text(
             running
                 ? s.jitterLockedHintFmt.replaceFirst(
@@ -418,7 +432,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                   )
                 : s.presetHint,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              color: AppColor.textTertiary,
             ),
           ),
         ],
@@ -467,21 +481,21 @@ class _RuntimeFact extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.onSurfaceVariant;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 15, color: color),
+          Icon(icon, size: 14, color: AppColor.textTertiary),
           const SizedBox(width: 5),
           Flexible(
             child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: color),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColor.textSecondary,
+              ),
             ),
           ),
         ],
@@ -538,20 +552,21 @@ class _BluetoothWarningState extends State<_BluetoothWarning> {
     final s = context.watch<SettingsController>().strings;
     return Container(
       width: double.infinity,
-      color: HbTone.warn.withValues(alpha: 0.12),
+      color: AppColor.warnBg,
       padding: const EdgeInsets.symmetric(
         horizontal: Dimens.lg,
         vertical: Dimens.sm,
       ),
       child: Row(
         children: [
-          const Icon(Icons.bluetooth, size: 18, color: HbTone.warn),
+          const Icon(Icons.bluetooth, size: 16, color: AppColor.warn),
           const SizedBox(width: Dimens.sm),
           Expanded(
             child: Text(
               s.bluetoothWarning,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: HbTone.warn),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColor.warn,
+              ),
             ),
           ),
         ],
@@ -573,21 +588,29 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(Dimens.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 48, color: scheme.onSurfaceVariant),
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColor.sidebar,
+                borderRadius: BorderRadius.circular(Dimens.radiusMd),
+              ),
+              child: Icon(icon, size: 20, color: AppColor.textTertiary),
+            ),
             const SizedBox(height: Dimens.md),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 6),
+            Text(title, style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
             Text(
               hint,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColor.textTertiary,
+              ),
               textAlign: TextAlign.center,
             ),
           ],
@@ -614,9 +637,8 @@ class _SourceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final bridge = context.read<HarmonicBusBridge>();
     final s = context.watch<SettingsController>().strings;
-    final scheme = Theme.of(context).colorScheme;
     return HbCard(
-      padding: const EdgeInsets.all(Dimens.md),
+      padding: const EdgeInsets.all(Dimens.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -625,7 +647,10 @@ class _SourceCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   source.name,
-                  style: Theme.of(context).textTheme.titleSmall,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -653,19 +678,19 @@ class _SourceCard extends StatelessWidget {
           const SizedBox(height: Dimens.sm),
           Wrap(
             spacing: Dimens.sm,
-            runSpacing: 4,
+            runSpacing: 6,
             children: [_latencyBadge(s), _lossBadge(s), _bufferBadge(s)],
           ),
-          const SizedBox(height: Dimens.sm),
+          const SizedBox(height: Dimens.md),
           MetricsChart(
             streamId: source.streamId,
             targetMs: targetMs,
             maxGapMs: maxGapMs,
             avgGapMs: avgGapMs,
           ),
-          const SizedBox(height: Dimens.sm),
+          const SizedBox(height: Dimens.md),
           LevelBar(dbfs: source.levelDbfs),
-          const SizedBox(height: Dimens.sm),
+          const SizedBox(height: Dimens.md),
           Row(
             children: [
               MuteButton(
@@ -673,22 +698,23 @@ class _SourceCard extends StatelessWidget {
                 tooltip: source.muted ? s.unmute : s.mute,
                 onChanged: (m) => bridge.setSourceMute(source.streamId, m),
               ),
-              const SizedBox(width: Dimens.xs),
+              const SizedBox(width: Dimens.sm),
               Expanded(
                 child: DbSlider(
                   value: source.gainDb,
                   onChanged: (db) => bridge.setSourceGain(source.streamId, db),
                 ),
               ),
-              const SizedBox(width: Dimens.xs),
+              const SizedBox(width: Dimens.sm),
               SizedBox(
-                width: 64,
+                width: 58,
                 child: Text(
                   fmtDb(source.gainDb),
                   textAlign: TextAlign.right,
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontSize: 13,
                     fontFeatures: const [FontFeature.tabularFigures()],
-                    color: scheme.onSurface,
+                    color: AppColor.foreground,
                   ),
                 ),
               ),

@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// 统一卡片：12 圆角 + surfaceContainerLow 底 + outlineVariant 描边。
+/// 统一卡片：白底 + 1px 描边 + radius 8，无阴影（ZCode 浅色主题靠描边分层）。
 /// [onTap] 非空时整卡可点（带水波纹）。
 class HbCard extends StatelessWidget {
   const HbCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(Dimens.lg),
+    this.padding = const EdgeInsets.all(Dimens.md),
     this.onTap,
   });
 
@@ -18,16 +18,19 @@ class HbCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(Dimens.radiusLg),
-      side: BorderSide(color: scheme.outlineVariant),
+      side: const BorderSide(color: AppColor.border),
     );
     final content = Padding(padding: padding, child: child);
     return Material(
-      color: scheme.surfaceContainerLow,
+      color: AppColor.card,
       shape: shape,
-      child: onTap == null ? content : InkWell(customBorder: shape, onTap: onTap, child: content),
+      // 显式 0：避免 Material 在浅色主题上叠投影（ZCode 无阴影）。
+      elevation: 0,
+      child: onTap == null
+          ? content
+          : InkWell(customBorder: shape, onTap: onTap, child: content),
     );
   }
 }

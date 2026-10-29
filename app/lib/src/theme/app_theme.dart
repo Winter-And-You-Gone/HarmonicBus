@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-/// 设计系统：低饱和蓝灰主色、紧凑信息密度（桌面工具软件观感）。
-/// 色板/间距/圆角常量集中在此，页面不得自造魔法数。
+/// ZCode 复刻设计系统：中性灰阶 + 1px 描边分层，几乎不用彩色。
+///
+/// 令牌来源：`docs/zcode-ui-reference.md`（从 ZCode 真实样式表提取）。
+/// 页面不得自造色值/圆角/间距，全部从这里取。
 class AppTheme {
   AppTheme._();
-
-  static const _seed = Color(0xFF46688A);
 
   /// 全应用统一字体族。Windows 自带的微软雅黑中英文字面完整，避免默认
   /// Segoe UI + 中文回退导致的“同一段文字粗细/字形混杂”。
@@ -33,7 +33,45 @@ class AppTheme {
   );
 
   static ThemeData light() {
-    final scheme = ColorScheme.fromSeed(seedColor: _seed);
+    const scheme = ColorScheme(
+      brightness: Brightness.light,
+      // primary 就是“主文字/主按钮”的黑：ZCode 浅色主题不用品牌蓝做按钮。
+      primary: AppColor.foreground,
+      onPrimary: AppColor.onBrand,
+      primaryContainer: AppColor.sidebar,
+      onPrimaryContainer: AppColor.foreground,
+      secondary: AppColor.textSecondary,
+      onSecondary: AppColor.onBrand,
+      secondaryContainer: AppColor.sidebar,
+      onSecondaryContainer: AppColor.foreground,
+      tertiary: AppColor.chartBuffer,
+      onTertiary: AppColor.onBrand,
+      tertiaryContainer: AppColor.accent,
+      onTertiaryContainer: AppColor.foreground,
+      error: AppColor.destructive,
+      onError: AppColor.onBrand,
+      errorContainer: AppColor.badBg,
+      onErrorContainer: AppColor.destructive,
+      surface: AppColor.background,
+      onSurface: AppColor.foreground,
+      surfaceDim: AppColor.sidebar,
+      surfaceBright: AppColor.panel,
+      surfaceContainerLowest: AppColor.panel,
+      surfaceContainerLow: AppColor.panel,
+      surfaceContainer: AppColor.background,
+      surfaceContainerHigh: AppColor.sidebar,
+      surfaceContainerHighest: AppColor.surface,
+      onSurfaceVariant: AppColor.textSecondary,
+      outline: AppColor.borderHover,
+      outlineVariant: AppColor.border,
+      shadow: Color(0xFF000000),
+      scrim: Color(0xFF000000),
+      inverseSurface: AppColor.foreground,
+      onInverseSurface: AppColor.background,
+      inversePrimary: AppColorDark.brand,
+      surfaceTint: Colors.transparent,
+    );
+
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
@@ -41,80 +79,523 @@ class AppTheme {
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       fontFamily: fontFamily,
       fontFamilyFallback: fontFallback,
+      scaffoldBackgroundColor: AppColor.background,
+      hoverColor: AppColor.hover,
+      highlightColor: AppColor.hover,
+      splashColor: AppColor.hover,
+      dividerColor: AppColor.border,
     );
     final text = _textTheme(base.textTheme);
+
     return base.copyWith(
       textTheme: text,
-      scaffoldBackgroundColor: scheme.surface,
+      primaryTextTheme: text,
+      canvasColor: AppColor.panel,
+      cardColor: AppColor.panel,
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
+        backgroundColor: AppColor.header,
+        foregroundColor: AppColor.foreground,
         elevation: 0,
-        scrolledUnderElevation: 1,
+        scrolledUnderElevation: 0,
         centerTitle: false,
-        // 显式给的 titleTextStyle 不继承 theme 的 fontFamily，从 textTheme
-        // 派生即可保持字体族一致。
-        titleTextStyle: text.titleMedium?.copyWith(
-          fontSize: 16,
-          color: scheme.onSurface,
+        titleTextStyle: text.titleMedium,
+      ),
+      cardTheme: CardThemeData(
+        color: AppColor.panel,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Dimens.radiusLg),
+          side: const BorderSide(color: AppColor.border),
         ),
       ),
-      dividerTheme: DividerThemeData(
-        color: scheme.outlineVariant,
+      dividerTheme: const DividerThemeData(
+        color: AppColor.border,
         thickness: 1,
         space: 1,
       ),
-      inputDecorationTheme: InputDecorationTheme(
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
-        ),
-        border: OutlineInputBorder(
+      iconTheme: const IconThemeData(
+        color: AppColor.textSecondary,
+        size: 18,
+      ),
+      listTileTheme: ListTileThemeData(
+        dense: true,
+        iconColor: AppColor.textSecondary,
+        textColor: AppColor.foreground,
+        contentPadding: const EdgeInsets.symmetric(horizontal: Dimens.sm),
+        minVerticalPadding: 4,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
-          borderSide: BorderSide(color: scheme.outlineVariant),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(Dimens.radiusMd),
-          borderSide: BorderSide(color: scheme.outlineVariant),
         ),
       ),
-      sliderTheme: const SliderThemeData(trackHeight: 4),
+      inputDecorationTheme: InputDecorationTheme(
+        isDense: true,
+        filled: true,
+        fillColor: AppColor.input,
+        constraints: const BoxConstraints(minHeight: 32),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 7,
+        ),
+        // 标签浮到 1px 描边缺口里（isDense + 小内边距维持 ~34px 高度），
+        // 聚焦时只加深描边，没有 Material 的蓝色光晕。
+        floatingLabelBehavior: FloatingLabelBehavior.auto,
+        floatingLabelStyle: const TextStyle(
+          fontSize: 11,
+          color: AppColor.textSecondary,
+          fontWeight: FontWeight.w400,
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColor.textTertiary,
+          fontWeight: FontWeight.w400,
+        ),
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColor.textTertiary,
+          fontWeight: FontWeight.w400,
+        ),
+        border: _inputBorder(AppColor.border),
+        enabledBorder: _inputBorder(AppColor.border),
+        disabledBorder: _inputBorder(AppColor.border),
+        focusedBorder: _inputBorder(AppColor.borderHover),
+        errorBorder: _inputBorder(AppColor.destructive),
+        focusedErrorBorder: _inputBorder(AppColor.destructive),
+      ),
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: AppColor.foreground,
+        selectionColor: AppColor.selection,
+        selectionHandleColor: AppColor.brand,
+      ),
+      filledButtonTheme: FilledButtonThemeData(style: _filledButtonStyle()),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: _outlinedButtonStyle(),
+      ),
+      textButtonTheme: TextButtonThemeData(style: _textButtonStyle()),
+      iconButtonTheme: IconButtonThemeData(style: _iconButtonStyle()),
+      segmentedButtonTheme: _segmentedButtonTheme(),
+      sliderTheme: const SliderThemeData(
+        trackHeight: 3,
+        activeTrackColor: AppColor.foreground,
+        inactiveTrackColor: AppColor.surface,
+        disabledActiveTrackColor: AppColor.textTertiary,
+        disabledInactiveTrackColor: AppColor.surface,
+        thumbColor: AppColor.foreground,
+        disabledThumbColor: AppColor.textTertiary,
+        overlayColor: AppColor.hover,
+        thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
+        overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
+        trackShape: RoundedRectSliderTrackShape(),
+        valueIndicatorColor: AppColor.foreground,
+        valueIndicatorTextStyle: TextStyle(
+          fontSize: 11,
+          color: AppColor.onBrand,
+          fontFamily: fontFamily,
+        ),
+        showValueIndicator: ShowValueIndicator.onlyForDiscrete,
+        padding: EdgeInsets.symmetric(horizontal: 8),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? AppColor.onBrand
+              : AppColor.textTertiary,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? AppColor.foreground
+              : AppColor.surface,
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(AppColor.border),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(6),
+        radius: const Radius.circular(3),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.hovered)
+              ? AppColor.borderHover
+              : AppColor.scrollbar,
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: AppColor.foreground,
+          borderRadius: BorderRadius.circular(Dimens.radiusSm),
+        ),
+        textStyle: const TextStyle(
+          fontSize: 11,
+          color: AppColor.onBrand,
+          fontFamily: fontFamily,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        waitDuration: const Duration(milliseconds: 500),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: AppColor.foreground,
+        contentTextStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColor.onBrand,
+          fontFamily: fontFamily,
+        ),
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColor.panel,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Dimens.radiusLg),
+          side: const BorderSide(color: AppColor.border),
+        ),
+        titleTextStyle: text.titleMedium,
+        contentTextStyle: text.bodyMedium,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: AppColor.panel,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        textStyle: text.bodyMedium,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          side: const BorderSide(color: AppColor.border),
+        ),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: const WidgetStatePropertyAll(AppColor.panel),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: const WidgetStatePropertyAll(0),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(vertical: 4),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Dimens.radiusMd),
+              side: const BorderSide(color: AppColor.border),
+            ),
+          ),
+        ),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: AppColor.foreground,
+        linearTrackColor: AppColor.surface,
+        circularTrackColor: AppColor.surface,
+      ),
+      splashFactory: InkSparkle.splashFactory,
     );
   }
 
-  /// 字重层级只在这里定义一次：标题 600、正文 400、辅助 400。辅助色仍由
-  /// 页面按语义给（错误/提示/次级色），避免全局 bodySmall 染成一种灰。
-  /// 页面仅在语义不同（徽章加粗、错误色）时覆盖单个样式。
-  static TextTheme _textTheme(TextTheme base) => base.copyWith(
-    headlineSmall: base.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
-    titleLarge: base.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-    titleMedium: base.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-    titleSmall: base.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-    labelLarge: base.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-    labelMedium: base.labelMedium?.copyWith(fontWeight: FontWeight.w500),
-    labelSmall: base.labelSmall?.copyWith(fontWeight: FontWeight.w400),
-    bodyLarge: base.bodyLarge?.copyWith(fontWeight: FontWeight.w400),
-    bodyMedium: base.bodyMedium?.copyWith(fontWeight: FontWeight.w400),
-    bodySmall: base.bodySmall?.copyWith(fontWeight: FontWeight.w400),
+  static OutlineInputBorder _inputBorder(Color color) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(Dimens.radiusMd),
+    borderSide: BorderSide(color: color, width: 1),
+    gapPadding: 0,
   );
+
+  /// 主按钮：黑底白字、高 32、radius 6、14/500。没有胶囊、没有投影。
+  static ButtonStyle _filledButtonStyle() => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 12),
+    ),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+      ),
+    ),
+    elevation: const WidgetStatePropertyAll(0),
+    textStyle: const WidgetStatePropertyAll(
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.2),
+    ),
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.disabled)
+          ? AppColor.disabledFill
+          : states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.pressed)
+          ? AppColor.foregroundHover
+          : AppColor.brandButton,
+    ),
+    foregroundColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.disabled)
+          ? AppColor.disabledText
+          : AppColor.onBrand,
+    ),
+    overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+    iconSize: const WidgetStatePropertyAll(16),
+    iconColor: const WidgetStatePropertyAll(AppColor.onBrand),
+  );
+
+  /// 次按钮：透明底 + 1px 描边（悬停底色加深）。
+  static ButtonStyle _outlinedButtonStyle() => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 12),
+    ),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+      ),
+    ),
+    elevation: const WidgetStatePropertyAll(0),
+    textStyle: const WidgetStatePropertyAll(
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w500, height: 1.2),
+    ),
+    side: const WidgetStatePropertyAll(BorderSide(color: AppColor.border)),
+    backgroundColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.hovered)
+          ? AppColor.hover
+          : Colors.transparent,
+    ),
+    foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
+    overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+    iconSize: const WidgetStatePropertyAll(16),
+  );
+
+  /// 幽灵按钮（文字/图标）。
+  static ButtonStyle _textButtonStyle() => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+    padding: const WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: 8),
+    ),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+      ),
+    ),
+    textStyle: const WidgetStatePropertyAll(
+      TextStyle(fontSize: 13, fontWeight: FontWeight.w500, height: 1.2),
+    ),
+    foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
+    overlayColor: const WidgetStatePropertyAll(AppColor.hover),
+    iconSize: const WidgetStatePropertyAll(16),
+  );
+
+  static ButtonStyle _iconButtonStyle() => ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(32, 32)),
+    maximumSize: const WidgetStatePropertyAll(Size(32, 32)),
+    padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+      ),
+    ),
+    foregroundColor: const WidgetStatePropertyAll(AppColor.textSecondary),
+    overlayColor: const WidgetStatePropertyAll(AppColor.hover),
+    iconSize: const WidgetStatePropertyAll(18),
+  );
+
+  /// 分段控件：浅灰底槽 + 白底选中项。Material 的默认胶囊形状必须去掉。
+  ///
+  /// [SegmentedButton] 的每个分段共享同一个 side（内部分隔线也用它），无法
+  /// 只给选中项描边；因此这里把 side 设为 none（去掉分隔线），选中态由
+  /// 每段标签内的 [HbSegmentChip] 自己画白底 + 1px 描边。
+  static SegmentedButtonThemeData _segmentedButtonTheme() =>
+      SegmentedButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 26)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 3),
+          ),
+          elevation: const WidgetStatePropertyAll(0),
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 12, fontWeight: FontWeight.w500, height: 1.2),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(Dimens.radiusSm),
+            ),
+          ),
+          side: const WidgetStatePropertyAll(BorderSide.none),
+          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? AppColor.disabledText
+                : states.contains(WidgetState.selected)
+                ? AppColor.foreground
+                : AppColor.textSecondary,
+          ),
+          overlayColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? AppColor.hover
+                : AppColor.hover,
+          ),
+        ),
+      );
+
+  /// 字号阶梯：页面标题 15/600、卡片标题 14/500、正文 13/400、辅助 12。
+  /// 字重只用 400/500/600 三档，避免全屏加粗。
+  static TextTheme _textTheme(TextTheme base) {
+    TextStyle style(
+      TextStyle? source,
+      double size,
+      FontWeight weight, {
+      double? height,
+      Color color = AppColor.foreground,
+    }) => (source ?? const TextStyle()).copyWith(
+      fontSize: size,
+      fontWeight: weight,
+      height: height,
+      color: color,
+    );
+
+    return base.copyWith(
+      displayLarge: style(base.displayLarge, 28, FontWeight.w600, height: 1.2),
+      displayMedium: style(base.displayMedium, 24, FontWeight.w600, height: 1.2),
+      displaySmall: style(base.displaySmall, 20, FontWeight.w600, height: 1.25),
+      headlineLarge: style(base.headlineLarge, 18, FontWeight.w600, height: 1.3),
+      headlineMedium: style(
+        base.headlineMedium,
+        17,
+        FontWeight.w600,
+        height: 1.3,
+      ),
+      headlineSmall: style(base.headlineSmall, 16, FontWeight.w600, height: 1.3),
+      titleLarge: style(base.titleLarge, 16, FontWeight.w600, height: 1.3),
+      titleMedium: style(base.titleMedium, 15, FontWeight.w600, height: 1.3),
+      titleSmall: style(base.titleSmall, 14, FontWeight.w500, height: 1.35),
+      labelLarge: style(base.labelLarge, 14, FontWeight.w500, height: 1.2),
+      labelMedium: style(
+        base.labelMedium,
+        12,
+        FontWeight.w500,
+        height: 1.2,
+        color: AppColor.textSecondary,
+      ),
+      labelSmall: style(
+        base.labelSmall,
+        11,
+        FontWeight.w400,
+        height: 1.2,
+        color: AppColor.textSecondary,
+      ),
+      bodyLarge: style(base.bodyLarge, 14, FontWeight.w400, height: 1.45),
+      bodyMedium: style(base.bodyMedium, 13, FontWeight.w400, height: 1.45),
+      bodySmall: style(
+        base.bodySmall,
+        12,
+        FontWeight.w400,
+        height: 1.45,
+        color: AppColor.textSecondary,
+      ),
+    );
+  }
 }
 
-/// 语义色（低饱和，不随主题切换）：徽章 / 电平条 / 仪表统一取色。
+/// 浅色主题令牌（ZCode `theme-zai-light`）。深色值集中在 [AppColorDark]。
+class AppColor {
+  AppColor._();
+
+  // —— 面 ——
+  static const background = Color(0xFFF8F8F8);
+  static const sidebar = Color(0xFFF0F0F0);
+  static const header = Color(0xFFFFFFFF);
+  static const panel = Color(0xFFFFFFFF);
+  static const card = Color(0xFFFFFFFF);
+  static const input = Color(0xFFFFFFFF);
+
+  /// 黑 8%：极淡的面（分组/次级块/分段槽）。
+  static const surface = Color(0x0D0D0D08);
+
+  // —— 描边 ——
+  static const border = Color(0x0D0D0D1A);
+  static const borderHover = Color(0x0D0D0D26);
+
+  // —— 文字 ——
+  static const foreground = Color(0xFF0D0D0D);
+  static const textSecondary = Color(0xFF5C5C5C);
+  static const textTertiary = Color(0xFF8A8A8A);
+
+  // —— 交互 ——
+  static const hover = Color(0x0D0D0D0D);
+  static const selected = Color(0x0D0D0D0D);
+  static const accent = Color(0xFFEBF4FF);
+  static const brand = Color(0xFF0B7FFF);
+  static const selection = Color(0x330B7FFF);
+  static const brandButton = Color(0xFF000000);
+  static const foregroundHover = Color(0xFF262626);
+  static const onBrand = Color(0xFFFFFFFF);
+  static const destructive = Color(0xFFE03131);
+  static const scrollbar = Color(0x0D0D0D33);
+
+  /// 轨道 / 网格线：黑 5%（比 [border] 再淡一档）。
+  static const track = Color(0x0D0D0D0D);
+  static const grid = Color(0x0D0D0D0D);
+
+  // —— 禁用 ——
+  static const disabledFill = Color(0x0D0D0D14);
+  static const disabledText = Color(0x0D0D0D40);
+
+  // —— 状态（浅底 + 深字） ——
+  static const okBg = Color(0xFFE9F7EE);
+  static const ok = Color(0xFF1E8A3E);
+  static const warnBg = Color(0xFFFFF4E5);
+  static const warn = Color(0xFFE07B00);
+  static const badBg = Color(0xFFFDECEC);
+  static const bad = Color(0xFFE03131);
+  static const infoBg = Color(0xFFEBF4FF);
+  static const info = Color(0xFF0B7FFF);
+  static const neutralBg = Color(0xFFF0F0F0);
+  static const neutral = Color(0xFF5C5C5C);
+
+  // —— 图表 ——
+  static const chartRtt = Color(0xFF0B7FFF);
+  static const chartBuffer = Color(0xFF7B5CE5);
+}
+
+/// 深色主题令牌（ZCode `theme-zai-dark`，本期不启用，仅供后续切换）。
+///
+/// background `#161616`、sidebar `#161616`、header/panel `#202020`、
+/// card `#2b2b2b`、input `#2b2b2b`、border `#ffffff1a`、foreground `#f8f8f8`、
+/// brand `#4099ff`、accent `#001d3d`。
+class AppColorDark {
+  AppColorDark._();
+
+  static const background = Color(0xFF161616);
+  static const sidebar = Color(0xFF161616);
+  static const header = Color(0xFF202020);
+  static const panel = Color(0xFF202020);
+  static const card = Color(0xFF2B2B2B);
+  static const input = Color(0xFF2B2B2B);
+  static const surface = Color(0xFFFFFF08);
+  static const border = Color(0xFFFFFF1A);
+  static const borderHover = Color(0xFFFFFF26);
+  static const foreground = Color(0xFFF8F8F8);
+  static const textSecondary = Color(0xFFB4B4B4);
+  static const textTertiary = Color(0xFF8A8A8A);
+  static const hover = Color(0xFFFFFF0D);
+  static const selected = Color(0xFFFFFF0D);
+  static const accent = Color(0xFF001D3D);
+  static const brand = Color(0xFF4099FF);
+  static const destructive = Color(0xFFE03131);
+}
+
+/// 语义色：徽章 / 电平条 / 仪表统一取色（浅色主题）。
 class HbTone {
   HbTone._();
 
-  static const Color ok = Color(0xFF3E7A50);
-  static const Color warn = Color(0xFF8A6A2A);
-  static const Color bad = Color(0xFFA05050);
-  static const Color info = Color(0xFF4A6E96);
-  static const Color neutral = Color(0xFF6B6F73);
+  static const Color ok = AppColor.ok;
+  static const Color warn = AppColor.warn;
+  static const Color bad = AppColor.bad;
+  static const Color info = AppColor.info;
+  static const Color neutral = AppColor.neutral;
 
-  /// 电平条渐变：绿 → 黄 → 红（按 -60..0 dBFS 归一化位置）。
+  static const Color okBg = AppColor.okBg;
+  static const Color warnBg = AppColor.warnBg;
+  static const Color badBg = AppColor.badBg;
+  static const Color infoBg = AppColor.infoBg;
+  static const Color neutralBg = AppColor.neutralBg;
+
+  /// 电平条：绿 → 黄 → 红（按 -60..0 dBFS 归一化位置）。
   static const List<Color> meter = [ok, warn, bad];
 }
 
-/// 间距（逻辑像素，4 的倍数刻度）与圆角。
+/// 间距（4 的倍数刻度）与圆角（ZCode radius 阶梯 2/4/6/8/12）。
 class Dimens {
   Dimens._();
 
@@ -123,10 +604,17 @@ class Dimens {
   static const double md = 12;
   static const double lg = 16;
   static const double xl = 24;
+  static const double xxl = 32;
 
-  static const double radiusSm = 6;
-  static const double radiusMd = 8;
-  static const double radiusLg = 12;
+  static const double radiusXs = 2;
+  static const double radiusSm = 4;
+  static const double radiusMd = 6;
+  static const double radiusLg = 8;
+  static const double radiusXl = 12;
+
+  /// 控件标准高度：按钮、输入框、导航项、标题栏按钮的基底。
+  static const double controlHeight = 32;
+  static const double titleBarHeight = 38;
 }
 
 /// 音频设备下拉框（采集端「本机」卡 / 接收端「运行设置」共用）。
@@ -175,6 +663,13 @@ class AudioDeviceDropdown extends StatelessWidget {
     return DropdownButtonFormField<String?>(
       initialValue: selected,
       isExpanded: true,
+      isDense: true,
+      style: Theme.of(context).textTheme.bodyMedium,
+      icon: const Icon(
+        Icons.expand_more,
+        size: 16,
+        color: AppColor.textSecondary,
+      ),
       decoration: InputDecoration(labelText: label),
       items: [
         DropdownMenuItem<String?>(value: null, child: Text(defaultLabel)),

@@ -7,13 +7,15 @@ import '../theme/app_theme.dart';
 
 /// 电平条：输入 dBFS，内部 20fps（50ms）平滑趋近目标——攻击快、释放慢，
 /// 带峰值保持；收敛后停表，目标变化（didUpdateWidget）再恢复，静止不空转。
+///
+/// 视觉：4–6px 细轨 + radius 2；填充绿→黄→红（ZCode 语义色），无发光。
 class LevelBar extends StatefulWidget {
   const LevelBar({
     super.key,
     required this.dbfs,
     this.minDb = -60,
     this.maxDb = 0,
-    this.height = 10,
+    this.height = 6,
   });
 
   final double dbfs;
@@ -42,10 +44,15 @@ class LevelBarState extends State<LevelBar> {
   @visibleForTesting
   double get peak => _peak;
 
-  double get _target => ((widget.dbfs - widget.minDb) / (widget.maxDb - widget.minDb)).clamp(0.0, 1.0);
+  double get _target =>
+      ((widget.dbfs - widget.minDb) / (widget.maxDb - widget.minDb)).clamp(
+        0.0,
+        1.0,
+      );
 
   bool get _converged =>
-      (_target - _fraction).abs() < _convergeEps && (_target - _peak).abs() < _convergeEps;
+      (_target - _fraction).abs() < _convergeEps &&
+      (_target - _peak).abs() < _convergeEps;
 
   @override
   void initState() {
@@ -58,7 +65,8 @@ class LevelBarState extends State<LevelBar> {
   @override
   void didUpdateWidget(LevelBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final targetMoved = widget.dbfs != oldWidget.dbfs ||
+    final targetMoved =
+        widget.dbfs != oldWidget.dbfs ||
         widget.minDb != oldWidget.minDb ||
         widget.maxDb != oldWidget.maxDb;
     if (targetMoved && !_converged) _startTimer();
@@ -78,7 +86,8 @@ class LevelBarState extends State<LevelBar> {
     final target = _target;
     final k = target > _fraction ? 0.55 : 0.18; // 攻快释慢
     final next = _fraction + (target - _fraction) * k;
-    if ((next - _fraction).abs() < _convergeEps && (next - _peak).abs() < _convergeEps) {
+    if ((next - _fraction).abs() < _convergeEps &&
+        (next - _peak).abs() < _convergeEps) {
       _timer?.cancel();
       _timer = null;
       _fraction = target;
@@ -103,7 +112,6 @@ class LevelBarState extends State<LevelBar> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: widget.height,
       width: double.infinity,
@@ -111,8 +119,8 @@ class LevelBarState extends State<LevelBar> {
         painter: _MeterPainter(
           fraction: _fraction,
           peak: _peak,
-          trackColor: scheme.surfaceContainerHighest,
-          peakColor: scheme.onSurfaceVariant,
+          trackColor: AppColor.track,
+          peakColor: AppColor.foreground,
         ),
       ),
     );
@@ -134,7 +142,7 @@ class _MeterPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const radius = Radius.circular(3);
+    const radius = Radius.circular(Dimens.radiusXs);
     final track = RRect.fromRectAndRadius(Offset.zero & size, radius);
     canvas.drawRRect(track, Paint()..color = trackColor);
     if (fraction > 0.001) {
@@ -148,16 +156,22 @@ class _MeterPainter extends CustomPainter {
             rect.topLeft,
             rect.topRight,
             HbTone.meter,
-            const [0.0, 0.72, 1.0],
+            const [0.0, 0.78, 1.0],
           ),
       );
       canvas.restore();
     }
-    final px = (size.width * peak).clamp(0.0, size.width - 2.0);
-    canvas.drawRect(Rect.fromLTWH(px, 0, 2, size.height), Paint()..color = peakColor);
+    // 峰值保持：1px 竖线（深色 45%），不抢主色。
+    final px = (size.width * peak).clamp(0.0, size.width - 1.0);
+    canvas.drawRect(
+      Rect.fromLTWH(px, 0, 1, size.height),
+      Paint()..color = peakColor.withValues(alpha: 0.45),
+    );
   }
 
   @override
   bool shouldRepaint(_MeterPainter old) =>
-      old.fraction != fraction || old.peak != peak || old.trackColor != trackColor;
+      old.fraction != fraction ||
+      old.peak != peak ||
+      old.trackColor != trackColor;
 }

@@ -36,13 +36,14 @@ void main() {
       );
     });
 
-    test('字重层级：标题 600、正文/辅助 400', () {
+    test('字重层级：标题 600、卡片标题/按钮 500、正文/辅助 400', () {
       final text = AppTheme.light().textTheme;
       expect(text.headlineSmall?.fontWeight, FontWeight.w600);
       expect(text.titleLarge?.fontWeight, FontWeight.w600);
       expect(text.titleMedium?.fontWeight, FontWeight.w600);
-      expect(text.titleSmall?.fontWeight, FontWeight.w600);
-      expect(text.labelLarge?.fontWeight, FontWeight.w600);
+      // ZCode 风格：14px 卡片标题只到 medium，不滥用 semibold。
+      expect(text.titleSmall?.fontWeight, FontWeight.w500);
+      expect(text.labelLarge?.fontWeight, FontWeight.w500);
       expect(text.bodyLarge?.fontWeight, FontWeight.w400);
       expect(text.bodyMedium?.fontWeight, FontWeight.w400);
       expect(text.bodySmall?.fontWeight, FontWeight.w400);

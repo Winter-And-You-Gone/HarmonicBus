@@ -336,7 +336,6 @@ class _SenderPageState extends State<SenderPage> {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    final scheme = Theme.of(context).colorScheme;
     // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
     return StreamBuilder<SenderSnapshot>(
       stream: _bridge.senderSnapshotStream,
@@ -349,7 +348,12 @@ class _SenderPageState extends State<SenderPage> {
         // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
         final canPress = !_busy && (running || _chosenHost != null);
         return ListView(
-          padding: const EdgeInsets.all(Dimens.lg),
+          padding: const EdgeInsets.fromLTRB(
+            Dimens.lg,
+            Dimens.lg,
+            Dimens.lg,
+            Dimens.lg,
+          ),
           children: [
             Row(
               children: [
@@ -359,19 +363,17 @@ class _SenderPageState extends State<SenderPage> {
                 ),
                 const Spacer(),
                 FilledButton.icon(
-                  onPressed: canPress
-                      ? () => _toggle(running: running)
-                      : null,
+                  onPressed: canPress ? () => _toggle(running: running) : null,
                   icon: _busy
-                      ? SizedBox(
-                          width: 16,
-                          height: 16,
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: Theme.of(context).colorScheme.onPrimary,
+                            color: AppColor.onBrand,
                           ),
                         )
-                      : Icon(running ? Icons.stop : Icons.play_arrow),
+                      : Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
                   label: Text(running ? s.stopSending : s.startSending),
                 ),
               ],
@@ -384,17 +386,18 @@ class _SenderPageState extends State<SenderPage> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.warning_amber_rounded,
-                      size: 18,
-                      color: scheme.error,
+                      size: 16,
+                      color: AppColor.destructive,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         '${s.connectionIssue}：${ss.lastError}',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: scheme.error),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppColor.destructive,
+                        ),
                       ),
                     ),
                   ],
@@ -405,26 +408,23 @@ class _SenderPageState extends State<SenderPage> {
                 padding: const EdgeInsets.only(top: Dimens.xs),
                 child: Text(
                   '${s.captureState}：$_captureStatus',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: AppColor.textTertiary,
+                  ),
                 ),
               ),
-            const SizedBox(height: Dimens.lg),
+            const SizedBox(height: Dimens.md),
             // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
             // ——名字随会话握手已发出，采集设备在会话构造期固定。
             HbCard(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Dimens.lg,
-                vertical: Dimens.md,
-              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     s.deviceSection,
-                    style: Theme.of(context).textTheme.labelLarge,
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
-                  const SizedBox(height: Dimens.xs),
+                  const SizedBox(height: Dimens.sm),
                   // 两个控件同排：宽屏只占一行高度（列表尽量短），窄屏
                   // （安卓 360dp）退回整宽，避免固定宽撑破卡片。
                   LayoutBuilder(
@@ -474,33 +474,31 @@ class _SenderPageState extends State<SenderPage> {
                       padding: const EdgeInsets.only(top: Dimens.xs),
                       child: Text(
                         s.deviceUnsupported,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppColor.textTertiary,
+                        ),
                       ),
                     ),
                 ],
               ),
             ),
-            const SizedBox(height: Dimens.lg),
+            const SizedBox(height: Dimens.md),
             // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
             // 会话不会因改名迁移到别的群组）。
             HbCard(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Dimens.lg,
-                vertical: Dimens.md,
-              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     s.group,
-                    style: Theme.of(context).textTheme.labelLarge,
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
-                  const SizedBox(height: Dimens.xs),
+                  const SizedBox(height: 2),
                   Text(
                     s.groupHint,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: AppColor.textTertiary,
+                    ),
                   ),
                   const SizedBox(height: Dimens.sm),
                   SizedBox(
@@ -534,12 +532,8 @@ class _SenderPageState extends State<SenderPage> {
                 ],
               ),
             ),
-            const SizedBox(height: Dimens.lg),
+            const SizedBox(height: Dimens.md),
             HbCard(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Dimens.lg,
-                vertical: Dimens.md,
-              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -548,7 +542,7 @@ class _SenderPageState extends State<SenderPage> {
                       Expanded(
                         child: Text(
                           s.targetHost,
-                          style: Theme.of(context).textTheme.labelLarge,
+                          style: Theme.of(context).textTheme.titleSmall,
                         ),
                       ),
                       IconButton(
@@ -556,14 +550,15 @@ class _SenderPageState extends State<SenderPage> {
                             ? null
                             : _restartDiscovery,
                         tooltip: s.discoveryRetry,
-                        icon: const Icon(Icons.refresh),
+                        icon: const Icon(Icons.refresh, size: 16),
                       ),
                     ],
                   ),
                   Text(
                     s.discoveredHosts,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: AppColor.textTertiary,
+                    ),
                   ),
                   const SizedBox(height: Dimens.xs),
                   if (_discoveryError)
@@ -575,7 +570,7 @@ class _SenderPageState extends State<SenderPage> {
                             child: Text(
                               s.discoveryUnavailable,
                               style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: scheme.error),
+                                  ?.copyWith(color: AppColor.destructive),
                             ),
                           ),
                           TextButton(
@@ -593,8 +588,8 @@ class _SenderPageState extends State<SenderPage> {
                       child: Row(
                         children: [
                           const SizedBox(
-                            width: 16,
-                            height: 16,
+                            width: 14,
+                            height: 14,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                           const SizedBox(width: Dimens.sm),
@@ -602,7 +597,7 @@ class _SenderPageState extends State<SenderPage> {
                             child: Text(
                               s.discoverySearching,
                               style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                                  ?.copyWith(color: AppColor.textTertiary),
                             ),
                           ),
                         ],
@@ -612,8 +607,9 @@ class _SenderPageState extends State<SenderPage> {
                       padding: const EdgeInsets.only(bottom: Dimens.sm),
                       child: Text(
                         s.discoveryEmpty,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppColor.textTertiary,
+                        ),
                       ),
                     ),
                   ] else
@@ -656,7 +652,7 @@ class _SenderPageState extends State<SenderPage> {
                 ],
               ),
             ),
-            const SizedBox(height: Dimens.lg),
+            const SizedBox(height: Dimens.md),
             HbCard(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -678,9 +674,9 @@ class _SenderPageState extends State<SenderPage> {
                         Text(
                           s.level,
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
+                              ?.copyWith(color: AppColor.textTertiary),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         LevelBar(dbfs: ss.levelDbfs),
                       ],
                     ),
@@ -691,8 +687,9 @@ class _SenderPageState extends State<SenderPage> {
             const SizedBox(height: Dimens.sm),
             Text(
               s.senderFootnote,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColor.textTertiary,
+              ),
             ),
             const SizedBox(height: Dimens.md),
             const DiagnosticsLogCard(),
@@ -727,25 +724,64 @@ class _HostTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      enabled: enabled,
-      onTap: enabled ? onTap : null,
-      leading: Icon(
-        selected ? Icons.check_circle : Icons.radio_button_unchecked,
-        color: selected ? scheme.primary : scheme.onSurfaceVariant,
-        size: 20,
-      ),
-      title: Text(title, style: Theme.of(context).textTheme.bodyMedium),
-      subtitle: subtitle == null
-          ? null
-          : Text(
-              subtitle!,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? AppColor.accent : Colors.transparent,
+        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          hoverColor: AppColor.hover,
+          onTap: enabled ? onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Dimens.sm,
+              vertical: 6,
             ),
+            child: Row(
+              children: [
+                Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color: selected ? AppColor.foreground : AppColor.textTertiary,
+                  size: 14,
+                ),
+                const SizedBox(width: Dimens.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontSize: 13,
+                          color: enabled
+                              ? AppColor.foreground
+                              : AppColor.disabledText,
+                        ),
+                      ),
+                      if (subtitle != null)
+                        Text(
+                          subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                fontSize: 11,
+                                color: AppColor.textTertiary,
+                              ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -758,21 +794,24 @@ class _StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: scheme.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: AppColor.textTertiary,
+            ),
           ),
           const SizedBox(height: 2),
           Text(
             value,
-            style: Theme.of(context).textTheme.titleLarge
-                ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),

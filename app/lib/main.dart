@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'src/bridge/api.dart';
 import 'src/bridge/desktop_shell.dart';
@@ -36,8 +37,29 @@ Future<void> main() async {
   // 非 Windows 下不触碰 window_manager/tray_manager（安卓上二者无插件实现）。
   if (!kIsWeb && Platform.isWindows) {
     await initDesktopHost(bridge, settings: settings);
+    await _configureWindowChrome();
   }
   runApp(HarmonicBusApp(bridge: bridge, settings: settings));
+}
+
+/// 自绘标题栏对应的窗口项（ZCode 观感）：去掉系统边框与系统按钮，整窗交给
+/// Flutter 画（标题条 + 三个窗口按钮见 ShellPage）。
+///
+/// 必须在首帧前调用：Flutter runner 在首帧回调里才 Show 窗口，此时改窗口
+/// 样式不会闪一下系统标题栏。失败只记日志——退化成普通窗口也不影响功能。
+Future<void> _configureWindowChrome() async {
+  try {
+    // 插件用 ensureInitialized 记录的 HWND 定位主窗口；重复调用是幂等的。
+    await windowManager.ensureInitialized();
+    await windowManager.setAsFrameless();
+    await windowManager.setResizable(true);
+    await windowManager.setMinimizable(true);
+    await windowManager.setMaximizable(true);
+    // frameless 下 DWM 默认不给投影；显式打开让窗口边缘不糊在桌面上。
+    await windowManager.setHasShadow(true);
+  } on Object catch (error) {
+    debugPrint('main: window chrome setup failed: $error');
+  }
 }
 
 /// 启动失败界面用的语言：直接读持久化设置（不依赖桥），超时/失败回退中文。

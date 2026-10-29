@@ -9,6 +9,8 @@ import '../bridge/metrics_log.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/hb_card.dart';
+import '../widgets/hb_segmented.dart';
 
 /// 设置页：设备名、语言（zh/en）、开机自启（占位禁用）、诊断信息。
 ///
@@ -22,32 +24,72 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    final variantColor = Theme.of(context).colorScheme.onSurfaceVariant;
     // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
     return ListView(
-      padding: const EdgeInsets.all(Dimens.lg),
+      padding: const EdgeInsets.fromLTRB(
+        Dimens.lg,
+        Dimens.lg,
+        Dimens.lg,
+        Dimens.lg,
+      ),
       children: [
-        const _DeviceNameField(),
+        HbCard(
+          child: _DeviceNameField(),
+        ),
         const SizedBox(height: Dimens.xl),
         _SectionLabel(s.language),
         const SizedBox(height: Dimens.sm),
-        SegmentedButton<AppLocale>(
-          segments: const [
-            ButtonSegment(value: AppLocale.zh, label: Text('中文')),
-            ButtonSegment(value: AppLocale.en, label: Text('English')),
-          ],
-          selected: {settings.locale},
-          onSelectionChanged: (selection) =>
-              settings.locale = selection.first,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: HbSegmentedGroove(
+            child: SegmentedButton<AppLocale>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              segments: [
+                ButtonSegment(
+                  value: AppLocale.zh,
+                  label: HbSegmentChip(
+                    label: '中文',
+                    selected: settings.locale == AppLocale.zh,
+                  ),
+                ),
+                ButtonSegment(
+                  value: AppLocale.en,
+                  label: HbSegmentChip(
+                    label: 'English',
+                    selected: settings.locale == AppLocale.en,
+                  ),
+                ),
+              ],
+              selected: {settings.locale},
+              onSelectionChanged: (selection) =>
+                  settings.locale = selection.first,
+            ),
+          ),
         ),
         const SizedBox(height: Dimens.xl),
         // 占位：开机自启随第 5 期托盘常驻一起实现。
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(s.autoStart),
-          subtitle: Text(s.autoStartHint),
-          value: false,
-          onChanged: null,
+        HbCard(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Dimens.md,
+            vertical: 2,
+          ),
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(s.autoStart),
+            subtitle: Text(
+              s.autoStartHint,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: AppColor.textTertiary,
+              ),
+            ),
+            value: false,
+            onChanged: null,
+          ),
         ),
         const SizedBox(height: Dimens.xl),
         const _DiagnosticsCard(),
@@ -61,7 +103,7 @@ class SettingsPage extends StatelessWidget {
                 await dir.create(recursive: true);
                 await Process.run('explorer', [dir.path]);
               },
-              icon: const Icon(Icons.folder_open, size: 18),
+              icon: const Icon(Icons.folder_open, size: 16),
               label: Text(s.openLogs),
             ),
           ),
@@ -69,15 +111,17 @@ class SettingsPage extends StatelessWidget {
         Text(
           s.autoSaveHint,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: variantColor),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: AppColor.textTertiary,
+          ),
         ),
-        const SizedBox(height: Dimens.sm),
+        const SizedBox(height: Dimens.xs),
         Text(
           s.versionFooter,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: variantColor),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: AppColor.textTertiary,
+          ),
         ),
       ],
     );
@@ -91,7 +135,14 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(text, style: Theme.of(context).textTheme.labelLarge);
+    return Text(
+      text,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: AppColor.textSecondary,
+      ),
+    );
   }
 }
 
@@ -132,13 +183,19 @@ class _DeviceNameFieldState extends State<_DeviceNameField> {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsController>().strings;
-    return TextField(
-      controller: _ctrl,
-      decoration: InputDecoration(
-        labelText: s.deviceName,
-        hintText: s.deviceNameHint,
-      ),
-      onChanged: (v) => context.read<SettingsController>().deviceName = v,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(s.deviceName, style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: Dimens.sm),
+        TextField(
+          controller: _ctrl,
+          decoration: InputDecoration(
+            hintText: s.deviceNameHint,
+          ),
+          onChanged: (v) => context.read<SettingsController>().deviceName = v,
+        ),
+      ],
     );
   }
 }
@@ -177,83 +234,82 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(Dimens.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    s.diagnostics,
-                    style: Theme.of(context).textTheme.labelLarge,
+    return HbCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  s.diagnostics,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              IconButton(
+                onPressed: _refresh,
+                tooltip: s.diagnosticsRefresh,
+                icon: const Icon(Icons.refresh, size: 16),
+              ),
+            ],
+          ),
+          Text(
+            s.diagnosticsHint,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: AppColor.textTertiary,
+            ),
+          ),
+          const SizedBox(height: Dimens.sm),
+          FutureBuilder<String>(
+            future: _future,
+            builder: (context, snap) {
+              if (!snap.hasData) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: Dimens.md),
+                  child: Center(
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   ),
-                ),
-                IconButton(
-                  onPressed: _refresh,
-                  tooltip: s.diagnosticsRefresh,
-                  icon: const Icon(Icons.refresh, size: 20),
-                ),
-              ],
-            ),
-            Text(
-              s.diagnosticsHint,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            const SizedBox(height: Dimens.sm),
-            FutureBuilder<String>(
-              future: _future,
-              builder: (context, snap) {
-                if (!snap.hasData) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: Dimens.md),
-                    child: Center(
-                      child: SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                  );
-                }
-                final text = snap.data!;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(Dimens.sm),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: SelectableText(
-                        text,
-                        // 诊断文本列对齐依赖等宽字体。
-                        style: AppTheme.monoTextStyle.copyWith(
-                          fontSize: 11,
-                          height: 1.35,
-                        ),
-                      ),
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () => _copy(text),
-                        icon: const Icon(Icons.copy_all_outlined, size: 18),
-                        label: Text(s.diagnosticsCopy),
-                      ),
-                    ),
-                  ],
                 );
-              },
-            ),
-          ],
-        ),
+              }
+              final text = snap.data!;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(Dimens.sm),
+                    decoration: BoxDecoration(
+                      // 诊断框与日志块同款：背景色底 + radius 6 + 1px 描边。
+                      color: AppColor.background,
+                      borderRadius: BorderRadius.circular(Dimens.radiusMd),
+                      border: Border.all(color: AppColor.border),
+                    ),
+                    child: SelectableText(
+                      text,
+                      // 诊断文本列对齐依赖等宽字体。
+                      style: AppTheme.monoTextStyle.copyWith(
+                        fontSize: 11,
+                        height: 1.45,
+                        color: AppColor.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => _copy(text),
+                      icon: const Icon(Icons.copy_all_outlined, size: 16),
+                      label: Text(s.diagnosticsCopy),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
       ),
     );
   }
