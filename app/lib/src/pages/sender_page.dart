@@ -65,6 +65,32 @@ class _SenderPageState extends State<SenderPage> {
   List<String> _audioDevices = const [];
   bool _audioDevicesLoaded = false;
 
+  /// 最近一帧发送快照是否处于运行态（切换设备只在运行中有意义）。
+  bool _senderRunning = false;
+
+  /// 正在重开采集设备：切换期间禁用下拉框，防止连点重复重开。
+  bool _switchingDevice = false;
+
+  /// 采集设备变更：先落持久化，运行中再让会话热切换（发送链路不重建）。
+  /// 失败时回滚选择并提示，避免"选了但没生效"。
+  Future<void> _onCaptureDeviceChanged(String? device) async {
+    final bridge = context.read<HarmonicBusBridge>();
+    final s = _settings.strings;
+    final previous = _settings.captureDevice;
+    _settings.setCaptureDevice(device);
+    if (!_senderRunning) return; // 未运行：下次启动生效即可
+    setState(() => _switchingDevice = true);
+    try {
+      await bridge.switchCaptureDevice(device);
+    } on Object catch (error) {
+      if (!mounted) return;
+      _settings.setCaptureDevice(previous);
+      showBridgeError(context, s, error, receiver: false, stopping: false);
+    } finally {
+      if (mounted) setState(() => _switchingDevice = false);
+    }
+  }
+
   /// 当前发现列表（全量快照）。
   List<DiscoveredHost> _hosts = const [];
 
@@ -319,6 +345,8 @@ class _SenderPageState extends State<SenderPage> {
         builder: (context, snap) {
           final ss = snap.data!;
           final running = ss.running;
+          // 供设备切换判断运行态（builder 里不能直接 setState）。
+          _senderRunning = running;
           // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
           final canPress = !_busy && (running || _chosenHost != null);
           return ListView(
@@ -431,8 +459,11 @@ class _SenderPageState extends State<SenderPage> {
                                   defaultLabel: s.defaultDevice,
                                   devices: _audioDevices,
                                   value: settings.captureDevice,
-                                  enabled: !running && _audioDevicesLoaded,
-                                  onChanged: settings.setCaptureDevice,
+                                  // 运行中也可切换：只重开采集 worker，发送
+                                  // 线程与网络会话继续跑。
+                                  enabled:
+                                      _audioDevicesLoaded && !_switchingDevice,
+                                  onChanged: _onCaptureDeviceChanged,
                                 ),
                               ),
                           ],

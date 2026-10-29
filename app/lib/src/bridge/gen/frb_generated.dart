@@ -76,7 +76,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1143675352;
+  int get rustContentHash => -580413053;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -150,6 +150,11 @@ abstract class RustLibApi extends BaseApi {
     required ReceiverSession that,
   });
 
+  Future<void> crateApiReceiverReceiverSessionSwitchOutputDevice({
+    required ReceiverSession that,
+    String? device,
+  });
+
   Future<ReceiverSnapshot> crateApiTypesReceiverSnapshotDefault();
 
   Stream<SenderSnapshot> crateApiSenderSenderSessionSnapshotStream({
@@ -165,6 +170,11 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiSenderSenderSessionStop({required SenderSession that});
+
+  Future<void> crateApiSenderSenderSessionSwitchCaptureDevice({
+    required SenderSession that,
+    String? device,
+  });
 
   Future<SenderSnapshot> crateApiTypesSenderSnapshotDefault();
 
@@ -672,6 +682,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiReceiverReceiverSessionSwitchOutputDevice({
+    required ReceiverSession that,
+    String? device,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_receiver_session(that, serializer);
+          sse_encode_opt_String(device, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiReceiverReceiverSessionSwitchOutputDeviceConstMeta,
+        argValues: [that, device],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiReceiverReceiverSessionSwitchOutputDeviceConstMeta =>
+      const TaskConstMeta(
+        debugName: "receiver_session_switch_output_device",
+        argNames: ["that", "device"],
+      );
+
+  @override
   Future<ReceiverSnapshot> crateApiTypesReceiverSnapshotDefault() {
     return handler.executeNormal(
       NormalTask(
@@ -680,7 +726,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -713,7 +759,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 16,
+              funcId: 17,
               port: port_,
             );
           },
@@ -756,7 +802,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -787,7 +833,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -806,6 +852,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "sender_session_stop", argNames: ["that"]);
 
   @override
+  Future<void> crateApiSenderSenderSessionSwitchCaptureDevice({
+    required SenderSession that,
+    String? device,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_sender_session(that, serializer);
+          sse_encode_opt_String(device, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSenderSenderSessionSwitchCaptureDeviceConstMeta,
+        argValues: [that, device],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSenderSenderSessionSwitchCaptureDeviceConstMeta =>
+      const TaskConstMeta(
+        debugName: "sender_session_switch_capture_device",
+        argNames: ["that", "device"],
+      );
+
+  @override
   Future<SenderSnapshot> crateApiTypesSenderSnapshotDefault() {
     return handler.executeNormal(
       NormalTask(
@@ -814,7 +895,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -839,7 +920,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_f_32(jitterMs, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,

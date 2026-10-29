@@ -108,6 +108,18 @@ impl ReceiverSession {
         Ok(Self(RustAutoOpaque::new(core)))
     }
 
+    /// Switch the playback endpoint while the session keeps running.
+    ///
+    /// Only the platform playback worker is replaced: sources, jitter
+    /// buffers, RTT and the whole TCP/UDP session are preserved (a brief
+    /// silence of a few tens of ms while the device reopens is expected).
+    /// `None`/blank selects the system default device. If the new device
+    /// cannot be opened, the previous endpoint is restored and the error is
+    /// returned to the caller.
+    pub fn switch_output_device(&self, device: Option<String>) -> Result<()> {
+        self.0.blocking_read().switch_output_device(device)
+    }
+
     /// Kick every live source (bye), flush, and tear down. Idempotent.
     pub fn stop(&self) -> Result<()> {
         self.0.blocking_read().stop();

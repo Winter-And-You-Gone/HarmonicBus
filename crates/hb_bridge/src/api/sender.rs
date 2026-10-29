@@ -70,6 +70,18 @@ impl SenderSession {
         Ok(Self(RustAutoOpaque::new(core)))
     }
 
+    /// Switch the loopback capture endpoint while streaming continues.
+    ///
+    /// Only the platform capture worker is replaced: the sender thread, the
+    /// engine, keepalive/reconnect and the UDP session are untouched.
+    /// `None`/blank selects the default render device. A device that cannot
+    /// be opened restores the previous endpoint and returns the error.
+    /// Windows only — Android/HarmonyOS get their PCM from the platform host,
+    /// so they report an error instead of silently ignoring the request.
+    pub fn switch_capture_device(&self, device: Option<String>) -> Result<()> {
+        self.0.blocking_read().switch_capture_device(device)
+    }
+
     /// Send bye (flushed) and tear down workers. Idempotent.
     pub fn stop(&self) -> Result<()> {
         self.0.blocking_read().stop();

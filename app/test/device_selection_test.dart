@@ -318,7 +318,7 @@ void main() {
       Platform.isWindows ? '耳机 (USB)' : isNull,
     );
 
-    // 运行中下拉框不可用（会话构造期已打开输出设备）。
+    // 运行中仍可切换（2026-10-29）：只重开播放 worker，会话与引擎不动。
     if (Platform.isWindows) {
       final field = tester.widget<DropdownButtonFormField<String?>>(
         find.descendant(
@@ -326,14 +326,21 @@ void main() {
           matching: find.byType(DropdownButtonFormField<String?>),
         ),
       );
-      expect(field.onChanged, isNull);
+      expect(field.onChanged, isNotNull, reason: '运行中应允许切换播放设备');
+      // 切换时必须真的调用运行中切换接口，而不只是改设置。
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('默认设备').last);
+      await tester.pumpAndSettle();
+      expect(bridge.lastSwitchedOutputDevice, isNull, reason: '默认设备应传 null');
+      expect(settings.outputDevice, isNull);
     }
 
     await tester.tap(find.text('停止接收'));
     await tester.pump();
   });
 
-  testWidgets('采集端运行中禁用设备名与采集设备选择', (tester) async {
+  testWidgets('采集端：设备名运行中禁用，采集设备运行中可切换', (tester) async {
     final bridge = _DeviceBridge();
     addTearDown(bridge.dispose);
     final settings = SettingsController(bridge: bridge);
@@ -355,14 +362,26 @@ void main() {
       tester.widget<TextField>(find.byKey(deviceNameFieldKey)).enabled,
       isFalse,
     );
+    expect(
+      tester.widget<TextField>(find.byKey(deviceNameFieldKey)).enabled,
+      isFalse,
+      reason: '设备名在握手时已发出，运行中改名无意义，保持禁用',
+    );
     if (Platform.isWindows) {
+      // 采集设备可以运行中切换（2026-10-29）：只重开采集 worker。
       final field = tester.widget<DropdownButtonFormField<String?>>(
         find.descendant(
           of: find.byKey(captureDeviceFieldKey),
           matching: find.byType(DropdownButtonFormField<String?>),
         ),
       );
-      expect(field.onChanged, isNull);
+      expect(field.onChanged, isNotNull, reason: '运行中应允许切换采集设备');
+      await tester.tap(find.byType(DropdownButtonFormField<String?>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('耳机 (USB)').last);
+      await tester.pumpAndSettle();
+      expect(bridge.lastSwitchedCaptureDevice, '耳机 (USB)');
+      expect(settings.captureDevice, '耳机 (USB)');
     }
 
     await tester.tap(find.text('停止发送'));

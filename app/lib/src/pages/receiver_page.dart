@@ -136,6 +136,32 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
   List<String> _audioDevices = const [];
   bool _audioDevicesLoaded = false;
 
+  /// 正在重开播放设备：切换期间禁用下拉框，防止连点造成重复重开。
+  bool _switchingDevice = false;
+
+  /// 播放设备变更：先落持久化，运行中再让会话热切换（引擎不重建）。
+  /// 切换失败时回滚选择并提示——不能留下"选了但没生效"的错觉。
+  Future<void> _onOutputDeviceChanged(String? device) async {
+    final bridge = context.read<HarmonicBusBridge>();
+    final s = _settings.strings;
+    final previous = _settings.outputDevice;
+    _settings.setOutputDevice(device);
+    if (!_widgetRuns) return; // 未运行：下次启动生效即可
+    setState(() => _switchingDevice = true);
+    try {
+      await bridge.switchOutputDevice(device);
+    } on Object catch (error) {
+      if (!mounted) return;
+      _settings.setOutputDevice(previous);
+      showBridgeError(context, s, error, receiver: true, stopping: false);
+    } finally {
+      if (mounted) setState(() => _switchingDevice = false);
+    }
+  }
+
+  /// 会话当前是否在运行（切换设备只在运行中有意义）。
+  bool get _widgetRuns => widget.snapshot.running;
+
   @override
   void initState() {
     super.initState();
@@ -358,7 +384,8 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                   onChanged: settings.setGroupPassword,
                 ),
               ),
-              // 播放设备在会话构造期打开，运行中改不了；非 Windows 无枚举入口。
+              // 播放设备可在运行中切换：只重开播放 worker，会话/引擎不动。
+              // 非 Windows 无枚举入口（系统输出由平台决定）。
               if (Platform.isWindows)
                 SizedBox(
                   width: 200,
@@ -367,9 +394,9 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                     label: s.outputDevice,
                     defaultLabel: s.defaultDevice,
                     devices: _audioDevices,
-                    value: settings.outputDevice,
-                    enabled: !running && _audioDevicesLoaded,
-                    onChanged: settings.setOutputDevice,
+                    value: _settings.outputDevice,
+                    enabled: _audioDevicesLoaded && !_switchingDevice,
+                    onChanged: _onOutputDeviceChanged,
                   ),
                 ),
             ],

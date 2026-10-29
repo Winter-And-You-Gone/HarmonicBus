@@ -204,6 +204,26 @@ class MockBridge implements HarmonicBusBridge {
   @override
   Future<List<String>> listAudioDevices() async => audioDevices;
 
+  /// 最近一次运行中切换设备的选择（测试断言用；null = 默认设备）。
+  String? lastSwitchedOutputDevice;
+  String? lastSwitchedCaptureDevice;
+
+  @override
+  Future<void> switchOutputDevice(String? device) async {
+    if (!_receiverRunning) {
+      throw StateError('接收端未运行，无法切换播放设备');
+    }
+    lastSwitchedOutputDevice = device;
+  }
+
+  @override
+  Future<void> switchCaptureDevice(String? device) async {
+    if (!_senderRunning) {
+      throw StateError('采集端未运行，无法切换采集设备');
+    }
+    lastSwitchedCaptureDevice = device;
+  }
+
   @override
   Future<String> diagnostics() async => const String.fromEnvironment(
     'HB_MOCK_DIAGNOSTICS',

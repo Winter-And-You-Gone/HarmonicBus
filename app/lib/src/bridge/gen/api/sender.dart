@@ -56,6 +56,20 @@ class SenderSession {
   Future<void> stop() =>
       RustLib.instance.api.crateApiSenderSenderSessionStop(that: this);
 
+  /// Switch the loopback capture endpoint while streaming continues.
+  ///
+  /// Only the platform capture worker is replaced: the sender thread, the
+  /// engine, keepalive/reconnect and the UDP session are untouched.
+  /// `None`/blank selects the default render device. A device that cannot
+  /// be opened restores the previous endpoint and returns the error.
+  /// Windows only — Android/HarmonyOS get their PCM from the platform host,
+  /// so they report an error instead of silently ignoring the request.
+  Future<void> switchCaptureDevice({String? device}) =>
+      RustLib.instance.api.crateApiSenderSenderSessionSwitchCaptureDevice(
+        that: this,
+        device: device,
+      );
+
   @override
   int get hashCode => field0.hashCode;
 

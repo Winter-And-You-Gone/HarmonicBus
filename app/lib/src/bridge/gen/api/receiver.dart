@@ -96,6 +96,20 @@ class ReceiverSession {
   Future<void> stop() =>
       RustLib.instance.api.crateApiReceiverReceiverSessionStop(that: this);
 
+  /// Switch the playback endpoint while the session keeps running.
+  ///
+  /// Only the platform playback worker is replaced: sources, jitter
+  /// buffers, RTT and the whole TCP/UDP session are preserved (a brief
+  /// silence of a few tens of ms while the device reopens is expected).
+  /// `None`/blank selects the system default device. If the new device
+  /// cannot be opened, the previous endpoint is restored and the error is
+  /// returned to the caller.
+  Future<void> switchOutputDevice({String? device}) =>
+      RustLib.instance.api.crateApiReceiverReceiverSessionSwitchOutputDevice(
+        that: this,
+        device: device,
+      );
+
   @override
   int get hashCode => field0.hashCode;
 

@@ -254,6 +254,19 @@ abstract class HarmonicBusBridge {
   /// 不抛错）。运行页的设备下拉框在此基础上自行补一项「默认设备」。
   Future<List<String>> listAudioDevices();
 
+  /// **运行中**切换接收端播放设备（null = 默认设备）。
+  ///
+  /// 引擎、抖动缓冲、各源与整个收发会话都不重建，只是播放端重开设备
+  /// （会有几十毫秒静音）。设备打不开时恢复原设备并抛错，不会让会话哑掉。
+  /// 会话未运行时抛错。
+  Future<void> switchOutputDevice(String? device);
+
+  /// **运行中**切换采集端采集设备（null = 默认设备）。
+  ///
+  /// 发送线程、引擎、保活/重连与 UDP 会话都不重建，只是采集端重开设备。
+  /// 设备打不开时恢复原设备并抛错。非 Windows（PCM 由平台供源）抛错。
+  Future<void> switchCaptureDevice(String? device);
+
   Future<void> stopSender();
 
   Stream<ReceiverSnapshot> get receiverSnapshotStream;

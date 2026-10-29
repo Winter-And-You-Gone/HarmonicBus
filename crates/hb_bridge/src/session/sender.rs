@@ -71,10 +71,51 @@ struct TxRunning {
     capture: Option<CaptureHandle>,
     monitor_thread: JoinHandle<()>,
     sender_thread: JoinHandle<()>,
+    /// Producer parking slot; `None` for device-less sessions.
+    capture_park: Option<CapturePark>,
 }
 
 /// Sender session. All methods are `&self` and thread-safe; `Drop` runs the
 /// full stop path.
+/// Owns the capture-side ring producer inside the capture callback and hands
+/// it back to the parking slot when the callback is dropped (i.e. when the
+/// capture worker stops). Parallel to the receiver's `ParkedRt`: a live
+/// capture-device switch drops the old worker, gets the producer back, and
+/// feeds the new worker with it — the sender thread, its SPSC consumer, the
+/// engine and the UDP session are never rebuilt.
+///
+/// The RT path only does an `Option::as_mut`, so no lock is added to the
+/// audio callback (docs/ffi.md RT rules).
+#[cfg_attr(any(target_os = "android", target_env = "ohos"), allow(dead_code))]
+struct ParkedCaptureTx {
+    tx: Option<PcmRingTx>,
+    park: Option<Arc<Mutex<Option<PcmRingTx>>>>,
+}
+
+#[cfg_attr(any(target_os = "android", target_env = "ohos"), allow(dead_code))]
+impl ParkedCaptureTx {
+    fn push(&mut self, pcm: &[f32], ts_ns: u64) {
+        if let Some(tx) = self.tx.as_mut() {
+            let _ = tx.push(pcm, ts_ns);
+        }
+    }
+}
+
+#[cfg_attr(any(target_os = "android", target_env = "ohos"), allow(dead_code))]
+impl Drop for ParkedCaptureTx {
+    fn drop(&mut self) {
+        if let (Some(tx), Some(park)) = (self.tx.take(), self.park.take())
+            && let Ok(mut slot) = park.lock()
+        {
+            *slot = Some(tx);
+        }
+    }
+}
+
+/// Parked capture-side ring producer between capture workers (see
+/// [`ParkedCaptureTx`]). `None` in [`CaptureMode::None`] (tests / JNI feed).
+type CapturePark = Arc<Mutex<Option<PcmRingTx>>>;
+
 pub(crate) struct SenderCore {
     stop: Arc<AtomicBool>,
     shared: Arc<TxShared>,
@@ -86,6 +127,12 @@ pub(crate) struct SenderCore {
     /// handle of their own.
     feed: Arc<Mutex<Option<PcmRingTx>>>,
     inner: Mutex<Option<TxRunning>>,
+    /// Capture endpoint currently in use (`None` = default device), kept for
+    /// rollback when a switch fails. The producer parking slot lives in
+    /// [`TxRunning`] (`None` there = device-less session, not switchable).
+    /// Unread on platforms whose capture is supplied by the platform host.
+    #[cfg_attr(any(target_os = "android", target_env = "ohos"), allow(dead_code))]
+    capture_device: Mutex<Option<String>>,
 }
 
 impl SenderCore {
@@ -124,6 +171,11 @@ impl SenderCore {
             peer: opts.peer_ctrl,
             feed: Arc::new(Mutex::new(feed)),
             inner: Mutex::new(Some(running)),
+            capture_device: Mutex::new(match &opts.capture {
+                #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+                CaptureMode::Device { device } => device.clone(),
+                _ => None,
+            }),
         })
     }
 
@@ -141,18 +193,15 @@ impl SenderCore {
         // One match consumes the ring producer exactly once: Device mode
         // hands it to the capture callback (RT-safe path, no locks), None
         // mode parks it behind the feed mutex for non-RT injection.
-        let (feed, capture) = match &opts.capture {
-            CaptureMode::None => (Some(ring_tx), None),
+        let (feed, capture, capture_park) = match &opts.capture {
+            CaptureMode::None => (Some(ring_tx), None, None),
             #[cfg(not(any(target_os = "android", target_env = "ohos")))]
             CaptureMode::Device { device } => {
-                let mut tx = ring_tx;
-                let capture =
-                    hb_audio_win::start_loopback_capture(device.as_deref(), move |pcm, ts| {
-                        let _ = tx.push(pcm, ts);
-                    })
+                let park: CapturePark = Arc::new(Mutex::new(Some(ring_tx)));
+                let capture = open_capture(device, Some(Arc::clone(&park)))
                     .map_err(anyhow::Error::from)
                     .context("start loopback capture")?;
-                (None, Some(capture))
+                (None, Some(capture), Some(park))
             }
         };
 
@@ -313,10 +362,77 @@ impl SenderCore {
                 capture,
                 monitor_thread,
                 sender_thread,
+                capture_park,
             },
         ))
     }
 
+    /// Switch the loopback capture endpoint **while streaming continues**
+    /// (2026-10-29). Only the platform capture worker is replaced: the sender
+    /// thread, the SPSC ring consumer, the engine (sequence space),
+    /// keepalive and reconnect keep running.
+    ///
+    /// `None`/blank selects the default render device. A device that cannot
+    /// be opened returns an error **and restores the previous endpoint**, so a
+    /// bad pick never leaves the session silent.
+    ///
+    /// Android/HarmonyOS and device-less sessions have no switchable capture
+    /// device (the platform/JNI host supplies PCM) and return an error.
+    pub(crate) fn switch_capture_device(&self, device: Option<String>) -> anyhow::Result<()> {
+        let device = device.filter(|d| !d.trim().is_empty());
+        let mut guard = self.inner.lock().unwrap();
+        let Some(running) = guard.as_mut() else {
+            return Err(anyhow::anyhow!("sender is not running"));
+        };
+        let Some(park) = running.capture_park.clone() else {
+            return Err(anyhow::anyhow!(
+                "capture device is supplied by the platform and cannot be switched"
+            ));
+        };
+        #[cfg(any(target_os = "android", target_env = "ohos"))]
+        {
+            let _ = (&park, &device);
+            Err(anyhow::anyhow!(
+                "capture device is supplied by the platform and cannot be switched"
+            ))
+        }
+        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+        {
+            // Stop the old worker; its callback drop returns the producer.
+            drop(running.capture.take());
+
+            let opened = {
+                let mut slot = park.lock().unwrap();
+                slot.take()
+                    .map(|tx| (tx, ()))
+                    .ok_or(hb_audio_win::AudioError::Backend(
+                        "capture producer unavailable; session stopped".to_owned(),
+                    ))
+                    .and_then(|(_, ())| open_capture(&device, Some(Arc::clone(&park))))
+            };
+            match opened {
+                Ok(handle) => {
+                    running.capture = Some(handle);
+                    *self.capture_device.lock().unwrap() = device;
+                    Ok(())
+                }
+                Err(e) => {
+                    let previous = self.capture_device.lock().unwrap().clone();
+                    let restore = open_capture(&previous, Some(Arc::clone(&park))).ok();
+                    let context = anyhow::Error::from(e);
+                    match restore {
+                        Some(handle) => {
+                            running.capture = Some(handle);
+                            Err(context
+                                .context("switching capture device failed; previous restored"))
+                        }
+                        None => Err(context
+                            .context("switching capture device failed and restore also failed")),
+                    }
+                }
+            }
+        }
+    }
     /// Snapshot state handle for FRB stream pushers.
     pub(crate) fn shared(&self) -> Arc<TxShared> {
         Arc::clone(&self.shared)
@@ -420,4 +536,30 @@ fn raise_sender_thread_priority() {
         let tid = libc::gettid();
         let _ = libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, -16);
     }
+}
+
+/// Start a loopback capture worker feeding `park`'s ring producer.
+///
+/// The callback owns a [`ParkedCaptureTx`], so dropping the worker (device
+/// switch or teardown) returns the producer to the slot instead of losing it.
+#[cfg(not(any(target_os = "android", target_env = "ohos")))]
+fn open_capture(
+    device: &Option<String>,
+    park: Option<CapturePark>,
+) -> Result<CaptureHandle, hb_audio_win::AudioError> {
+    let tx = {
+        let mut slot = park
+            .as_ref()
+            .expect("device capture always has a parking slot")
+            .lock()
+            .expect("capture park mutex");
+        slot.take()
+    };
+    let Some(tx) = tx else {
+        return Err(hb_audio_win::AudioError::Backend(
+            "capture producer missing".to_owned(),
+        ));
+    };
+    let mut holder = ParkedCaptureTx { tx: Some(tx), park };
+    hb_audio_win::start_loopback_capture(device.as_deref(), move |pcm, ts| holder.push(pcm, ts))
 }

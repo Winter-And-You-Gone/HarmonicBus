@@ -336,6 +336,31 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   @override
+  Future<void> switchOutputDevice(String? device) async {
+    final session = _receiver;
+    if (session == null) {
+      throw StateError('接收端未运行，无法切换播放设备');
+    }
+    await session.switchOutputDevice(device: _blankToNull(device));
+  }
+
+  @override
+  Future<void> switchCaptureDevice(String? device) async {
+    final session = _sender;
+    if (session == null) {
+      throw StateError('采集端未运行，无法切换采集设备');
+    }
+    await session.switchCaptureDevice(device: _blankToNull(device));
+  }
+
+  /// 空串与 null 等价（都表示「默认设备」）。
+  static String? _blankToNull(String? value) {
+    if (value == null) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  @override
   Future<void> setSourceGain(int streamId, double gainDb) async {
     await _receiver?.setSourceGain(
       streamId: streamId,

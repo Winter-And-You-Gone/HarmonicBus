@@ -241,3 +241,47 @@ fn rx_shared_dbg(shared: &RxShared) -> String {
         *shared.sources.lock().unwrap()
     )
 }
+
+/// 运行中切换设备（2026-10-29）：无设备会话（`CaptureMode::None`，安卓 JNI
+/// 供源与测试用的路径）必须明确报错而不是静默忽略；这是"能不能切"的契约
+/// 边界，UI 依赖这个错误来决定是否提示用户。
+#[test]
+fn capture_device_switch_is_rejected_without_device_capture() {
+    let rx = ReceiverCore::start(ReceiverOptions {
+        name: "rx-switch".into(),
+        jitter_target_ms: JITTER_MS,
+        group: String::new(),
+        password: String::new(),
+        ctrl_bind: loopback(0),
+        audio_bind: loopback(0),
+        advertise: false,
+        output_device: None,
+        playback: PlaybackMode::Synthetic {
+            period: Duration::from_millis(10),
+            frames: 480,
+        },
+    })
+    .expect("receiver session starts");
+    let tx = SenderCore::start(SenderOptions {
+        peer_ctrl: rx.ctrl_addr(),
+        name: "tx-switch".into(),
+        group: String::new(),
+        password: String::new(),
+        capture: CaptureMode::None,
+    })
+    .expect("sender session starts");
+
+    // 无设备采集：切采集设备必须报错（平台供源，改不了）。
+    assert!(
+        tx.switch_capture_device(Some("Speakers".into())).is_err(),
+        "device-less sender must reject capture-device switches"
+    );
+    // Synthetic 播放：同样没有可切换的设备。
+    assert!(
+        rx.switch_output_device(Some("Speakers".into())).is_err(),
+        "synthetic playback must reject output-device switches"
+    );
+
+    tx.stop();
+    rx.stop();
+}

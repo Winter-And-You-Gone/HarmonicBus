@@ -122,6 +122,9 @@ struct Running {
     /// Device-mode playback worker; dropped first on teardown (host order:
     /// stop mixing before tearing the network down).
     output: Option<PlatformOutputHandle>,
+    /// Endpoint the current `output` plays through (`None` = default device);
+    /// kept so a failed switch can fall back to the device that worked.
+    output_device: Option<String>,
     audio: Arc<AudioSocket>,
     server: Arc<ControlServer>,
     udp_thread: JoinHandle<()>,
@@ -145,6 +148,11 @@ pub(crate) struct ReceiverCore {
     shared: Arc<RxShared>,
     cmd_tx: mpsc::Sender<CtrlCmd>,
     inner: Mutex<Option<Running>>,
+    /// Parking slot for `ReceiverRt` while no playback worker holds it.
+    /// A device switch drops the old worker (its callback hands the rt back
+    /// here on drop) and opens the new one from the same slot — the engine,
+    /// its jitter buffers and the network session are never rebuilt.
+    rt_slot: Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>,
 }
 
 impl ReceiverCore {
@@ -220,8 +228,10 @@ impl ReceiverCore {
         let filter = Arc::new(StreamFilter::new());
 
         // Playback driver. On failure: nothing has been spawned yet except
-        // the server/mDNS, so a mini-cleanup suffices.
-        let playback = start_playback(&opts, &stop, rt);
+        // the server/mDNS, so a mini-cleanup suffices. The rt handle goes
+        // through a parking slot so a later device switch can reuse it.
+        let rt_slot = Arc::new(Mutex::new(Some(rt)));
+        let playback = start_playback(&opts, &stop, &rt_slot);
         let (output, pull_thread) = match playback {
             Ok(v) => v,
             Err(e) => {
@@ -416,6 +426,7 @@ impl ReceiverCore {
             cmd_tx,
             inner: Mutex::new(Some(Running {
                 output,
+                output_device: opts.output_device.clone(),
                 audio,
                 server,
                 udp_thread,
@@ -424,7 +435,63 @@ impl ReceiverCore {
                 _mdns: mdns,
                 _bcast: bcast,
             })),
+            rt_slot,
         })
+    }
+
+    /// Switch the playback endpoint **while the session keeps running**
+    /// (2026-10-29). The engine, its jitter buffers, the TCP/UDP session and
+    /// the mDNS advertisement are untouched: only the platform playback
+    /// worker is replaced. Dropping the old worker stops it and its callback
+    /// hands `ReceiverRt` back through the parking slot, so the new worker
+    /// picks up the very same mixer state (no reset, no re-buffer).
+    ///
+    /// `None`/blank selects the system default device. A device that cannot
+    /// be opened returns an error **and keeps the previous endpoint playing**
+    /// — a bad pick must not silence a running session.
+    pub(crate) fn switch_output_device(&self, device: Option<String>) -> anyhow::Result<()> {
+        let device = device.filter(|d| !d.trim().is_empty());
+        let mut guard = self.inner.lock().unwrap();
+        let Some(running) = guard.as_mut() else {
+            return Err(anyhow::anyhow!("receiver is not running"));
+        };
+        if running.output.is_none() {
+            // Synthetic/testing playback: nothing to switch.
+            return Err(anyhow::anyhow!("playback device is not selectable here"));
+        }
+        // Stop the current worker first; its drop returns rt to the slot.
+        let old = running.output.take();
+        drop(old);
+        let opened = {
+            let mut slot = self.rt_slot.lock().unwrap();
+            let Some(rt) = slot.take() else {
+                return Err(anyhow::anyhow!("mixer handle unavailable; session stopped"));
+            };
+            open_playback(&device, rt, Some(Arc::clone(&self.rt_slot)))
+        };
+        match opened {
+            Ok(handle) => {
+                running.output = Some(handle);
+                running.output_device = device;
+                Ok(())
+            }
+            Err(e) => {
+                // Roll back to the endpoint that was working before.
+                let previous = running.output_device.clone();
+                let restored = {
+                    let mut slot = self.rt_slot.lock().unwrap();
+                    slot.take()
+                        .map(|rt| open_playback(&previous, rt, Some(Arc::clone(&self.rt_slot))))
+                };
+                match restored {
+                    Some(Ok(handle)) => {
+                        running.output = Some(handle);
+                        Err(e.context("switching output device failed; previous device restored"))
+                    }
+                    _ => Err(e.context("switching output device failed and restore also failed")),
+                }
+            }
+        }
     }
 
     /// TCP control address (resolved port for ephemeral binds).
@@ -549,38 +616,37 @@ pub(crate) fn diagnostics_line() -> String {
     }
 }
 
-/// Build the `mix_into` driver. `rt` is moved into whichever closure runs on
-/// the pull thread (Send per docs/ffi.md split-engine contract).
+/// Build the `mix_into` driver. `rt` is taken from the parking slot and moved
+/// into the playback closure (Send per docs/ffi.md split-engine contract); the
+/// closure hands it back to the slot when the worker stops, so a later device
+/// switch can re-open with the same mixer state.
 fn start_playback(
     opts: &ReceiverOptions,
     stop: &Arc<AtomicBool>,
-    mut rt: hb_core::engine::ReceiverRt,
+    rt_slot: &Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>,
 ) -> anyhow::Result<(Option<PlatformOutputHandle>, Option<JoinHandle<()>>)> {
     match opts.playback {
         PlaybackMode::Device => {
-            // Same pull contract on both platforms: the backend pre-zeroes
-            // each period and `mix_into` fills it on the RT callback thread.
-            #[cfg(target_os = "android")]
-            let opened = hb_audio_android::open_default_output(move |out| rt.mix_into(out));
-            #[cfg(target_env = "ohos")]
-            let opened = hb_audio_ohos::open_default_output(move |out| rt.mix_into(out));
-            #[cfg(not(any(target_os = "android", target_env = "ohos")))]
-            let opened = match opts.output_device.as_deref() {
-                // Named endpoint: an unknown/unplugged name is a hard error,
-                // never a silent fallback (the user picked that device).
-                Some(name) => hb_audio_win::open_named_output(name, move |out| rt.mix_into(out)),
-                None => hb_audio_win::open_default_output(move |out| rt.mix_into(out)),
-            };
-            let output = opened
-                .map_err(anyhow::Error::from)
+            let rt = rt_slot
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("mixer handle missing"))?;
+            let output = open_playback(&opts.output_device, rt, Some(Arc::clone(rt_slot)))
                 .context("open output device")?;
             Ok((Some(output), None))
         }
         PlaybackMode::Synthetic { period, frames } => {
             let stop = Arc::clone(stop);
+            let rt = rt_slot
+                .lock()
+                .unwrap()
+                .take()
+                .ok_or_else(|| anyhow::anyhow!("mixer handle missing"))?;
             let pull = std::thread::Builder::new()
                 .name("hb-bridge-rx-pull".into())
                 .spawn(move || {
+                    let mut rt = rt;
                     let mut out = vec![0.0f32; frames * 2];
                     loop {
                         if stop.load(Ordering::SeqCst) {
@@ -595,4 +661,74 @@ fn start_playback(
             Ok((None, Some(pull)))
         }
     }
+}
+
+/// Owns `ReceiverRt` inside the playback closure and hands it back to the
+/// parking slot when the closure is dropped (i.e. when the worker stops).
+///
+/// This is what makes a live device switch possible: dropping the old output
+/// handle joins its thread, the closure drops, and `Drop` returns the mixer
+/// handle — with all its jitter-buffer state — to the slot the new worker
+/// then takes it from. The RT path itself only does an `Option::as_mut`, so
+/// no lock is introduced on the audio callback (docs/ffi.md RT rules).
+struct ParkedRt {
+    rt: Option<hb_core::engine::ReceiverRt>,
+    park: Option<Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>>,
+}
+
+impl ParkedRt {
+    fn new(
+        rt: hb_core::engine::ReceiverRt,
+        park: Option<Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>>,
+    ) -> Self {
+        Self { rt: Some(rt), park }
+    }
+
+    fn mix(&mut self, out: &mut [f32]) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.mix_into(out);
+        } else {
+            out.fill(0.0);
+        }
+    }
+}
+
+impl Drop for ParkedRt {
+    fn drop(&mut self) {
+        if let (Some(rt), Some(park)) = (self.rt.take(), self.park.take())
+            && let Ok(mut slot) = park.lock()
+        {
+            *slot = Some(rt);
+        }
+    }
+}
+
+/// Open the platform playback worker for `device` and hand it `rt`.
+///
+/// On platforms without device selection the argument is ignored (the system
+/// output is the only target there).
+fn open_playback(
+    device: &Option<String>,
+    rt: hb_core::engine::ReceiverRt,
+    park: Option<Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>>,
+) -> anyhow::Result<PlatformOutputHandle> {
+    let mut holder = ParkedRt::new(rt, park);
+    #[cfg(target_os = "android")]
+    let opened = {
+        let _ = device;
+        hb_audio_android::open_default_output(move |out| holder.mix(out))
+    };
+    #[cfg(target_env = "ohos")]
+    let opened = {
+        let _ = device;
+        hb_audio_ohos::open_default_output(move |out| holder.mix(out))
+    };
+    #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+    let opened = match device.as_deref() {
+        // Named endpoint: unknown/unplugged is a hard error, never a silent
+        // fallback (the user picked that device).
+        Some(name) => hb_audio_win::open_named_output(name, move |out| holder.mix(out)),
+        None => hb_audio_win::open_default_output(move |out| holder.mix(out)),
+    };
+    opened.map_err(anyhow::Error::from)
 }
