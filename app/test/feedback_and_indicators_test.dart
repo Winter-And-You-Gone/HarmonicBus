@@ -9,6 +9,7 @@ import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/pages/receiver_page.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
+import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,7 +34,7 @@ void main() {
       ),
     );
     await pumpApp(tester, bridge);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('启动接收'));
@@ -63,7 +64,7 @@ void main() {
       ),
     );
     await pumpApp(tester, bridge);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('启动接收'));
     await tester.pumpAndSettle();
@@ -83,7 +84,7 @@ void main() {
       senderStartError: Exception('peer address bad-host did not resolve'),
     );
     await pumpApp(tester, bridge);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动输入'));
     await tester.pump();
@@ -105,7 +106,7 @@ void main() {
   testWidgets('接收端：蓝牙默认输出显示黄条', (tester) async {
     final bridge = MockBridge(bluetoothOutput: true);
     await pumpApp(tester, bridge);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('当前默认输出是蓝牙设备'), findsOneWidget);
@@ -115,7 +116,7 @@ void main() {
   testWidgets('接收端：启动后顶部显示链路质量徽章（最差源聚合）', (tester) async {
     final bridge = MockBridge(linkQualityOverride: LinkQuality.poor);
     await pumpApp(tester, bridge);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     expect(find.text('链路 —'), findsNothing); // 未运行不显示质量徽章
 
@@ -131,7 +132,7 @@ void main() {
   testWidgets('窄屏（360dp）接收端头部不溢出', (tester) async {
     final bridge = MockBridge(linkQualityOverride: LinkQuality.poor);
     await pumpApp(tester, bridge);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     tester.view.physicalSize = const Size(360, 800);
@@ -158,7 +159,7 @@ void main() {
     settings.groupName = '非常长的群组名称用来验证窄屏折行与省略号是否正常工作';
     settings.groupPassword = 'pw';
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     // 有界泵帧（不用 pumpAndSettle）：悬停/滚动动画在窄屏下可能持续，
     // 这里只需要完成一帧布局，溢出会以 FlutterError 直接让测试失败。
     await tester.pump();

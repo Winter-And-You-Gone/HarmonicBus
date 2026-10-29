@@ -75,7 +75,8 @@ pub unsafe extern "C" fn hb_receiver_start(
         hb_core::types::WIFI_TARGET_MS
     };
     match session::ReceiverCore::start(session::ReceiverOptions::production(
-        name, jitter, group, password,
+        // HarmonyOS 的 OHAudio 后端不接受设备选择（系统输出即唯一目标）。
+        name, jitter, group, password, None,
     )) {
         Ok(core) => {
             let core = Arc::new(core);

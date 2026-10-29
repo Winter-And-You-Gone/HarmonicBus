@@ -81,3 +81,11 @@ Text(this.s.startReceiver)
 2. 新颜色/间距 → 只改 `tokens.json` → 跑 `gen-arkts-ui.py`
 3. Flutter 页面 + ArkTS 页面各自实现，但文案/尺寸只能引用生成常量
 4. 更新 `docs/manual-test-checklist.md`，两端各验一次
+
+## 5. 布局结构：侧栏导航（2026-10-29）
+
+Flutter 端已改为**单一外壳 + 左侧栏导航**（`app/lib/src/pages/shell_page.dart`）：左侧固定 220 px（窄于 720 px 收成 72 px 纯图标），三项为 **采集端 / 接收端 / 设置**，右侧为内容区（顶部标题 + 分隔线 + 页面内容）。启动默认停在接收端，并沿用 `settings.lastRole` 记住上次角色；切页用 `IndexedStack` 保活，不触发任何会话 start/stop。
+
+鸿蒙端（`harmonyos/.../pages/Index.ets`）目前仍是**按钮式首页**（接收端 / 采集端 / 设置三个按钮），与 Flutter 的结构尚未对齐 —— 已在 `docs/manual-test-checklist.md` 记为待办。两端的**文案与配色**仍由 `ui-contract/` 统一（105 键），这一层没有漂移。
+
+> 改文案后必须运行 `python scripts/export-ui-contract.py && python scripts/gen-arkts-ui.py`；ArkTS 侧引用已删除的键会直接编译失败（`Property 'x' does not exist on type 'StringsTable'`），这是契约生效的表现。

@@ -4,6 +4,7 @@ import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
+import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:harmonic_bus/src/settings/settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -75,7 +76,7 @@ void main() {
     await settings.load();
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.tap(find.byKey(navSettingsKey));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField).first, '书房 PC');
@@ -99,7 +100,7 @@ void main() {
     await settings.load();
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     // 运行中禁用已由 pages_test 覆盖，这里只验持久化。
@@ -143,7 +144,7 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('有线 · 15'));
     await tester.pump();
@@ -165,7 +166,7 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('启动接收'));
     await tester.pump();
@@ -184,7 +185,7 @@ void main() {
     expect(find.text('目标水位 15 ms'), findsOneWidget);
   });
 
-  testWidgets('上次角色持久化：重启直达接收端页且可返回首页', (tester) async {
+  testWidgets('上次角色持久化：重启落在接收端；无返回箭头，切页写回角色', (tester) async {
     final bridge = MockBridge();
     addTearDown(bridge.dispose);
     final first = SettingsController(bridge: bridge);
@@ -193,9 +194,13 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: first));
 
-    await tester.tap(find.text('接收端'));
+    // 默认接收端（lastRole 仍为 null）；切换导航项才写回角色。
+    await tester.tap(find.byKey(navCaptureKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     expect(find.text('接收端 · 混音台'), findsOneWidget);
+    expect(first.lastRole, AppRole.receive);
     await first.flush();
 
     final restarted = SettingsController(bridge: bridge);
@@ -209,10 +214,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('接收端 · 混音台'), findsOneWidget);
-    // 初始路由 '/receiver' 会在栈底垫上首页，返回键仍可回角色选择。
-    expect(find.byType(BackButton), findsOneWidget);
-    await tester.pageBack();
+    // 单壳导航：没有 Navigator 栈，也就没有返回箭头/“选择角色”首页。
+    expect(find.byType(BackButton), findsNothing);
+
+    // 设置页不是角色：不覆盖记住的上次角色。
+    await tester.tap(find.byKey(navSettingsKey));
     await tester.pumpAndSettle();
-    expect(find.text('选择角色'), findsOneWidget);
+    expect(restarted.lastRole, AppRole.receive);
+
+    await tester.tap(find.byKey(navCaptureKey));
+    await tester.pumpAndSettle();
+    expect(restarted.lastRole, AppRole.capture);
   });
 }

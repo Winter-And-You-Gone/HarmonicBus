@@ -5,11 +5,8 @@ enum AppLocale { zh, en }
 
 class Strings {
   const Strings({
-    required this.roleSelectTitle,
     required this.roleCapture,
     required this.roleReceive,
-    required this.roleCaptureDesc,
-    required this.roleReceiveDesc,
     required this.settings,
     required this.mixerTitle,
     required this.startReceiver,
@@ -115,11 +112,8 @@ class Strings {
     required this.trayQuit,
   });
 
-  final String roleSelectTitle;
   final String roleCapture;
   final String roleReceive;
-  final String roleCaptureDesc;
-  final String roleReceiveDesc;
 
   final String settings;
   final String mixerTitle;
@@ -308,11 +302,8 @@ class Strings {
   final String trayQuit;
 
   static const Strings zh = Strings(
-    roleSelectTitle: '选择角色',
     roleCapture: '采集端',
     roleReceive: '接收端',
-    roleCaptureDesc: '采集本机系统声音，发送给接收端混音播放',
-    roleReceiveDesc: '接收多路采集端声音，混音后本机播放',
     settings: '设置',
     mixerTitle: '接收端 · 混音台',
     startReceiver: '启动接收',
@@ -378,7 +369,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.3.9',
+    versionFooter: 'HarmonicBus v1.4.0',
     connectionIssue: '连接问题',
     captureState: '采集状态',
     diagnostics: '诊断信息',
@@ -423,13 +414,8 @@ class Strings {
   );
 
   static const Strings en = Strings(
-    roleSelectTitle: 'Choose a role',
     roleCapture: 'Capture',
     roleReceive: 'Receive',
-    roleCaptureDesc:
-        'Capture system audio on this device and stream it to the receiver',
-    roleReceiveDesc:
-        'Receive multiple capture streams, mix and play them locally',
     settings: 'Settings',
     mixerTitle: 'Receive · Mixer',
     startReceiver: 'Start receiving',
@@ -496,7 +482,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.3.9',
+    versionFooter: 'HarmonicBus v1.4.0',
     connectionIssue: 'Connection problem',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',

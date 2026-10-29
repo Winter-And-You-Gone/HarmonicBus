@@ -5,6 +5,7 @@ import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/pages/receiver_page.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
+import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:harmonic_bus/src/widgets/diagnostics_log_card.dart';
@@ -16,7 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'test_surface.dart';
 
-/// 页面级走查：首页 → 接收端/采集端/设置，均由 MockBridge 驱动。
+/// 页面级走查：左侧栏切换 接收端/采集端/设置，均由 MockBridge 驱动。
 /// 时间推进全部走 tester.pump 的虚拟时钟（MockBridge 1Hz 定时器）。
 void main() {
   setUp(() {
@@ -37,22 +38,33 @@ void main() {
     return (app, b);
   }
 
-  testWidgets('首页：两张角色卡 + 状态行，可进入接收端', (tester) async {
+  testWidgets('外壳：三项侧栏导航 + 默认选中接收端，可切到采集端', (tester) async {
     await pumpApp(tester);
-    expect(find.text('采集端'), findsOneWidget);
-    expect(find.text('接收端'), findsOneWidget);
-    expect(find.text('未运行'), findsOneWidget);
-    expect(find.text('未连接'), findsOneWidget);
-
-    await tester.tap(find.text('接收端'));
-    await tester.pumpAndSettle();
-    expect(find.text('接收端 · 混音台'), findsOneWidget);
+    expect(find.byKey(navCaptureKey), findsOneWidget);
+    expect(find.byKey(navReceiveKey), findsOneWidget);
+    expect(find.byKey(navSettingsKey), findsOneWidget);
+    expect(find.text('HarmonicBus'), findsOneWidget);
+    // lastRole 为 null：默认落在接收端。
+    expect(
+      tester.widget<Text>(find.byKey(shellContentTitleKey)).data,
+      '接收端 · 混音台',
+    );
     expect(find.text('启动接收'), findsOneWidget);
+
+    await tester.tap(find.byKey(navCaptureKey));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(shellContentTitleKey)).data,
+      '采集端 · 发送',
+    );
+    expect(find.text('自动发现'), findsOneWidget);
+    // 导航靠侧栏，不再有 AppBar 返回箭头。
+    expect(find.byType(BackButton), findsNothing);
   });
 
   testWidgets('接收端：启动 → 单源 → 双源；徽章/滑条/电平条齐备', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     // 未运行空态
@@ -82,10 +94,8 @@ void main() {
 
   testWidgets('采集端：自动发现 → 选中 → 开始发送 → 已连接与统计', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('采集端'));
-    await tester.pump(); // 导航开始
-    await tester.pump(const Duration(milliseconds: 500)); // 转场结束（<1s）
-    await tester.pump(); // 移除离场路由
+    await tester.tap(find.byKey(navCaptureKey));
+    await tester.pump(); // 侧栏切换是同步 setState，无路由转场
     expect(find.text('采集端 · 发送'), findsOneWidget);
     expect(find.text('未连接'), findsOneWidget);
     expect(find.text('自动发现'), findsOneWidget);
@@ -127,7 +137,7 @@ void main() {
 
   testWidgets('采集端：手动输入 IP 仍可用并开始发送', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1)); // 发现列表就绪
     expect(find.text('客厅接收端'), findsOneWidget);
@@ -154,7 +164,7 @@ void main() {
 
   testWidgets('采集端：手动 IP 为空时开始按钮禁用（且不被自动选中覆盖）', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1)); // 自动选中第一项
     await tester.tap(find.text('手动输入'));
@@ -167,7 +177,7 @@ void main() {
 
   testWidgets('采集端：底部显示内存诊断日志卡片', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.scrollUntilVisible(
@@ -185,7 +195,7 @@ void main() {
       discoveryStartError: Exception('mdns daemon unavailable'),
     );
     await pumpApp(tester, bridge: bridge);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     expect(find.text('自动发现不可用，请手动输入接收端 IP'), findsOneWidget);
     expect(find.text('重新搜索'), findsOneWidget);
@@ -207,7 +217,7 @@ void main() {
 
   testWidgets('设置页：开机自启禁用占位；语言切换即时生效', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.tap(find.byKey(navSettingsKey));
     await tester.pumpAndSettle();
 
     expect(find.text('设备名'), findsOneWidget);
@@ -230,7 +240,7 @@ void main() {
 
   testWidgets('运行页：接收端顶部显示三档抖动与群组输入框', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     expect(find.byKey(receiverJitterSelectorKey), findsOneWidget);
@@ -247,7 +257,7 @@ void main() {
     addTearDown(settings.dispose);
     await settings.load();
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     expect(settings.jitterTier, JitterTier.wifi);
 
@@ -276,7 +286,7 @@ void main() {
 
   testWidgets('运行页：运行中禁用抖动档与群组输入，停止后恢复', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('启动接收'));
@@ -317,7 +327,7 @@ void main() {
     addTearDown(settings.dispose);
     await settings.load();
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     expect(bridge.discoveryGroups, ['']);
 
@@ -341,7 +351,7 @@ void main() {
 
   testWidgets('运行页：采集端运行中禁用群组输入', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动输入'));
     await tester.pump();
@@ -374,7 +384,7 @@ void main() {
 
   testWidgets('设置页：诊断信息可滚动查看并可复制', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.tap(find.byKey(navSettingsKey));
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
@@ -424,7 +434,7 @@ void main() {
   testWidgets('发现列表短暂抖动不清空选中（群组模式广播漏应答）', (tester) async {
     final bridge = MockBridge();
     await pumpApp(tester, bridge: bridge);
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1)); // 首次列表就绪
     expect(find.text('客厅接收端'), findsOneWidget);

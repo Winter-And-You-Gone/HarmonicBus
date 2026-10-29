@@ -23,65 +23,63 @@ class SettingsPage extends StatelessWidget {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     final variantColor = Theme.of(context).colorScheme.onSurfaceVariant;
-    return Scaffold(
-      appBar: AppBar(title: Text(s.settings)),
-      body: ListView(
-        padding: const EdgeInsets.all(Dimens.lg),
-        children: [
-          const _DeviceNameField(),
-          const SizedBox(height: Dimens.xl),
-          _SectionLabel(s.language),
-          const SizedBox(height: Dimens.sm),
-          SegmentedButton<AppLocale>(
-            segments: const [
-              ButtonSegment(value: AppLocale.zh, label: Text('中文')),
-              ButtonSegment(value: AppLocale.en, label: Text('English')),
-            ],
-            selected: {settings.locale},
-            onSelectionChanged: (selection) =>
-                settings.locale = selection.first,
-          ),
-          const SizedBox(height: Dimens.xl),
-          // 占位：开机自启随第 5 期托盘常驻一起实现。
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(s.autoStart),
-            subtitle: Text(s.autoStartHint),
-            value: false,
-            onChanged: null,
-          ),
-          const SizedBox(height: Dimens.xl),
-          const _DiagnosticsCard(),
-          if (Platform.isWindows)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () async {
-                  final dir = MetricsRecorder.logDirectory();
-                  if (dir == null) return;
-                  await dir.create(recursive: true);
-                  await Process.run('explorer', [dir.path]);
-                },
-                icon: const Icon(Icons.folder_open, size: 18),
-                label: Text(s.openLogs),
-              ),
+    // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
+    return ListView(
+      padding: const EdgeInsets.all(Dimens.lg),
+      children: [
+        const _DeviceNameField(),
+        const SizedBox(height: Dimens.xl),
+        _SectionLabel(s.language),
+        const SizedBox(height: Dimens.sm),
+        SegmentedButton<AppLocale>(
+          segments: const [
+            ButtonSegment(value: AppLocale.zh, label: Text('中文')),
+            ButtonSegment(value: AppLocale.en, label: Text('English')),
+          ],
+          selected: {settings.locale},
+          onSelectionChanged: (selection) =>
+              settings.locale = selection.first,
+        ),
+        const SizedBox(height: Dimens.xl),
+        // 占位：开机自启随第 5 期托盘常驻一起实现。
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(s.autoStart),
+          subtitle: Text(s.autoStartHint),
+          value: false,
+          onChanged: null,
+        ),
+        const SizedBox(height: Dimens.xl),
+        const _DiagnosticsCard(),
+        if (Platform.isWindows)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () async {
+                final dir = MetricsRecorder.logDirectory();
+                if (dir == null) return;
+                await dir.create(recursive: true);
+                await Process.run('explorer', [dir.path]);
+              },
+              icon: const Icon(Icons.folder_open, size: 18),
+              label: Text(s.openLogs),
             ),
-          const SizedBox(height: Dimens.xl),
-          Text(
-            s.autoSaveHint,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: variantColor),
           ),
-          const SizedBox(height: Dimens.sm),
-          Text(
-            s.versionFooter,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: variantColor),
-          ),
-        ],
-      ),
+        const SizedBox(height: Dimens.xl),
+        Text(
+          s.autoSaveHint,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: variantColor),
+        ),
+        const SizedBox(height: Dimens.sm),
+        Text(
+          s.versionFooter,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: variantColor),
+        ),
+      ],
     );
   }
 }

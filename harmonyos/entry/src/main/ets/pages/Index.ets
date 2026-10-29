@@ -429,10 +429,6 @@ struct Index {
   @Builder
   HomeView() {
     Column({ space: Gap.lg }) {
-      Text(this.s.roleSelectTitle)
-        .fontSize(Gap.label)
-        .fontColor(DarkColors.onSurfaceVariant)
-        .width('100%')
       Button(this.s.roleReceive)
         .width('100%')
         .height(52)
@@ -442,10 +438,6 @@ struct Index {
           this.role = 'receiver';
           this.startReceiver();
         })
-      Text(this.s.roleReceiveDesc)
-        .fontSize(Gap.caption)
-        .fontColor(DarkColors.onSurfaceVariant)
-        .width('100%')
       Button(this.s.roleCapture)
         .width('100%')
         .height(52)
@@ -455,10 +447,6 @@ struct Index {
           this.role = 'sender';
           this.startDiscovery();
         })
-      Text(this.s.roleCaptureDesc)
-        .fontSize(Gap.caption)
-        .fontColor(DarkColors.onSurfaceVariant)
-        .width('100%')
       Button(this.s.settings)
         .width('100%')
         .height(44)
@@ -806,7 +794,7 @@ struct Index {
           })
         Text(this.s.groupHint).fontSize(Gap.micro).fontColor(DarkColors.onSurfaceVariant)
 
-        Text(this.s.jitterPreset).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
+        Text(this.s.runtimeSettings).fontSize(Gap.label).fontColor(DarkColors.onSurfaceVariant)
         Row({ space: Gap.sm }) {
           ForEach(
             [15, 40, 85],

@@ -14,9 +14,12 @@ export interface StringsTable {
   chartWindow: string;
   close: string;
   connectionIssue: string;
+  defaultDevice: string;
   defaultGroup: string;
   deviceName: string;
   deviceNameHint: string;
+  deviceSection: string;
+  deviceUnsupported: string;
   diagnostics: string;
   diagnosticsCopied: string;
   diagnosticsCopy: string;
@@ -43,6 +46,8 @@ export interface StringsTable {
   gapLabel: string;
   group: string;
   groupHint: string;
+  groupNameHint: string;
+  groupNameLabel: string;
   groupPassword: string;
   groupPasswordHint: string;
   hostManual: string;
@@ -52,7 +57,8 @@ export interface StringsTable {
   initErrorHint: string;
   initErrorLead: string;
   initErrorTitle: string;
-  jitterPreset: string;
+  inputDevice: string;
+  jitterLockedHintFmt: string;
   language: string;
   latency: string;
   level: string;
@@ -73,16 +79,15 @@ export interface StringsTable {
   mixerTitle: string;
   mute: string;
   openLogs: string;
+  outputDevice: string;
   overrunsFmt: string;
   packetsSent: string;
   presetHint: string;
   roleCapture: string;
-  roleCaptureDesc: string;
   roleReceive: string;
-  roleReceiveDesc: string;
-  roleSelectTitle: string;
   rtt: string;
   runningSourcesFmt: string;
+  runtimeSettings: string;
   senderFootnote: string;
   senderTitle: string;
   settings: string;
@@ -106,7 +111,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultGroup', 'deviceName', 'deviceNameHint', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsLog', 'diagnosticsLogHint', 'diagnosticsRefresh', 'discoveredHosts', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'group', 'groupHint', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'jitterPreset', 'language', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logClear', 'logCopied', 'logCopy', 'logEmpty', 'loss', 'mixerTitle', 'mute', 'openLogs', 'overrunsFmt', 'packetsSent', 'presetHint', 'roleCapture', 'roleCaptureDesc', 'roleReceive', 'roleReceiveDesc', 'roleSelectTitle', 'rtt', 'runningSourcesFmt', 'senderFootnote', 'senderTitle', 'settings', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceName', 'deviceNameHint', 'deviceSection', 'deviceUnsupported', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsLog', 'diagnosticsLogHint', 'diagnosticsRefresh', 'discoveredHosts', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'group', 'groupHint', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'jitterLockedHintFmt', 'language', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logClear', 'logCopied', 'logCopy', 'logEmpty', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   autoSaveHint: '设置会即时保存，无需手动确认',
@@ -119,9 +124,12 @@ export const ZH: StringsTable = {
   chartWindow: '最近 5 分钟',
   close: '关闭',
   connectionIssue: '连接问题',
+  defaultDevice: '默认设备',
   defaultGroup: '默认群组',
   deviceName: '设备名',
   deviceNameHint: '在接收端混音台中显示的名字',
+  deviceSection: '本机',
+  deviceUnsupported: '安卓端由系统屏幕采集决定，无法选择设备',
   diagnostics: '诊断信息',
   diagnosticsCopied: '诊断信息已复制',
   diagnosticsCopy: '复制',
@@ -147,7 +155,9 @@ export const ZH: StringsTable = {
   errorDetailsTitle: '错误详情',
   gapLabel: '间隔',
   group: '群组',
-  groupHint: '只有同群组的设备能互相发现和连接；不同群组的设备与链路完全隔离。设了口令的群组需要采集端填写相同口令才能加入。',
+  groupHint: '只有同群组的设备能互相发现和连接；不同群组完全隔离。',
+  groupNameHint: '留空 = 默认群组',
+  groupNameLabel: '群组名称',
   groupPassword: '群组口令',
   groupPasswordHint: '群组未设口令时留空',
   hostManual: '手动输入',
@@ -157,7 +167,8 @@ export const ZH: StringsTable = {
   initErrorHint: '请先在仓库根目录构建 Rust 动态库，然后重新启动本程序。详见仓库 README。',
   initErrorLead: '核心会话组件（hb_bridge 动态库）未找到或无法加载。',
   initErrorTitle: 'HarmonicBus 启动失败',
-  jitterPreset: '抖动缓冲档位',
+  inputDevice: '采集设备',
+  jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
   language: '语言 / Language',
   latency: '延迟',
   level: '电平',
@@ -178,16 +189,15 @@ export const ZH: StringsTable = {
   mixerTitle: '接收端 · 混音台',
   mute: '静音',
   openLogs: '打开日志目录',
+  outputDevice: '播放设备',
   overrunsFmt: '溢出 {n}',
   packetsSent: '已发包',
-  presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；切换立即写入引擎，运行中的会话沿用启动时水位',
+  presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；运行中的会话沿用启动时水位',
   roleCapture: '采集端',
-  roleCaptureDesc: '采集本机系统声音，发送给接收端混音播放',
   roleReceive: '接收端',
-  roleReceiveDesc: '接收多路采集端声音，混音后本机播放',
-  roleSelectTitle: '选择角色',
   rtt: 'RTT',
   runningSourcesFmt: '运行中 · {n} 个源',
+  runtimeSettings: '运行设置',
   senderFootnote: '水位 / 丢包以接收端视角统计为准（发送端无逐包 ACK，不可观测）',
   senderTitle: '采集端 · 发送',
   settings: '设置',
@@ -204,7 +214,7 @@ export const ZH: StringsTable = {
   trayShow: '显示主窗口',
   underrunsFmt: '欠载 {n}',
   unmute: '取消静音',
-  versionFooter: 'HarmonicBus v1.1.11',
+  versionFooter: 'HarmonicBus v1.4.0',
   waitingSources: '等待采集端接入…',
   waitingSourcesHint: '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
   wifi: 'Wi-Fi',
@@ -222,9 +232,12 @@ export const EN: StringsTable = {
   chartWindow: 'Last 5 min',
   close: 'Close',
   connectionIssue: 'Connection problem',
+  defaultDevice: 'Default device',
   defaultGroup: 'Default group',
   deviceName: 'Device name',
   deviceNameHint: 'Shown in the receiver mixer',
+  deviceSection: 'This device',
+  deviceUnsupported: 'On Android the system screen capture decides the source; no device selection',
   diagnostics: 'Diagnostics',
   diagnosticsCopied: 'Diagnostics copied',
   diagnosticsCopy: 'Copy',
@@ -250,7 +263,9 @@ export const EN: StringsTable = {
   errorDetailsTitle: 'Error details',
   gapLabel: 'Gap',
   group: 'Group',
-  groupHint: 'Only devices in the same group discover and connect to each other; other groups stay fully isolated. A password-protected group requires the sender to enter the same password.',
+  groupHint: 'Only devices in the same group discover and connect to each other; other groups stay isolated.',
+  groupNameHint: 'Empty = default group',
+  groupNameLabel: 'Group name',
   groupPassword: 'Group password',
   groupPasswordHint: 'Leave empty if the group has no password',
   hostManual: 'Enter manually',
@@ -260,7 +275,8 @@ export const EN: StringsTable = {
   initErrorHint: 'Build the Rust library from the repository root first, then restart the app. See the README for details.',
   initErrorLead: 'The core session library (the hb_bridge native library) is missing or failed to load.',
   initErrorTitle: 'HarmonicBus failed to start',
-  jitterPreset: 'Jitter buffer preset',
+  inputDevice: 'Capture device',
+  jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
   language: 'Language / 语言',
   latency: 'Latency',
   level: 'Level',
@@ -281,16 +297,15 @@ export const EN: StringsTable = {
   mixerTitle: 'Receive · Mixer',
   mute: 'Mute',
   openLogs: 'Open log folder',
+  outputDevice: 'Output device',
   overrunsFmt: 'Overruns {n}',
   packetsSent: 'Packets sent',
-  presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms; changes are written to the engine immediately, a running session keeps its starting watermark',
+  presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
   roleCapture: 'Capture',
-  roleCaptureDesc: 'Capture system audio on this device and stream it to the receiver',
   roleReceive: 'Receive',
-  roleReceiveDesc: 'Receive multiple capture streams, mix and play them locally',
-  roleSelectTitle: 'Choose a role',
   rtt: 'RTT',
   runningSourcesFmt: 'Running · {n} sources',
+  runtimeSettings: 'Runtime settings',
   senderFootnote: 'Buffer and loss stats reflect the receiver side (no per-packet ACK on the sender)',
   senderTitle: 'Capture · Send',
   settings: 'Settings',
@@ -307,7 +322,7 @@ export const EN: StringsTable = {
   trayShow: 'Show main window',
   underrunsFmt: 'Underruns {n}',
   unmute: 'Unmute',
-  versionFooter: 'HarmonicBus v1.1.11',
+  versionFooter: 'HarmonicBus v1.4.0',
   waitingSources: 'Waiting for capture devices…',
   waitingSourcesHint: 'Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically',
   wifi: 'Wi-Fi',

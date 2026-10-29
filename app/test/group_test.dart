@@ -5,6 +5,7 @@ import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/pages/receiver_page.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
+import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -60,7 +61,7 @@ void main() {
     await settings.load();
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(groupNameFieldKey), '客厅');
@@ -86,7 +87,7 @@ void main() {
     await settings.load();
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
     expect(find.text('群组: 默认群组'), findsOneWidget);
 
@@ -116,7 +117,7 @@ void main() {
     settings.groupName = '客厅';
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
 
     // hint 只在空值时可读（InputDecorator 始终保留 hint 组件，故查 decoration）。
@@ -142,7 +143,7 @@ void main() {
     await settings.load();
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(groupPasswordFieldKey), 's3cret');
@@ -166,7 +167,7 @@ void main() {
     await settings.load();
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     expect(bridge.discoveryGroups, ['']);
 

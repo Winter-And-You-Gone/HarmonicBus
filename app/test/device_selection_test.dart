@@ -7,6 +7,7 @@ import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/pages/receiver_page.dart';
 import 'package:harmonic_bus/src/pages/sender_page.dart';
+import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
 import 'package:harmonic_bus/src/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -208,7 +209,7 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     expect(find.text('本机'), findsOneWidget);
     expect(find.byKey(deviceNameFieldKey), findsOneWidget);
@@ -235,15 +236,13 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.tap(find.byKey(navSettingsKey));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '书房 PC');
     await tester.pump();
     expect(settings.deviceName, '书房 PC');
-    await tester.pageBack();
-    await tester.pumpAndSettle();
 
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byKey(deviceNameFieldKey)).controller?.text,
@@ -262,7 +261,7 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动输入'));
     await tester.pump();
@@ -295,7 +294,7 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.text('接收端'));
+    await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
     if (Platform.isWindows) {
@@ -349,7 +348,7 @@ void main() {
     useDesktopSurface(tester);
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
 
-    await tester.tap(find.text('采集端'));
+    await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动输入'));
     await tester.pump();

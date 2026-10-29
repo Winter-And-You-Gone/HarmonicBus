@@ -46,72 +46,70 @@ class ReceiverPage extends StatelessWidget {
       jitterTargetMs: settings.jitterTier.targetMs,
       sources: const [],
     );
-    return Scaffold(
-      appBar: AppBar(title: Text(s.mixerTitle)),
-      body: StreamBuilder<ReceiverSnapshot>(
-        stream: bridge.receiverSnapshotStream,
-        initialData: initialSnapshot,
-        builder: (context, snap) {
-          final rs = snap.data!;
-          // 运行设置区较高（尤其窄屏折行后），与源列表同处一个滚动面：
-          // 设置区随列表滚走，不会把源卡片挤出视口。
-          return CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(child: _BluetoothWarning(running: rs.running)),
+    // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
+    return StreamBuilder<ReceiverSnapshot>(
+      stream: bridge.receiverSnapshotStream,
+      initialData: initialSnapshot,
+      builder: (context, snap) {
+        final rs = snap.data!;
+        // 运行设置区较高（尤其窄屏折行后），与源列表同处一个滚动面：
+        // 设置区随列表滚走，不会把源卡片挤出视口。
+        return CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: _BluetoothWarning(running: rs.running)),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                Dimens.lg,
+                Dimens.md,
+                Dimens.lg,
+                Dimens.md,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: _ReceiverHeader(snapshot: rs),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Divider(
+                height: 1,
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+            ),
+            if (!rs.running)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _EmptyState(
+                  icon: Icons.speaker_outlined,
+                  title: s.idleNoReceiver,
+                  hint: s.idleNoReceiverHint,
+                ),
+              )
+            else if (rs.sources.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _EmptyState(
+                  icon: Icons.graphic_eq_outlined,
+                  title: s.waitingSources,
+                  hint: s.waitingSourcesHint,
+                ),
+              )
+            else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(
-                  Dimens.lg,
-                  Dimens.md,
-                  Dimens.lg,
-                  Dimens.md,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: _ReceiverHeader(snapshot: rs),
+                padding: const EdgeInsets.all(Dimens.lg),
+                sliver: SliverList.separated(
+                  itemCount: rs.sources.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: Dimens.md),
+                  itemBuilder: (_, i) => _SourceCard(
+                    source: rs.sources[i],
+                    targetMs: rs.jitterTargetMs,
+                    maxGapMs: rs.maxArrivalGapMs,
+                    avgGapMs: rs.avgArrivalGapMs,
+                  ),
                 ),
               ),
-              SliverToBoxAdapter(
-                child: Divider(
-                  height: 1,
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-              if (!rs.running)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _EmptyState(
-                    icon: Icons.speaker_outlined,
-                    title: s.idleNoReceiver,
-                    hint: s.idleNoReceiverHint,
-                  ),
-                )
-              else if (rs.sources.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: _EmptyState(
-                    icon: Icons.graphic_eq_outlined,
-                    title: s.waitingSources,
-                    hint: s.waitingSourcesHint,
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.all(Dimens.lg),
-                  sliver: SliverList.separated(
-                    itemCount: rs.sources.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(height: Dimens.md),
-                    itemBuilder: (_, i) => _SourceCard(
-                      source: rs.sources[i],
-                      targetMs: rs.jitterTargetMs,
-                      maxGapMs: rs.maxArrivalGapMs,
-                      avgGapMs: rs.avgArrivalGapMs,
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+          ],
+        );
+      },
     );
   }
 }

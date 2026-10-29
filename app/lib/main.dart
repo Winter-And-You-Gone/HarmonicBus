@@ -8,10 +8,7 @@ import 'src/bridge/api.dart';
 import 'src/bridge/desktop_shell.dart';
 import 'src/bridge/real_bridge.dart';
 import 'src/l10n/strings.dart';
-import 'src/pages/home_page.dart';
-import 'src/pages/receiver_page.dart';
-import 'src/pages/sender_page.dart';
-import 'src/pages/settings_page.dart';
+import 'src/pages/shell_page.dart';
 import 'src/settings/settings_controller.dart';
 import 'src/settings/settings_store.dart';
 import 'src/theme/app_theme.dart';
@@ -80,22 +77,10 @@ class HarmonicBusApp extends StatelessWidget {
       child: MaterialApp(
         title: 'HarmonicBus',
         theme: AppTheme.light(),
-        initialRoute: _initialRoute(providedSettings?.lastRole),
-        routes: {
-          HomePage.routeName: (_) => const HomePage(),
-          ReceiverPage.routeName: (_) => const ReceiverPage(),
-          SenderPage.routeName: (_) => const SenderPage(),
-          SettingsPage.routeName: (_) => const SettingsPage(),
-        },
+        // 单壳导航：不再用命名路由/初始路由；三个页面由 ShellPage 统一
+        // 承载（首次进入后保活）。初始 section 读持久化 lastRole，null = 接收端。
+        home: const ShellPage(),
       ),
     );
   }
-
-  /// 记住上次角色：重启直接落在对应页面（Navigator 默认会把 '/' 垫在栈底，
-  /// 返回键仍可回首页）。
-  static String _initialRoute(AppRole? lastRole) => switch (lastRole) {
-        AppRole.capture => SenderPage.routeName,
-        AppRole.receive => ReceiverPage.routeName,
-        null => HomePage.routeName,
-      };
 }

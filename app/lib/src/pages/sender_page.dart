@@ -337,370 +337,368 @@ class _SenderPageState extends State<SenderPage> {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: Text(s.senderTitle)),
-      body: StreamBuilder<SenderSnapshot>(
-        stream: _bridge.senderSnapshotStream,
-        initialData: SenderSnapshot.idle,
-        builder: (context, snap) {
-          final ss = snap.data!;
-          final running = ss.running;
-          // 供设备切换判断运行态（builder 里不能直接 setState）。
-          _senderRunning = running;
-          // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
-          final canPress = !_busy && (running || _chosenHost != null);
-          return ListView(
-            padding: const EdgeInsets.all(Dimens.lg),
-            children: [
-              Row(
-                children: [
-                  StatusBadge(
-                    label: linkStateLabel(s, ss.link),
-                    tone: _linkTone(ss.link),
-                  ),
-                  const Spacer(),
-                  FilledButton.icon(
-                    onPressed: canPress
-                        ? () => _toggle(running: running)
-                        : null,
-                    icon: _busy
-                        ? SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Theme.of(context).colorScheme.onPrimary,
-                            ),
-                          )
-                        : Icon(running ? Icons.stop : Icons.play_arrow),
-                    label: Text(running ? s.stopSending : s.startSending),
-                  ),
-                ],
-              ),
-              if (running &&
-                  ss.link != SenderLinkState.connected &&
-                  ss.lastError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: Dimens.sm),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.warning_amber_rounded,
-                        size: 18,
-                        color: scheme.error,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '${s.connectionIssue}：${ss.lastError}',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.error),
-                        ),
-                      ),
-                    ],
-                  ),
+    // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
+    return StreamBuilder<SenderSnapshot>(
+      stream: _bridge.senderSnapshotStream,
+      initialData: SenderSnapshot.idle,
+      builder: (context, snap) {
+        final ss = snap.data!;
+        final running = ss.running;
+        // 供设备切换判断运行态（builder 里不能直接 setState）。
+        _senderRunning = running;
+        // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
+        final canPress = !_busy && (running || _chosenHost != null);
+        return ListView(
+          padding: const EdgeInsets.all(Dimens.lg),
+          children: [
+            Row(
+              children: [
+                StatusBadge(
+                  label: linkStateLabel(s, ss.link),
+                  tone: _linkTone(ss.link),
                 ),
-              if (running && Platform.isAndroid && _captureStatus.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: Dimens.xs),
-                  child: Text(
-                    '${s.captureState}：$_captureStatus',
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ),
-              const SizedBox(height: Dimens.lg),
-              // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
-              // ——名字随会话握手已发出，采集设备在会话构造期固定。
-              HbCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Dimens.lg,
-                  vertical: Dimens.md,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      s.deviceSection,
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: Dimens.xs),
-                    // 两个控件同排：宽屏只占一行高度（列表尽量短），窄屏
-                    // （安卓 360dp）退回整宽，避免固定宽撑破卡片。
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final fieldWidth = constraints.maxWidth >= 664
-                            ? 320.0
-                            : constraints.maxWidth;
-                        return Wrap(
-                          spacing: Dimens.sm,
-                          runSpacing: Dimens.sm,
-                          children: [
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextField(
-                                key: deviceNameFieldKey,
-                                controller: _deviceNameCtrl,
-                                enabled: !running,
-                                decoration: InputDecoration(
-                                  labelText: s.deviceName,
-                                  hintText: s.deviceNameHint,
-                                ),
-                                onChanged: (v) => settings.deviceName = v,
-                              ),
-                            ),
-                            if (Platform.isWindows)
-                              SizedBox(
-                                width: fieldWidth,
-                                child: AudioDeviceDropdown(
-                                  key: captureDeviceFieldKey,
-                                  label: s.inputDevice,
-                                  defaultLabel: s.defaultDevice,
-                                  devices: _audioDevices,
-                                  value: settings.captureDevice,
-                                  // 运行中也可切换：只重开采集 worker，发送
-                                  // 线程与网络会话继续跑。
-                                  enabled:
-                                      _audioDevicesLoaded && !_switchingDevice,
-                                  onChanged: _onCaptureDeviceChanged,
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                    if (!Platform.isWindows)
-                      Padding(
-                        padding: const EdgeInsets.only(top: Dimens.xs),
-                        child: Text(
-                          s.deviceUnsupported,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: Dimens.lg),
-              // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
-              // 会话不会因改名迁移到别的群组）。
-              HbCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Dimens.lg,
-                  vertical: Dimens.md,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      s.group,
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    const SizedBox(height: Dimens.xs),
-                    Text(
-                      s.groupHint,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: Dimens.sm),
-                    SizedBox(
-                      width: 320,
-                      child: TextField(
-                        key: groupNameFieldKey,
-                        controller: _groupCtrl,
-                        enabled: !running,
-                        decoration: InputDecoration(
-                          labelText: s.groupNameLabel,
-                          hintText: s.groupNameHint,
-                        ),
-                        onChanged: (v) => settings.groupName = v,
-                      ),
-                    ),
-                    const SizedBox(height: Dimens.sm),
-                    SizedBox(
-                      width: 320,
-                      child: TextField(
-                        key: groupPasswordFieldKey,
-                        controller: _passwordCtrl,
-                        enabled: !running,
-                        obscureText: true,
-                        decoration: InputDecoration(
-                          labelText: s.groupPassword,
-                          hintText: s.groupPasswordHint,
-                        ),
-                        onChanged: settings.setGroupPassword,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: Dimens.lg),
-              HbCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Dimens.lg,
-                  vertical: Dimens.md,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            s.targetHost,
-                            style: Theme.of(context).textTheme.labelLarge,
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: canPress
+                      ? () => _toggle(running: running)
+                      : null,
+                  icon: _busy
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Theme.of(context).colorScheme.onPrimary,
                           ),
-                        ),
-                        IconButton(
-                          onPressed: running || _discoveryBusy
-                              ? null
-                              : _restartDiscovery,
-                          tooltip: s.discoveryRetry,
-                          icon: const Icon(Icons.refresh),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      s.discoveredHosts,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: Dimens.xs),
-                    if (_discoveryError)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: Dimens.sm),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                s.discoveryUnavailable,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: scheme.error),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: running || _discoveryBusy
-                                  ? null
-                                  : _restartDiscovery,
-                              child: Text(s.discoveryRetry),
-                            ),
-                          ],
-                        ),
-                      )
-                    else if (_hosts.isEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: Dimens.xs),
-                        child: Row(
-                          children: [
-                            const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            const SizedBox(width: Dimens.sm),
-                            Expanded(
-                              child: Text(
-                                s.discoverySearching,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: scheme.onSurfaceVariant),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: Dimens.sm),
-                        child: Text(
-                          s.discoveryEmpty,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ),
-                    ] else
-                      for (final host in _hosts)
-                        _HostTile(
-                          title: host.name,
-                          subtitle: host.address,
-                          selected: _selectedInstance == host.instance,
-                          enabled: !running,
-                          onTap: () => _selectHost(host.instance),
-                        ),
-                    _HostTile(
-                      title: s.hostManual,
-                      selected: _selectedInstance == null,
-                      enabled: !running,
-                      onTap: _selectManual,
-                    ),
-                    if (_selectedInstance == null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          Dimens.xl,
-                          0,
-                          0,
-                          Dimens.sm,
-                        ),
-                        child: SizedBox(
-                          width: 280,
-                          child: TextField(
-                            key: manualHostFieldKey,
-                            controller: _manualCtrl,
-                            enabled: !running,
-                            keyboardType: TextInputType.url,
-                            decoration: InputDecoration(
-                              hintText: s.hostManualHint,
-                            ),
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        ),
-                      ),
-                  ],
+                        )
+                      : Icon(running ? Icons.stop : Icons.play_arrow),
+                  label: Text(running ? s.stopSending : s.startSending),
                 ),
-              ),
-              const SizedBox(height: Dimens.lg),
-              HbCard(
+              ],
+            ),
+            if (running &&
+                ss.link != SenderLinkState.connected &&
+                ss.lastError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: Dimens.sm),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _StatTile(
-                      label: s.rtt,
-                      value: running && ss.link == SenderLinkState.connected
-                          ? fmtMs(ss.rttMs)
-                          : '—',
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: scheme.error,
                     ),
-                    _StatTile(
-                      label: s.packetsSent,
-                      value: running ? '${ss.sentPackets}' : '—',
-                    ),
+                    const SizedBox(width: 6),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            s.level,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                          const SizedBox(height: 6),
-                          LevelBar(dbfs: ss.levelDbfs),
-                        ],
+                      child: Text(
+                        '${s.connectionIssue}：${ss.lastError}',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.error),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: Dimens.sm),
-              Text(
-                s.senderFootnote,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: scheme.onSurfaceVariant),
+            if (running && Platform.isAndroid && _captureStatus.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: Dimens.xs),
+                child: Text(
+                  '${s.captureState}：$_captureStatus',
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
+                ),
               ),
-              const SizedBox(height: Dimens.md),
-              const DiagnosticsLogCard(),
-            ],
-          );
-        },
-      ),
+            const SizedBox(height: Dimens.lg),
+            // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
+            // ——名字随会话握手已发出，采集设备在会话构造期固定。
+            HbCard(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Dimens.lg,
+                vertical: Dimens.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.deviceSection,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: Dimens.xs),
+                  // 两个控件同排：宽屏只占一行高度（列表尽量短），窄屏
+                  // （安卓 360dp）退回整宽，避免固定宽撑破卡片。
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final fieldWidth = constraints.maxWidth >= 664
+                          ? 320.0
+                          : constraints.maxWidth;
+                      return Wrap(
+                        spacing: Dimens.sm,
+                        runSpacing: Dimens.sm,
+                        children: [
+                          SizedBox(
+                            width: fieldWidth,
+                            child: TextField(
+                              key: deviceNameFieldKey,
+                              controller: _deviceNameCtrl,
+                              enabled: !running,
+                              decoration: InputDecoration(
+                                labelText: s.deviceName,
+                                hintText: s.deviceNameHint,
+                              ),
+                              onChanged: (v) => settings.deviceName = v,
+                            ),
+                          ),
+                          if (Platform.isWindows)
+                            SizedBox(
+                              width: fieldWidth,
+                              child: AudioDeviceDropdown(
+                                key: captureDeviceFieldKey,
+                                label: s.inputDevice,
+                                defaultLabel: s.defaultDevice,
+                                devices: _audioDevices,
+                                value: settings.captureDevice,
+                                // 运行中也可切换：只重开采集 worker，发送
+                                // 线程与网络会话继续跑。
+                                enabled:
+                                    _audioDevicesLoaded && !_switchingDevice,
+                                onChanged: _onCaptureDeviceChanged,
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  if (!Platform.isWindows)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Dimens.xs),
+                      child: Text(
+                        s.deviceUnsupported,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Dimens.lg),
+            // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
+            // 会话不会因改名迁移到别的群组）。
+            HbCard(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Dimens.lg,
+                vertical: Dimens.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.group,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: Dimens.xs),
+                  Text(
+                    s.groupHint,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: Dimens.sm),
+                  SizedBox(
+                    width: 320,
+                    child: TextField(
+                      key: groupNameFieldKey,
+                      controller: _groupCtrl,
+                      enabled: !running,
+                      decoration: InputDecoration(
+                        labelText: s.groupNameLabel,
+                        hintText: s.groupNameHint,
+                      ),
+                      onChanged: (v) => settings.groupName = v,
+                    ),
+                  ),
+                  const SizedBox(height: Dimens.sm),
+                  SizedBox(
+                    width: 320,
+                    child: TextField(
+                      key: groupPasswordFieldKey,
+                      controller: _passwordCtrl,
+                      enabled: !running,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: s.groupPassword,
+                        hintText: s.groupPasswordHint,
+                      ),
+                      onChanged: settings.setGroupPassword,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Dimens.lg),
+            HbCard(
+              padding: const EdgeInsets.symmetric(
+                horizontal: Dimens.lg,
+                vertical: Dimens.md,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.targetHost,
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: running || _discoveryBusy
+                            ? null
+                            : _restartDiscovery,
+                        tooltip: s.discoveryRetry,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    s.discoveredHosts,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: Dimens.xs),
+                  if (_discoveryError)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Dimens.sm),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.discoveryUnavailable,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.error),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: running || _discoveryBusy
+                                ? null
+                                : _restartDiscovery,
+                            child: Text(s.discoveryRetry),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (_hosts.isEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Dimens.xs),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: Dimens.sm),
+                          Expanded(
+                            child: Text(
+                              s.discoverySearching,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Dimens.sm),
+                      child: Text(
+                        s.discoveryEmpty,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ] else
+                    for (final host in _hosts)
+                      _HostTile(
+                        title: host.name,
+                        subtitle: host.address,
+                        selected: _selectedInstance == host.instance,
+                        enabled: !running,
+                        onTap: () => _selectHost(host.instance),
+                      ),
+                  _HostTile(
+                    title: s.hostManual,
+                    selected: _selectedInstance == null,
+                    enabled: !running,
+                    onTap: _selectManual,
+                  ),
+                  if (_selectedInstance == null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Dimens.xl,
+                        0,
+                        0,
+                        Dimens.sm,
+                      ),
+                      child: SizedBox(
+                        width: 280,
+                        child: TextField(
+                          key: manualHostFieldKey,
+                          controller: _manualCtrl,
+                          enabled: !running,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            hintText: s.hostManualHint,
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Dimens.lg),
+            HbCard(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _StatTile(
+                    label: s.rtt,
+                    value: running && ss.link == SenderLinkState.connected
+                        ? fmtMs(ss.rttMs)
+                        : '—',
+                  ),
+                  _StatTile(
+                    label: s.packetsSent,
+                    value: running ? '${ss.sentPackets}' : '—',
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          s.level,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 6),
+                        LevelBar(dbfs: ss.levelDbfs),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Dimens.sm),
+            Text(
+              s.senderFootnote,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: Dimens.md),
+            const DiagnosticsLogCard(),
+          ],
+        );
+      },
     );
   }
 
