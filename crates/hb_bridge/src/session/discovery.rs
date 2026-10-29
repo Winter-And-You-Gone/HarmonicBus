@@ -36,6 +36,10 @@ use hb_net::{
 const BCAST_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 /// Reply-collection window of one probe.
 const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
+/// How long a broadcast-found receiver stays listed without a fresh answer.
+/// Must exceed a few probe intervals: a single lost reply must not blank the
+/// list (that caused a 1 Hz "found ↔ searching" flicker in group mode).
+const BCAST_TTL: Duration = Duration::from_secs(5);
 
 /// Process-wide discovery health for the diagnostics panel (one browsing
 /// session at a time — the UI owns it).
@@ -111,9 +115,12 @@ pub(crate) struct DiscoveryCore {
     /// Last announced endpoints keyed by mDNS instance (BTreeMap keeps the
     /// UI order stable across polls).
     seen: Mutex<BTreeMap<String, ReceiverEndpoint>>,
-    /// Broadcast-discovery results keyed by source IP; replaced on every
-    /// probe so stale receivers expire naturally.
-    bcast: Mutex<BTreeMap<IpAddr, BroadcastEndpoint>>,
+    /// Broadcast-discovery results keyed by source IP. Entries carry a
+    /// last-seen time and expire only after [BCAST_TTL] of silence — a probe's
+    /// reply window is lossy (300 ms), so replacing the table wholesale made
+    /// the list flap between "found" and "searching" every second (field
+    /// report: group mode, list flickered and the send button was unclickable).
+    bcast: Mutex<BTreeMap<IpAddr, (BroadcastEndpoint, Instant)>>,
     /// Last probe wall-clock (poll runs on a single pusher thread).
     last_probe: Mutex<Option<Instant>>,
     /// This machine's IPv4 addresses: endpoints on them are the local
@@ -215,6 +222,7 @@ impl DiscoveryCore {
         match probed {
             Ok(endpoints) => {
                 let count = endpoints.len();
+                let now = Instant::now();
                 let mut bcast = self.bcast.lock().unwrap();
                 {
                     let mut st = status().lock().unwrap();
@@ -223,18 +231,22 @@ impl DiscoveryCore {
                     st.bcast_count = count;
                     st.last_probe_ms = Some(0);
                 }
-                if bcast.len() == endpoints.len()
-                    && endpoints
-                        .iter()
-                        .all(|e| bcast.get(&e.ctrl_addr.ip()).is_some_and(|old| old == e))
-                {
-                    return false;
+                // 合并而非替换：本轮应答的刷新时间戳，未应答的在 TTL 内保留。
+                // 这样单次丢应答不会让列表闪空（群组模式下广播是唯一通道，
+                // 每轮都可能漏掉一个应答）。
+                let mut changed = false;
+                for ep in endpoints {
+                    let ip = ep.ctrl_addr.ip();
+                    match bcast.get(&ip) {
+                        Some((old, _)) if *old == ep => {}
+                        _ => changed = true,
+                    }
+                    bcast.insert(ip, (ep, now));
                 }
-                *bcast = endpoints
-                    .into_iter()
-                    .map(|e| (e.ctrl_addr.ip(), e))
-                    .collect();
-                true
+                let before = bcast.len();
+                bcast.retain(|_, (_, seen)| now.duration_since(*seen) < BCAST_TTL);
+                changed |= bcast.len() != before;
+                changed
             }
             Err(e) => {
                 let mut st = status().lock().unwrap();
@@ -291,7 +303,7 @@ impl Drop for DiscoveryCore {
 /// endpoints hosted on a local interface are dropped; endpoints of another
 /// group are dropped (`want` = the browsed group, `None` = 默认群组).
 fn merge_snapshots(
-    bcast: &BTreeMap<IpAddr, BroadcastEndpoint>,
+    bcast: &BTreeMap<IpAddr, (BroadcastEndpoint, Instant)>,
     seen: &BTreeMap<String, ReceiverEndpoint>,
     local_ips: &HashSet<IpAddr>,
     want: Option<[u8; hb_net::GID_LEN]>,
@@ -300,7 +312,7 @@ fn merge_snapshots(
     // Broadcast replies are already group-filtered by `probe`, but the same
     // filter is applied here so a stale map cannot leak another group while
     // the UI is switching groups.
-    for (ip, e) in bcast {
+    for (ip, (e, _)) in bcast {
         if local_ips.contains(ip) {
             continue;
         }
@@ -354,10 +366,13 @@ mod tests {
         let mut bcast = BTreeMap::new();
         bcast.insert(
             ip,
-            BroadcastEndpoint {
-                name: "broadcast 名".into(),
-                ctrl_addr: SocketAddr::from(([192, 168, 5, 14], 46000)),
-            },
+            (
+                BroadcastEndpoint {
+                    name: "broadcast 名".into(),
+                    ctrl_addr: SocketAddr::from(([192, 168, 5, 14], 46000)),
+                },
+                Instant::now(),
+            ),
         );
         let mut seen = BTreeMap::new();
         seen.insert(
@@ -376,17 +391,23 @@ mod tests {
         let mut bcast = BTreeMap::new();
         bcast.insert(
             IpAddr::from([192, 168, 5, 20]),
-            BroadcastEndpoint {
-                name: "书房接收端".into(),
-                ctrl_addr: SocketAddr::from(([192, 168, 5, 20], 46000)),
-            },
+            (
+                BroadcastEndpoint {
+                    name: "书房接收端".into(),
+                    ctrl_addr: SocketAddr::from(([192, 168, 5, 20], 46000)),
+                },
+                Instant::now(),
+            ),
         );
         bcast.insert(
             IpAddr::from([192, 168, 5, 21]),
-            BroadcastEndpoint {
-                name: "客厅接收端".into(),
-                ctrl_addr: SocketAddr::from(([192, 168, 5, 21], 46000)),
-            },
+            (
+                BroadcastEndpoint {
+                    name: "客厅接收端".into(),
+                    ctrl_addr: SocketAddr::from(([192, 168, 5, 21], 46000)),
+                },
+                Instant::now(),
+            ),
         );
         let mut seen = BTreeMap::new();
         seen.insert(
@@ -407,10 +428,13 @@ mod tests {
         let mut bcast = BTreeMap::new();
         bcast.insert(
             IpAddr::from([192, 168, 5, 14]),
-            BroadcastEndpoint {
-                name: "本机".into(),
-                ctrl_addr: SocketAddr::from(([192, 168, 5, 14], 46000)),
-            },
+            (
+                BroadcastEndpoint {
+                    name: "本机".into(),
+                    ctrl_addr: SocketAddr::from(([192, 168, 5, 14], 46000)),
+                },
+                Instant::now(),
+            ),
         );
         let mut seen = BTreeMap::new();
         seen.insert("self".to_owned(), mdns("self", "本机", [192, 168, 5, 14]));
@@ -420,6 +444,46 @@ mod tests {
         let out = merge_snapshots(&bcast, &seen, &local, None);
         let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["另一台"]);
+    }
+
+    /// 列表抖动回归（2026-10-28 现场）：群组模式下 mDNS 常被 AP 过滤，只剩
+    /// 广播通道；单次探测窗口（300ms）漏掉应答时，旧实现整表替换会让列表
+    /// 每秒在"有一台"与"搜索中"之间闪烁，发送按钮永远点不了。加入 TTL 后，
+    /// 单轮漏答必须不影响可见列表，连续 TTL 内不应答才移除。
+    #[test]
+    fn lost_probe_round_does_not_blank_the_list() {
+        let ip: IpAddr = IpAddr::from([192, 168, 5, 14]);
+        let ep = BroadcastEndpoint {
+            name: "接收端".into(),
+            ctrl_addr: SocketAddr::from(([192, 168, 5, 14], 46000)),
+        };
+        let seen = BTreeMap::new();
+        let local = HashSet::new();
+        let now = Instant::now();
+
+        let mut bcast: BTreeMap<IpAddr, (BroadcastEndpoint, Instant)> = BTreeMap::new();
+        bcast.insert(ip, (ep.clone(), now));
+        assert_eq!(
+            merge_snapshots(&bcast, &seen, &local, None).len(),
+            1,
+            "有应答时应可见"
+        );
+
+        // 模拟"本轮没有任何应答"：poll 只做 retain，不做替换。
+        let mut after_miss = bcast.clone();
+        after_miss.retain(|_, (_, seen_at)| now.duration_since(*seen_at) < BCAST_TTL);
+        assert_eq!(
+            merge_snapshots(&after_miss, &seen, &local, None).len(),
+            1,
+            "漏答一轮不得让列表变空（正是现场闪烁的成因）"
+        );
+
+        // 超过 TTL 才淘汰。
+        let mut after_ttl: BTreeMap<IpAddr, (BroadcastEndpoint, Instant)> = BTreeMap::new();
+        after_ttl.insert(ip, (ep, now - BCAST_TTL - Duration::from_millis(1)));
+        let later = Instant::now();
+        after_ttl.retain(|_, (_, seen_at)| later.duration_since(*seen_at) < BCAST_TTL);
+        assert!(after_ttl.is_empty(), "超过 TTL 的接收端应被淘汰");
     }
 
     /// 群组隔离（docs/protocol.md §0「群组」）：浏览某群组时，其他群组的

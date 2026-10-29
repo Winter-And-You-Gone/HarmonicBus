@@ -62,6 +62,13 @@ class _SenderPageState extends State<SenderPage> {
   /// 否则 RealBridge 每 500 ms 的快照会把手动选择抢回去。
   bool _manualSelected = false;
 
+  /// 选中项从列表中消失的起始时刻（去抖用）。见 [_selectionLossGrace]。
+  DateTime? _selectionMissingSince;
+
+  /// 选中项持续缺失多久才回退手动。群组模式下发现只有广播通道，单轮探测
+  /// 漏应答属常态；比 Rust 侧 5s TTL 再宽一点，避免两层边界互相放大。
+  static const _selectionLossGrace = Duration(seconds: 8);
+
   bool _discoveryError = false;
   bool _discoveryBusy = false;
 
@@ -178,11 +185,23 @@ class _SenderPageState extends State<SenderPage> {
       // 刷新时 stop 推的空列表不是“接收端下线”，保留当前选择等新列表。
       if (_restartingDiscovery && hosts.isEmpty) return;
       final selected = _selectedInstance;
-      if (selected != null && !hosts.any((h) => h.instance == selected)) {
-        // a) 选中的接收端下线：回退手动，且不自动改选其他接收端
-        //    （避免声音被悄悄发到另一台机器）。
-        _selectedInstance = null;
-        _manualSelected = true;
+      if (selected != null) {
+        if (hosts.any((h) => h.instance == selected)) {
+          _selectionMissingSince = null; // 又出现了：撤销倒计时
+        } else {
+          // 群组模式下 mDNS 常被 AP 过滤、只剩广播通道，单轮探测漏一个应答
+          // 就会让列表短暂缺项。旧实现在缺失的瞬间就回退手动，于是选中态
+          // 每秒被清空、按钮永远点不了。这里去抖：持续缺失超过宽限才回退。
+          final since = _selectionMissingSince ??= DateTime.now();
+          if (DateTime.now().difference(since) >= _selectionLossGrace &&
+              hosts.isNotEmpty) {
+            // a) 接收端确实下线：回退手动，且不自动改选其他接收端
+            //    （避免声音被悄悄发到另一台机器）。
+            _selectedInstance = null;
+            _manualSelected = true;
+            _selectionMissingSince = null;
+          }
+        }
       }
       // b) 首次发现结果自动选第一项，提升首次使用体验；用户已手动选择或
       //    已输入文本时不打扰。
@@ -191,6 +210,7 @@ class _SenderPageState extends State<SenderPage> {
           _manualCtrl.text.trim().isEmpty &&
           hosts.isNotEmpty) {
         _selectedInstance = hosts.first.instance;
+        _selectionMissingSince = null;
       }
     });
   }

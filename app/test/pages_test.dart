@@ -405,6 +405,35 @@ void main() {
     expect(zh.jitterLockedHintFmt, isNot(en.jitterLockedHintFmt));
     expect(zh.runtimeMovedHint, isNot(en.runtimeMovedHint));
   });
+  testWidgets('发现列表短暂抖动不清空选中（群组模式广播漏应答）', (tester) async {
+    final bridge = MockBridge();
+    await pumpApp(tester, bridge: bridge);
+    await tester.tap(find.text('采集端'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1)); // 首次列表就绪
+    expect(find.text('客厅接收端'), findsOneWidget);
+
+    // 用户显式选中一台。
+    await tester.tap(find.text('客厅接收端'));
+    await tester.pump();
+    final buttonBefore = tester.widget<FilledButton>(
+      find.ancestor(of: find.text('开始发送'), matching: find.byType(FilledButton)),
+    );
+    expect(buttonBefore.onPressed, isNotNull, reason: '选中后应可发送');
+
+    // 模拟群组模式下的广播抖动：列表短暂为空、再短暂缺项，反复几轮。
+    for (var i = 0; i < 3; i++) {
+      bridge.emitHosts(const []);
+      await tester.pump(const Duration(milliseconds: 500));
+      bridge.emitHosts(MockBridge.defaultDiscoveredHosts);
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    // 选中与可发送状态必须存活（旧实现每秒被清回手动输入）。
+    final buttonAfter = tester.widget<FilledButton>(
+      find.ancestor(of: find.text('开始发送'), matching: find.byType(FilledButton)),
+    );
+    expect(buttonAfter.onPressed, isNotNull, reason: '发现列表抖动不应清掉已选目标，否则按钮无法点击');
+  });
 }
 
 /// 记录 `startDiscovery` 的群组参数；其余行为沿用 MockBridge。

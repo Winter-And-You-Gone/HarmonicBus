@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'api.dart';
 
 /// MockBridge：1Hz 定时器模拟引擎统计，驱动全部 UI 开发与测试。
@@ -86,6 +88,14 @@ class MockBridge implements HarmonicBusBridge {
   @override
   Stream<List<DiscoveredHost>> get discoveredHostsStream =>
       _discoveryCtrl.stream;
+
+  /// 测试用：直接推一帧发现列表，模拟真实广播探测结果时有时无
+  /// （群组模式下只剩广播通道，单轮漏应答会让列表短暂缺项）。
+  @visibleForTesting
+  void emitHosts(List<DiscoveredHost> hosts) {
+    if (_disposed) return;
+    _discoveryCtrl.add(List<DiscoveredHost>.unmodifiable(hosts));
+  }
 
   @override
   Future<void> startDiscovery({required String group}) async {
