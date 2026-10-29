@@ -30,6 +30,9 @@ const deviceNameFieldKey = Key('sender.deviceName');
 /// 采集设备下拉框（仅 Windows 有枚举入口）。
 const captureDeviceFieldKey = Key('sender.captureDevice');
 
+/// 「当前采集到的是静音」提示条（选错采集设备时的可见反馈）。
+const silentCaptureHintKey = Key('sender.silentCaptureHint');
+
 /// 采集端发送页：本机设备/采集设备、群组、目标主机、连接状态、RTT / 已发包 / 电平。
 class SenderPage extends StatefulWidget {
   const SenderPage({super.key});
@@ -67,6 +70,17 @@ class _SenderPageState extends State<SenderPage> {
 
   /// 最近一帧发送快照是否处于运行态（切换设备只在运行中有意义）。
   bool _senderRunning = false;
+
+  /// 运行中连续读到数字静音的秒数（快照 1 Hz）。达到阈值才提示，避免
+  /// 用户只是暂停播放就弹警告；在 builder 里累加（同 [_senderRunning]，
+  /// 那里不能 setState）。
+  int _silentTicks = 0;
+
+  /// 连续静音多少秒开始提示。
+  static const int _silentTicksToHint = 5;
+
+  /// 判定为"数字静音"的电平阈值（dBFS）：低于它基本可确定采集到的是零样本。
+  static const double _silentDbfs = -90;
 
   /// 正在重开采集设备：切换期间禁用下拉框，防止连点重复重开。
   bool _switchingDevice = false;
@@ -345,6 +359,12 @@ class _SenderPageState extends State<SenderPage> {
         final running = ss.running;
         // 供设备切换判断运行态（builder 里不能直接 setState）。
         _senderRunning = running;
+        // 连续静音计数：采集设备选错（虚拟声卡没声音进来）时链路一切正常，
+        // 只有电平恒为 -120 dBFS——不给提示用户只能看到"连接着但没声音"。
+        _silentTicks = running && ss.levelDbfs <= _silentDbfs
+            ? _silentTicks + 1
+            : 0;
+        final showSilentHint = _silentTicks >= _silentTicksToHint;
         // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
         final canPress = !_busy && (running || _chosenHost != null);
         return ListView(
@@ -401,6 +421,39 @@ class _SenderPageState extends State<SenderPage> {
                       ),
                     ),
                   ],
+                ),
+              ),
+            if (showSilentHint)
+              Padding(
+                key: silentCaptureHintKey,
+                padding: const EdgeInsets.only(top: Dimens.sm),
+                child: Container(
+                  padding: const EdgeInsets.all(Dimens.sm),
+                  decoration: BoxDecoration(
+                    color: AppColor.warnBg,
+                    borderRadius: BorderRadius.circular(Dimens.radiusMd),
+                    border: Border.all(
+                      color: AppColor.warn.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.volume_off_outlined,
+                        size: 16,
+                        color: AppColor.warn,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          s.silentCaptureHint,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: AppColor.warn),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             if (running && Platform.isAndroid && _captureStatus.isNotEmpty)

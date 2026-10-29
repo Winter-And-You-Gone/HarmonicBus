@@ -73,6 +73,7 @@ class Strings {
     required this.autoSaveHint,
     required this.versionFooter,
     required this.connectionIssue,
+    required this.silentCaptureHint,
     required this.captureState,
     required this.diagnostics,
     required this.diagnosticsHint,
@@ -241,6 +242,10 @@ class Strings {
   /// 发送端连接问题提示前缀（后接 Rust 给出的原因）。
   final String connectionIssue;
 
+  /// 运行中采集到的电平持续为数字静音时的提示（多半选错了采集设备，
+  /// 例如选了虚拟声卡但系统声音没路由进去）。
+  final String silentCaptureHint;
+
   /// Android 采集状态行（授权状态 + AudioRecord 帧数）。
   final String captureState;
 
@@ -369,8 +374,10 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.4.3',
+    versionFooter: 'HarmonicBus v1.4.4',
     connectionIssue: '连接问题',
+    silentCaptureHint:
+        '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
     diagnostics: '诊断信息',
     diagnosticsHint: '开发/排障用：本机网卡、接收端/采集端状态、发现通道健康度；出问题时点复制发给开发者。',
@@ -482,8 +489,10 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.4.3',
+    versionFooter: 'HarmonicBus v1.4.4',
     connectionIssue: 'Connection problem',
+    silentCaptureHint:
+        'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',
     diagnostics: 'Diagnostics',
     diagnosticsHint: 'Development aid: local interfaces, receiver/sender state and discovery health. Copy this and send it when something fails.',
