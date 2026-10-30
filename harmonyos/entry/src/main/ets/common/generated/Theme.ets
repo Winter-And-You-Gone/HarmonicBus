@@ -143,17 +143,17 @@ export class ControlSpec {
 
 /** SelectSpec: dropdown / select. */
 export class SelectSpec {
-  static readonly menuPadY: number = 4;
-  static readonly menuPadX: number = 4;
+  static readonly menuPadY: number = 8;
+  static readonly menuPadX: number = 8;
   static readonly menuMaxHeight: number = 280;
-  static readonly menuRadius: number = 8;
-  static readonly menuShadowBlur: number = 12;
-  static readonly menuShadowAlpha: number = 0.08;
+  static readonly menuRadius: number = 10;
+  static readonly menuShadowBlur: number = 16;
+  static readonly menuShadowAlpha: number = 0.12;
   static readonly viewportGap: number = 2;
-  static readonly itemHeight: number = 28;
-  static readonly itemHeightMobile: number = 44;
-  static readonly itemPadX: number = 8;
-  static readonly itemPadY: number = 4;
+  static readonly itemHeight: number = 34;
+  static readonly itemHeightMobile: number = 46;
+  static readonly itemPadX: number = 10;
+  static readonly itemPadY: number = 6;
   static readonly itemRadius: number = 6;
   static readonly itemFont: number = 14;
   static readonly itemFontMobile: number = 15;

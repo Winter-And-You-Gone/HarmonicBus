@@ -22,7 +22,7 @@ void main() {
       expect(TokControl.fieldHeight, 32);
       expect(TokControl.fieldHeightMobile, 48);
       expect(TokControl.tapTargetMin, 48);
-      expect(TokSelect.menuRadius, 8);
+      expect(TokSelect.menuRadius, 10);
       expect(TokText.bodyMedium, 14);
       expect(TokWeight.regular, 400);
       expect(TokWeight.strong, 700);

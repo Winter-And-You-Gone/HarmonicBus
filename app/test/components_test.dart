@@ -158,7 +158,7 @@ void main() {
       expect(Dimens.controlHeight, 32);
       expect(Dimens.titleBarHeight, 38);
       expect(TokControl.fieldHeight, 32);
-      expect(TokSelect.itemHeight, 28);
+      expect(TokSelect.itemHeight, 34);
     });
 
     test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌蓝', () {

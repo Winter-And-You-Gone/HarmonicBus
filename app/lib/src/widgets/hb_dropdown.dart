@@ -71,7 +71,7 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
             ),
             // ZCode SelectContent = `shadow-md`：闭合态的输入框本身没有阴影，
             // 只有展开的面板有一层很轻的投影（v1.5.2 曾把两者一起清零）。
-            elevation: const WidgetStatePropertyAll(3),
+            elevation: const WidgetStatePropertyAll(6),
             shadowColor: WidgetStatePropertyAll(
               Colors.black.withValues(alpha: TokSelect.menuShadowAlpha),
             ),
@@ -101,6 +101,7 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: TokSelect.menuPadX,
+                    vertical: TokSelect.menuPadY,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,

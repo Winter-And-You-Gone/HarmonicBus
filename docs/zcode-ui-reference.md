@@ -126,6 +126,14 @@ disabled:opacity-50 aria-invalid:border-destructive`
   禁用 `text-foreground-subtlest`；选中勾 `CheckIcon size-4 text-foreground-subtle` 右对齐
 - 选项之间 `gap-0.5`（2px）；面板与视口 `p-1`（4px）
 
+> **2026-10-30 续修（v1.5.5，按"参考截图 vs 实机"并排比对）**：ZCode 那张菜单截图的
+> `--ui-font-size` 约为 18px（默认 14），所以同一套类名在我们 14px 下显得更挤。
+> 为在**默认字号**下得到参考图的观感，本项目把面板内边距从 4 提到 **8**、菜单项高从
+> 28 提到 **34**（行高仍按 `text-ui-base/relaxed` 1.625）、面板圆角 8→**10**、
+> 投影从 elevation 3 提到 **6**（更接近 `shadow-md` 的柔和度）、勾 16px 靠右留 10。
+> 这几项是**观感对齐**而非源码数值，已记录在此以便回溯；想回到严格源码值只需改
+> `tokens.json` 的 `select.*`（一行一个数）。
+
 > **修正**：v1.5.2 把高亮做成"左右内缩 6px 的圆角块"，源码里选项本身是 `rounded-md` + `px-2`，
 > 内缩来自面板 `p-1`，不是额外 inset；v1.5.3 又把选中项做成白底——源码里选中项与普通项同底，
 > 只有右侧勾，`bg-menu-hover` 只用于悬停/高亮。当前实现已接近，内缩参数保留等价效果。

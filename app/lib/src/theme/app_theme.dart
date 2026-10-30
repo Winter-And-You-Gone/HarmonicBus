@@ -475,7 +475,10 @@ class AppTheme {
       Size(0, touch ? TokSelect.itemHeightMobile : TokSelect.itemHeight),
     ),
     padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: TokSelect.itemPadX),
+      EdgeInsets.symmetric(
+        horizontal: TokSelect.itemPadX,
+        vertical: TokSelect.itemPadY,
+      ),
     ),
     // ZCode 的高亮块左右各缩进（itemInsetX）、自带 itemRadius 圆角，不贯穿
     // 到面板边缘；项本身用 padding 而不是整行底色来实现这个内缩。
@@ -489,7 +492,8 @@ class AppTheme {
       TextStyle(
         fontSize: touch ? TokSelect.itemFontMobile : TokSelect.itemFont,
         fontWeight: weightRegular,
-        height: 1.2,
+        // ZCode 菜单项用 `text-ui-base/relaxed`（1.625），行间才有呼吸感。
+        height: 1.625,
       ),
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),

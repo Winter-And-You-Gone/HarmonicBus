@@ -156,17 +156,17 @@ class TokControl {
 class TokSelect {
   TokSelect._();
 
-  static const double menuPadY = 4.0;
-  static const double menuPadX = 4.0;
+  static const double menuPadY = 8.0;
+  static const double menuPadX = 8.0;
   static const double menuMaxHeight = 280.0;
-  static const double menuRadius = 8.0;
-  static const double menuShadowBlur = 12.0;
-  static const double menuShadowAlpha = 0.08;
+  static const double menuRadius = 10.0;
+  static const double menuShadowBlur = 16.0;
+  static const double menuShadowAlpha = 0.12;
   static const double viewportGap = 2.0;
-  static const double itemHeight = 28.0;
-  static const double itemHeightMobile = 44.0;
-  static const double itemPadX = 8.0;
-  static const double itemPadY = 4.0;
+  static const double itemHeight = 34.0;
+  static const double itemHeightMobile = 46.0;
+  static const double itemPadX = 10.0;
+  static const double itemPadY = 6.0;
   static const double itemRadius = 6.0;
   static const double itemFont = 14.0;
   static const double itemFontMobile = 15.0;
