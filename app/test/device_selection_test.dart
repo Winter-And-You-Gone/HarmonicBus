@@ -221,7 +221,7 @@ void main() {
       );
       expect(
         (decoration.borderRadius! as BorderRadius).topLeft.x,
-        TokSelect.triggerRadius,
+        TokControl.radius,
       );
       expect((decoration.border! as Border).top.color, AppColor.border);
     });

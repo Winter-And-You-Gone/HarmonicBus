@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
 import '../theme/metrics.dart';
+import 'hb_control.dart';
 
 /// 一个可选项。[enabled] 为 false 时不可点、键盘导航会跳过。
 class HbSelectOption<T> {
@@ -423,17 +424,13 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
 
   Widget _buildTrigger(HbMetrics metrics) {
     final current = _current;
-    // 描边状态机完全照 ZCode：默认 border、悬停 border-hover、聚焦/展开
-    // border-hover（源码 input 变体的 focus-visible:border-input-border-focused
-    // 在 zai-light 里就等于 border-hover，不是品牌蓝）。底色恒为 input。
-    final Color borderColor;
-    if (!widget.enabled) {
-      borderColor = AppColor.border;
-    } else if (_open || _hovered || _buttonFocused) {
-      borderColor = AppColor.borderHover;
-    } else {
-      borderColor = AppColor.border;
-    }
+    // 描边状态机与输入框共用同一份实现（hb_control.dart），不在这里重写一遍：
+    // 默认 border、悬停/聚焦/展开 border-hover，禁用整体 opacity-50。
+    final borderColor = hbControlBorderColor(
+      enabled: widget.enabled,
+      hovered: _hovered,
+      active: _open || _buttonFocused,
+    );
 
     final trigger = Semantics(
       button: true,
@@ -471,13 +468,7 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
                     left: TokSelect.triggerPadLeft,
                     right: TokSelect.triggerPadRight,
                   ),
-                  decoration: BoxDecoration(
-                    color: AppColor.input,
-                    borderRadius: BorderRadius.circular(
-                      TokSelect.triggerRadius,
-                    ),
-                    border: Border.all(color: borderColor, width: 1),
-                  ),
+                  decoration: hbControlDecoration(borderColor: borderColor),
                   child: Row(
                     children: [
                       Expanded(
@@ -641,8 +632,10 @@ class HbSelectItemTile extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
+        // 必须是普通 Container：ZCode 的选项底色是 `bg-menu-hover` 的瞬时切换，
+        // 没有 transition。用 AnimatedContainer 做 80ms 渐变时，鼠标从 A 移到 B
+        // 的那几十毫秒里 A 在淡出、B 在淡入，会看到"上下两行同时发灰"。
+        child: Container(
           height: height,
           padding: const EdgeInsets.symmetric(
             horizontal: TokSelect.itemPadX,

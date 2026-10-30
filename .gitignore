@@ -24,3 +24,4 @@ harmonyos/**/oh_modules/
 harmonyos/entry/libs/arm64-v8a/libhb_bridge.so
 harmonyos/.hvigor/
 harmonyos/local.properties
+app/test/failures/

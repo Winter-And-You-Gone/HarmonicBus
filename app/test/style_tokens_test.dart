@@ -43,14 +43,19 @@ void main() {
       final desktop = AppTheme.light(platform: TargetPlatform.windows);
       final mobile = AppTheme.light(platform: TargetPlatform.android);
 
-      expect(desktop.inputDecorationTheme.constraints?.minHeight, 32);
-      expect(mobile.inputDecorationTheme.constraints?.minHeight, 48);
-      expect(mobile.inputDecorationTheme.contentPadding, isNotNull);
-      expect(
-        (mobile.inputDecorationTheme.hintStyle?.fontSize ?? 0) >
-            (desktop.inputDecorationTheme.hintStyle?.fontSize ?? 0),
-        isTrue,
-      );
+      // 输入框规格已从 InputDecorationTheme 搬到 HbTextField 自绘外框，
+      // 数值仍只在 tokens 里：桌面 32/14、触摸 48/15。
+      // （渲染级断言在 hb_form_test 的「控件高度：桌面 32、触摸 48」里。）
+      expect(TokControl.fieldHeight, 32);
+      expect(TokControl.fieldHeightMobile, 48);
+      expect(TokControl.fieldFont, 14);
+      expect(TokControl.fieldFontMobile, 15);
+      expect(TokControl.radius, 8);
+      // 主题里不应再配置任何输入框边框：那份 enabledBorder 会被 TextField
+      // 优先采用，在自绘外框里再画一圈内嵌圆角矩形。
+      expect(desktop.inputDecorationTheme.border, isNull);
+      expect(desktop.inputDecorationTheme.enabledBorder, isNull);
+      expect(desktop.inputDecorationTheme.focusedBorder, isNull);
       // 按钮同一套档位：桌面 32（size=lg），触摸平台 48（触摸目标）。
       expect(
         desktop.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
@@ -62,7 +67,7 @@ void main() {
       );
     });
 
-    testWidgets('渲染高度：桌面 ≈38、安卓 ≈48', (tester) async {
+    testWidgets('渲染高度：桌面 32、安卓 48', (tester) async {
       Future<double> heightFor(TargetPlatform platform) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -77,7 +82,18 @@ void main() {
         // 主题切换是 200ms 的 AnimatedTheme：不 settle 会读到上一个平台。
         await tester.pumpAndSettle();
         // 量输入框本体：HbTextField 外面还挂了标签行（框外标签）。
-        return tester.getSize(find.byType(TextField)).height;
+        // 高度由自绘外框（AnimatedContainer）决定；内部的 TextField 只是
+        // 行内文本，高度≈17，不能再拿它当"输入框高度"。
+        return tester
+            .getSize(
+              find
+                  .descendant(
+                    of: find.byType(HbTextField),
+                    matching: find.byType(AnimatedContainer),
+                  )
+                  .first,
+            )
+            .height;
       }
 
       final desktop = await heightFor(TargetPlatform.windows);
@@ -87,7 +103,7 @@ void main() {
       expect(mobile - desktop, greaterThanOrEqualTo(8));
     });
 
-    testWidgets('下拉框闭合态与输入框同高（同一份 InputDecoration）', (tester) async {
+    testWidgets('下拉框闭合态与输入框同高（同一套 hbControlDecoration）', (tester) async {
       Future<Size> pumpBoth(TargetPlatform platform) async {
         await tester.pumpWidget(
           MaterialApp(

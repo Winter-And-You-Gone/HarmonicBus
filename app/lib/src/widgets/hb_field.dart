@@ -3,21 +3,21 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
 import '../theme/metrics.dart';
+import 'hb_control.dart';
 
-/// 全应用唯一的文本输入控件。
+/// 全应用唯一的文本输入控件（ZCode `input size=lg` 的复刻）。
 ///
-/// 存在的意义不是包装 [TextField]，而是**保证所有输入框是同一个样子**：
-/// 外观（高度、内边距、字号、描边、浮动标签）全部来自主题令牌
-/// `ui-contract/tokens.json` → `InputDecorationTheme` + [HbMetrics]，
-/// 页面只声明业务语义（标签、提示、回调）。
+/// 为什么不再用 `InputDecorator` / `InputDecorationTheme`：
 ///
-/// 触摸平台（Android）高度 44、字号 15；桌面 32 / 13。之前写死在页面里的
-/// `InputDecoration(...)` 各写各的，就是"安卓输入框太小"和"同组件不同样式"
-/// 的来源。
+/// * 它的高度不是"设成 32"，而是由 `isDense` + `contentPadding` +
+///   `constraints.minHeight` 三者**算**出来的，改一个另两个跟着动；
+/// * 它没有 hover 状态位（ZCode 的 `hover:border-input-border-hover` 无法表达），
+///   悬停时输入框没有任何反馈；
+/// * 浮动标签会把中文压进 1px 描边的缺口里（v1.5.2 踩过）。
 ///
-/// ZCode 的输入框在**聚焦时底色会从纯白变成 `neutral-50`（#fafafa）**，边框
-/// 同时加深——这是它"输入框一眼就能看出被激活"的关键，Material 的
-/// `InputDecoration` 没有这个状态位，所以这里自己跟焦点换 fillColor。
+/// 现在和 [HbSelect] 共用同一套外框（[hbControlDecoration] +
+/// [hbControlBorderColor]）：高度写死 32、内边距 12、圆角 8、描边 1px，
+/// 悬停/聚焦只加深描边、底色始终纯白（zai-light 的 `input-focused` == `input`）。
 class HbTextField extends StatefulWidget {
   const HbTextField({
     super.key,
@@ -50,6 +50,7 @@ class HbTextField extends StatefulWidget {
 
 class _HbTextFieldState extends State<HbTextField> {
   final FocusNode _focus = FocusNode();
+  bool _hovered = false;
   bool _focused = false;
 
   @override
@@ -74,26 +75,82 @@ class _HbTextFieldState extends State<HbTextField> {
   @override
   Widget build(BuildContext context) {
     final metrics = HbMetrics.of(context);
-    final field = TextField(
-      key: widget.fieldKey,
-      controller: widget.controller,
-      focusNode: _focus,
+    final border = hbControlBorderColor(
       enabled: widget.enabled,
-      obscureText: widget.obscureText,
-      keyboardType: widget.keyboardType,
-      onChanged: widget.onChanged,
-      autofocus: widget.autofocus,
-      textAlignVertical: TextAlignVertical.center,
-      style: metrics.fieldTextStyle,
-      decoration: InputDecoration(
-        // 标签放在框外上方（ZCode 的字段标签就是独立一行），不用 Material
-        // 的浮动标签——那会把字压进 1px 描边的缺口里，中文一多就和边框重叠。
-        hintText: widget.hint,
-        fillColor: _focused ? AppColor.inputFocused : AppColor.input,
+      hovered: _hovered,
+      active: _focused,
+    );
+
+    final field = MouseRegion(
+      cursor: widget.enabled
+          ? SystemMouseCursors.text
+          : SystemMouseCursors.basic,
+      onEnter: (_) {
+        if (widget.enabled) setState(() => _hovered = true);
+      },
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        // ZCode 的输入框是 `transition-colors`，描边颜色渐变而不是硬切。
+        duration: const Duration(milliseconds: 100),
+        curve: Curves.easeOut,
+        height: metrics.fieldHeight,
+        alignment: Alignment.centerLeft,
+        padding: EdgeInsets.symmetric(horizontal: metrics.fieldPadX),
+        decoration: hbControlDecoration(borderColor: border),
+        // 桌面平台的 MaterialScrollBehavior 会给**每一个**可滚动区域自动套
+        // Scrollbar —— 包括单行 TextField 内部那个横向 Scrollable。文本不长时
+        // 它照样画一条占满宽的浅灰 thumb，看起来就是输入框中间横着一条灰线。
+        // 单行输入框永远不需要滚动条。
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: TextField(
+            key: widget.fieldKey,
+            controller: widget.controller,
+            focusNode: _focus,
+            enabled: widget.enabled,
+            obscureText: widget.obscureText,
+            keyboardType: widget.keyboardType,
+            onChanged: widget.onChanged,
+            autofocus: widget.autofocus,
+            style: metrics.fieldTextStyle,
+            cursorColor: AppColor.foreground,
+            cursorWidth: 1,
+            textAlignVertical: TextAlignVertical.center,
+            // 边框/底色/内边距全部由外层 Container 负责：这里必须是"零装饰"的
+            // 裸输入。注意六个状态边框都要显式置空——`border` 只是兜底，
+            // 主题里的 `InputDecorationTheme.enabledBorder`（OutlineInputBorder
+            // 圆角 8）优先级更高，会把内嵌圆角矩形再画一遍（表现为输入框里
+            // 多出一条浅灰线 + 一圈内框）。
+            decoration: InputDecoration(
+              isCollapsed: true,
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: EdgeInsets.zero,
+              hintText: (widget.hint?.isEmpty ?? true) ? null : widget.hint,
+              hintStyle: TextStyle(
+                fontSize: metrics.fieldHintFont,
+                fontWeight: AppTheme.weightRegular,
+                height: 1.2,
+                color: AppColor.textTertiary,
+              ),
+            ),
+          ),
+        ),
       ),
     );
+
+    // ZCode 的禁用态是整体 opacity-50，不是换一套颜色。
+    final usable = widget.enabled
+        ? field
+        : Opacity(opacity: TokSwitch.disabledOpacity, child: field);
+
     final label = widget.label;
-    if (label == null || label.isEmpty) return field;
+    if (label == null || label.isEmpty) return usable;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -109,7 +166,7 @@ class _HbTextFieldState extends State<HbTextField> {
             ),
           ),
         ),
-        field,
+        usable,
       ],
     );
   }

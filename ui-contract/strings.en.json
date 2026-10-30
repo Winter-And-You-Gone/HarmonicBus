@@ -100,7 +100,7 @@
   "trayShow": "Show main window",
   "underrunsFmt": "Underruns {n}",
   "unmute": "Unmute",
-  "versionFooter": "HarmonicBus v1.6.0",
+  "versionFooter": "HarmonicBus v1.6.1",
   "waitingSources": "Waiting for capture devices…",
   "waitingSourcesHint": "Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically",
   "wifi": "Wi-Fi",

@@ -1,8 +1,13 @@
-# 下拉框（HbSelect）：ZCode 像素级复刻的实现说明
+# 下拉框 / 输入框（HbSelect + HbTextField）：ZCode 像素级复刻的实现说明
 
-本文是 `app/lib/src/widgets/hb_select.dart` 的设计依据。上游事实来源是
-`X:\tmp\ZCode\packages\ui\src\components\ui\select.tsx`（ZCode 3.17.1），
-数值全部落在 `ui-contract/tokens.json` 的 `select.*`。
+本文是 `app/lib/src/widgets/hb_select.dart` 与 `hb_field.dart` 的设计依据。上游
+事实来源是 `X:\tmp\ZCode\packages\ui\src\components\ui\select.tsx` 与
+`input.tsx`（ZCode 3.17.1），数值全部落在 `ui-contract/tokens.json` 的
+`select.*` / `control.*`。
+
+两个控件共用 `hb_control.dart` 里的 `hbControlDecoration()` 与
+`hbControlBorderColor()`——这是"输入框和下拉框不可能长得不一样"的机械保证，
+不是约定。
 
 ## 1. 为什么必须重写，而不是继续调参
 
@@ -128,14 +133,16 @@ Positioned(left: 0, top: 0,
 焦点始终在触发器上，面板里的选项不参与焦点遍历——这样 `Tab` 不会在菜单项之间
 打转，也不需要给每一项画焦点环。
 
-## 6. 令牌表（`ui-contract/tokens.json` → `select.*`）
+## 6. 令牌表（`ui-contract/tokens.json` → `select.*` / `control.*`）
+
+> 触发器圆角与输入框同用 `control.radius`（= `rounded-lg` = 8）：两者都是
+> ZCode 的 `size=lg`，共用一个值才不会再出现"下拉框比输入框圆"。
 
 | 令牌 | 值 | ZCode 类名 | 说明 |
 |---|---|---|---|
 | `triggerPadLeft` | 12 | `pl-3` | |
 | `triggerPadRight` | 8 | `pr-2` | |
 | `triggerGap` | 6 | `gap-1.5` | 文本与箭头之间 |
-| `triggerRadius` | 8 | `rounded-lg` | |
 | `chevronSize` | 16 | `size-4` | |
 | `chevronStrokeWidth` | 1.33 | lucide 2/24 视口 | 16px 下折算 |
 | `panelPad` | 4 | `p-1` | |
@@ -203,3 +210,60 @@ Positioned(left: 0, top: 0,
 
 **不要**再动 `triggerPadLeft/Right` 与 `checkInsetRight`——它们是像素对位的锚点，
 改了会连带破坏文字基线。
+
+## 10. 输入框（HbTextField）：同样的病，同样的药
+
+`input.tsx` 的 `size=lg` 是 `h-8 rounded-lg border border-input-border bg-input
+px-3 py-1.5 text-ui-base`，再加上 `hover:border-input-border-hover`、
+`focus-visible:border-input-border-focused focus-visible:bg-input-focused`、
+`transition-colors`、`disabled:opacity-50`。
+
+旧实现把这一切交给 `InputDecorationTheme`，结果有三个改不掉的问题：
+
+1. **高度是算出来的**：`isDense` + `contentPadding(12,6)` + `constraints.minHeight`
+   三者共同决定，改一个另两个跟着动；
+2. **没有 hover 状态位**：`InputDecorator` 只有 focus/error/disabled 的边框，
+   ZCode 的 `hover:border-input-border-hover` 无法表达 → 悬停零反馈；
+3. **主题边框会二次绘制**：`InputDecoration.border: none` 只是兜底，
+   主题里的 `enabledBorder`（`OutlineInputBorder` 圆角 8）优先级更高，会在
+   自绘外框里**再画一圈内嵌圆角矩形**（表现为输入框中央多出一条浅灰横线）。
+
+现在：外层是自绘 `AnimatedContainer`（高 32 / 圆角 8 / 描边 1px / 内边距 12），
+内部是"零装饰"的 `TextField`（`isCollapsed` + 六个状态边框全 `none` +
+`filled: false` + `contentPadding: zero`），文字靠 `alignment: centerLeft` 居中。
+聚焦/悬停只用 `hbControlBorderColor()` 换描边色，底色恒为 `input`。
+
+> 顺带修掉一条：桌面平台的 `MaterialScrollBehavior` 会给**每一个** Scrollable
+> 自动套 `Scrollbar`，单行 `TextField` 内部那个横向 Scrollable 也在其中——文本
+> 不长时它照样画一条占满宽的浅灰 thumb。输入框用
+> `ScrollConfiguration(scrollbars: false)` 关掉，下拉面板则按"是否真的溢出"决定。
+
+## 11. 两个真实 bug 的复盘（v1.6.1）
+
+### 11.1 鼠标在选项间移动时，相邻两行同时变灰
+
+`HbSelectItemTile` 当时用 `AnimatedContainer(duration: 80ms)` 做底色过渡。
+鼠标从 A 移到 B：A 在 80ms 里从 `#f0f0f0` 淡到透明，B 同时从透明淡到
+`#f0f0f0`——**过渡期间两行都是灰的**。ZCode 的 `bg-menu-hover` 是瞬时切换，
+没有 transition。改回普通 `Container` 后任何一帧都只有一行灰底。
+
+回归用例：`hb_form_test` 的「鼠标在两项之间移动：任何一帧都只能有一行高亮」，
+逐项移动且每步只 `pump(16ms)`（不 settle），同时断言 `highlighted` 个数与
+`menuHover` 色块个数都为 1。
+
+### 11.2 输入框里出现一条贯穿整宽的浅灰线
+
+不是滚动条（试过 `ScrollConfiguration` 无效），而是主题的
+`InputDecorationTheme.enabledBorder` 在自绘外框里又画了一个 `OutlineInputBorder`
+圆角矩形。定位方法：用最小变量测试并排渲染「纯 Text + TextField 五种装饰组合」，
+一眼就能看出只有带 TextField 的那几行有内嵌框。修法见 §10，并把
+`inputDecorationTheme` 整块从 `AppTheme` 删除（新增断言：主题里
+`border/enabledBorder/focusedBorder` 必须为 null）。
+
+## 12. 输入框的下一轮微调顺序
+
+1. **`control.fieldPadX`（12）**：ZCode 是 `px-3`；嫌字离边框近就加到 14。
+2. **`control.fieldFont`（14）**：与下拉项同档，改就一起改。
+3. **`control.fieldHeight`（32）**：改高度必须同步 `select.*` 的触发器高度
+   （两者现在都读 `control.fieldHeight`，只需要改一处）。
+4. 不要单独改 `HbTextField` 的内部 `InputDecoration`——那里必须保持"零装饰"。

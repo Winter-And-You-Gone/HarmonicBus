@@ -140,52 +140,11 @@ class AppTheme {
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
         ),
       ),
-      // 输入框：取 ZCode `input size=lg`（settings 类界面主流）——高 32、radius 8、
-      // 内边距 12/6、字号 14；触摸平台整体放大到 48/15。聚焦只加深描边，
-      // 底色 `input-focused` 在 Zai Light 里等于 `input`（源码事实：不变色）。
-      inputDecorationTheme: InputDecorationTheme(
-        isDense: true,
-        filled: true,
-        fillColor: AppColor.input,
-        constraints: BoxConstraints(
-          minHeight: touch
-              ? TokControl.fieldHeightMobile
-              : TokControl.fieldHeight,
-        ),
-        contentPadding: EdgeInsets.symmetric(
-          horizontal: touch ? TokControl.fieldPadXMobile : TokControl.fieldPadX,
-          vertical: touch ? TokControl.fieldPadYMobile : TokControl.fieldPadY,
-        ),
-        // 标签浮到 1px 描边缺口里，聚焦时只加深描边，没有 Material 的蓝色光晕。
-        floatingLabelBehavior: FloatingLabelBehavior.auto,
-        floatingLabelStyle: TextStyle(
-          fontSize: touch
-              ? TokControl.fieldLabelFontMobile
-              : TokControl.fieldLabelFont,
-          color: AppColor.textSecondary,
-          fontWeight: weightRegular,
-        ),
-        hintStyle: TextStyle(
-          fontSize: touch
-              ? TokControl.fieldHintFontMobile
-              : TokControl.fieldHintFont,
-          color: AppColor.textTertiary,
-          fontWeight: weightRegular,
-        ),
-        labelStyle: TextStyle(
-          fontSize: touch
-              ? TokControl.fieldHintFontMobile
-              : TokControl.fieldHintFont,
-          color: AppColor.textTertiary,
-          fontWeight: weightRegular,
-        ),
-        border: _inputBorder(AppColor.border),
-        enabledBorder: _inputBorder(AppColor.border),
-        disabledBorder: _inputBorder(AppColor.border),
-        focusedBorder: _inputBorder(AppColor.borderHover),
-        errorBorder: _inputBorder(AppColor.destructive),
-        focusedErrorBorder: _inputBorder(AppColor.destructive),
-      ),
+      // 输入框的样式**不在这里**：HbTextField 自绘外框（hb_control.dart），
+      // 高度/内边距/圆角/描边/悬停态都由组件自己按令牌算。这里曾经有一份
+      // InputDecorationTheme，它的 enabledBorder（OutlineInputBorder 圆角 8）
+      // 会被 TextField 优先采用，在自绘外框里又画一个内嵌圆角矩形——现在
+      // 整块删掉，避免"两套规格打架"。裸 TextField 不应再出现在页面里。
       textSelectionTheme: const TextSelectionThemeData(
         cursorColor: AppColor.foreground,
         selectionColor: AppColor.selection,
@@ -328,12 +287,6 @@ class AppTheme {
       splashFactory: InkSparkle.splashFactory,
     );
   }
-
-  static OutlineInputBorder _inputBorder(Color color) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(TokControl.radius),
-    borderSide: BorderSide(color: color, width: 1),
-    gapPadding: 0,
-  );
 
   /// 主按钮：黑底白字、高 32（触摸平台 44）、radius 6、无胶囊无投影。
   static ButtonStyle _filledButtonStyle({required bool touch}) => ButtonStyle(

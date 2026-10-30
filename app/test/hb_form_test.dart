@@ -63,24 +63,62 @@ void main() {
       )
       .height;
 
+  /// 输入框的外框（自绘）：HbTextField 子树里唯一的 AnimatedContainer。
+  AnimatedContainer inputBox(WidgetTester tester) =>
+      tester.widget<AnimatedContainer>(
+        find
+            .descendant(
+              of: find.byType(HbTextField),
+              matching: find.byType(AnimatedContainer),
+            )
+            .first,
+      );
+
+  BoxDecoration inputDecoration(WidgetTester tester) =>
+      inputBox(tester).decoration! as BoxDecoration;
+
+  Color inputBorderColor(WidgetTester tester) =>
+      (inputDecoration(tester).border! as Border).top.color;
+
+  Future<void> hoverAt(WidgetTester tester, Offset target) async {
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(target);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('输入框：聚焦只加深描边，底色始终纯白（源码口径）', (tester) async {
     await tester.pumpWidget(host(const HbTextField(label: '群组名称')));
-    Color? fillOf() => tester
-        .widget<InputDecorator>(find.byType(InputDecorator))
-        .decoration
-        .fillColor;
-    expect(fillOf(), AppColor.input);
+    expect(inputDecoration(tester).color, AppColor.input);
+    expect(inputBorderColor(tester), AppColor.border);
     expect(AppColor.input, const Color(0xFFFFFFFF));
 
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
-    // 源码事实：Zai Light 的 input-focused 就是 input 本身，不做底色变化。
+    // 源码事实：zai-light 的 input-focused 就是 input 本身，聚焦不改底色，
+    // 只把描边换成 border-hover（#0d0d0d26）。
     expect(AppColor.inputFocused, AppColor.input);
-    expect(fillOf(), AppColor.input);
+    expect(inputDecoration(tester).color, AppColor.input);
+    expect(inputBorderColor(tester), AppColor.borderHover);
 
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    expect(fillOf(), AppColor.input);
+    expect(inputDecoration(tester).color, AppColor.input);
+    expect(inputBorderColor(tester), AppColor.border);
+  });
+
+  testWidgets('输入框：鼠标悬停描边加深（ZCode hover:border-input-border-hover）', (
+    tester,
+  ) async {
+    await tester.pumpWidget(host(const HbTextField(label: '设备名')));
+    expect(inputBorderColor(tester), AppColor.border);
+
+    // 旧实现走 InputDecorationTheme，没有 hover 状态位，悬停毫无反馈；
+    // 现在和下拉框共用 hbControlBorderColor，两者行为一致。
+    await hoverAt(tester, tester.getCenter(find.byType(TextField)));
+    expect(inputBorderColor(tester), AppColor.borderHover);
   });
 
   testWidgets('控件高度：桌面 32、触摸 48（ZCode size=lg = h-8）', (tester) async {
@@ -96,7 +134,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      return tester.getSize(find.byType(TextField)).height;
+      // 高度由外层自绘框决定（TextField 本身只是行内文本），所以量外框。
+      return tester
+          .getSize(
+            find
+                .descendant(
+                  of: find.byType(HbTextField),
+                  matching: find.byType(AnimatedContainer),
+                )
+                .first,
+          )
+          .height;
     }
 
     final desktop = await heightFor(TargetPlatform.windows);
@@ -110,8 +158,15 @@ void main() {
   testWidgets('标签在框外上方：不与输入框本体重叠', (tester) async {
     await tester.pumpWidget(host(const HbTextField(label: '采集设备')));
     final labelRect = tester.getRect(find.text('采集设备'));
-    final fieldRect = tester.getRect(find.byType(TextField));
-    expect(labelRect.bottom, lessThanOrEqualTo(fieldRect.top + 1));
+    final boxRect = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(HbTextField),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    expect(labelRect.bottom, lessThanOrEqualTo(boxRect.top + 1));
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.decoration?.labelText, isNull);
   });
@@ -135,7 +190,7 @@ void main() {
     expect(decoration.color, AppColor.input);
     expect(
       (decoration.borderRadius! as BorderRadius).topLeft.x,
-      TokSelect.triggerRadius,
+      TokControl.radius,
     );
     expect((decoration.border! as Border).top.width, 1);
     expect((decoration.border! as Border).top.color, AppColor.border);
@@ -192,6 +247,48 @@ void main() {
     expect(tiles.elementAt(1).highlighted, isFalse);
     expect(tiles.elementAt(1).selected, isTrue);
     expect(find.byType(HbCheckIcon), findsOneWidget, reason: '选中项只有勾，没有底色');
+  });
+
+  testWidgets('鼠标在两项之间移动：任何一帧都只能有一行高亮（回归：相邻两行同灰）', (tester) async {
+    await tester.pumpWidget(host(dropdown(value: 'a')));
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+
+    int highlightedCount() => tester
+        .widgetList<HbSelectItemTile>(find.byType(HbSelectItemTile))
+        .where((tile) => tile.highlighted)
+        .length;
+
+    // 逐项移动，并且每一步都只 pump 一帧（而不是 settle）——旧实现用
+    // 80ms 的 AnimatedContainer 做底色渐变，过渡期间"上一行在淡出、下一行在
+    // 淡入"，一帧内会同时出现两条灰底。这里就是要抓住那种中间态。
+    for (var index = 0; index < 3; index++) {
+      await mouse.moveTo(
+        tester.getCenter(find.byType(HbSelectItemTile).at(index)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        highlightedCount(),
+        1,
+        reason: '第 $index 项：高亮行必须恰好一条，实际 $highlightedCount()',
+      );
+      // 底色也必须只有一处是 menuHover。
+      final grey = tester
+          .widgetList<Container>(find.byType(Container))
+          .where(
+            (container) =>
+                container.decoration is BoxDecoration &&
+                (container.decoration! as BoxDecoration).color ==
+                    AppColor.menuHover,
+          )
+          .length;
+      expect(grey, 1, reason: '第 $index 项：同一帧里只能有一块灰底，实际 $grey');
+    }
   });
 
   testWidgets('桌面交互：再次点击收起、Esc 收起、点击外部收起', (tester) async {
