@@ -131,6 +131,72 @@ void main() {
     expect(item.width, lessThan(anchorWidth));
   });
 
+  testWidgets('选中项没有底色（ZCode 实测只有勾），灰底只用于悬停', (tester) async {
+    await tester.pumpWidget(
+      host(
+        HbDropdown<String>(
+          label: '采集设备',
+          value: 'a',
+          items: const [
+            HbDropdownItem(value: 'a', label: '扬声器 A'),
+            HbDropdownItem(value: 'b', label: '扬声器 B'),
+          ],
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.tap(find.byType(InkWell).first);
+    await tester.pumpAndSettle();
+
+    // 选中项（第一项）背景必须透明：ZCode 的选中反馈是右侧勾，不是浅蓝底。
+    final buttons = tester.widgetList<MenuItemButton>(
+      find.byType(MenuItemButton),
+    );
+    expect(buttons.length, 2);
+    final selectedBg = buttons.first.style?.backgroundColor?.resolve({});
+    expect(
+      selectedBg == null || selectedBg == Colors.transparent,
+      isTrue,
+      reason: '选中项不应有底色，实际 $selectedBg',
+    );
+    // 且不能是品牌蓝系的浅蓝（历史错误）。
+    expect(selectedBg, isNot(AppColor.accent));
+  });
+
+  testWidgets('闭合态下拉框：锚点必须是透明 Material，不引入投影', (tester) async {
+    await tester.pumpWidget(
+      host(
+        HbDropdown<String>(
+          label: '采集设备',
+          value: 'a',
+          items: const [HbDropdownItem(value: 'a', label: '扬声器 A')],
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 现场反馈"下拉框下方有阴影"：根因是 InkWell/InputDecorator 没有 Material
+    // 祖先时，Flutter 会隐式插一个带 elevation 的 Material。锚点处必须是我们
+    // 显式放的透明 Material，且整棵子树里不能出现 elevation > 0 的 Material。
+    final anchorMaterial = tester.widget<Material>(
+      find
+          .ancestor(
+            of: find.byType(InputDecorator),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(anchorMaterial.type, MaterialType.transparency);
+    expect(anchorMaterial.elevation, 0);
+
+    final raised = tester
+        .widgetList<Material>(find.byType(Material))
+        .where((m) => m.elevation > 0)
+        .toList();
+    expect(raised, isEmpty, reason: '不应存在 elevation > 0 的 Material');
+  });
+
   test('菜单项高亮：ZCode 规格是两侧缩进 + 圆角，不贯穿面板', () {
     final theme = AppTheme.light();
     final shape = theme.menuButtonTheme.style?.shape?.resolve({});

@@ -93,14 +93,10 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
                           vertical: 1,
                         ),
                         child: MenuItemButton(
-                          // 选中项：浅蓝底 + 勾；悬停由 menuButtonTheme 给浅灰。
-                          style: ButtonStyle(
-                            backgroundColor: WidgetStatePropertyAll(
-                              item.value == current.value
-                                  ? AppColor.accent
-                                  : null,
-                            ),
-                          ),
+                          // ZCode 实测：选中项**没有**底色，只是右侧多一个勾；
+                          // 灰底只出现在鼠标悬停那一行（--color-menu-hover）。
+                          // 之前给选中项加浅蓝底是错的。
+                          style: const ButtonStyle(),
                           trailingIcon: item.value == current.value
                               ? const Icon(
                                   Icons.check,
@@ -129,41 +125,47 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
               ),
             ),
           ],
-          builder: (context, controller, _) => InkWell(
-            key: widget.fieldKey,
-            borderRadius: BorderRadius.circular(Dimens.radiusMd),
-            onTap: widget.enabled
-                ? () => _open ? controller.close() : controller.open()
-                : null,
-            child: InputDecorator(
-              isEmpty: false,
-              decoration: InputDecoration(
-                // 标签外置（见 HbTextField）：不用浮动标签，避免中文压边框。
-                enabled: widget.enabled,
-                // ZCode：下拉展开时（aria-expanded=true）底色转 neutral-50，
-                // 与输入框聚焦同一套反馈，闭合态是纯白。
-                fillColor: _open ? AppColor.inputFocused : AppColor.input,
-                // 自绘 1px 折线箭头：Material 的 expand_more 是实心填充字形，
-                // 笔画随字号变粗且末端是圆的；ZCode 的箭头是细线、平齐端点。
-                suffixIcon: SizedBox(
-                  width: metrics.selectChevronSize,
-                  height: metrics.selectChevronSize,
-                  child: CustomPaint(
-                    painter: _ChevronPainter(
-                      up: _open,
-                      color: AppColor.textSecondary,
+          // 透明的 Material 只是给 InkWell/InputDecorator 一个"已存在"的
+          // Material 祖先。没有它时 Flutter 会隐式插一个带 elevation 的
+          // Material，在闭合态下拉框下方画出一圈灰影（现场反馈的"阴影"）。
+          builder: (context, controller, _) => Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: widget.fieldKey,
+              borderRadius: BorderRadius.circular(Dimens.radiusMd),
+              onTap: widget.enabled
+                  ? () => _open ? controller.close() : controller.open()
+                  : null,
+              child: InputDecorator(
+                isEmpty: false,
+                decoration: InputDecoration(
+                  // 标签外置（见 HbTextField）：不用浮动标签，避免中文压边框。
+                  enabled: widget.enabled,
+                  // ZCode：下拉展开时（aria-expanded=true）底色转 neutral-50，
+                  // 与输入框聚焦同一套反馈，闭合态是纯白。
+                  fillColor: _open ? AppColor.inputFocused : AppColor.input,
+                  // 自绘 1px 折线箭头：Material 的 expand_more 是实心填充字形，
+                  // 笔画随字号变粗且末端是圆的；ZCode 的箭头是细线、平齐端点。
+                  suffixIcon: SizedBox(
+                    width: metrics.selectChevronSize,
+                    height: metrics.selectChevronSize,
+                    child: CustomPaint(
+                      painter: _ChevronPainter(
+                        up: _open,
+                        color: AppColor.textSecondary,
+                      ),
                     ),
                   ),
+                  suffixIconConstraints: BoxConstraints(
+                    minWidth: metrics.selectChevronSize + Dimens.sm,
+                  ),
                 ),
-                suffixIconConstraints: BoxConstraints(
-                  minWidth: metrics.selectChevronSize + Dimens.sm,
+                child: Text(
+                  current.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: metrics.fieldTextStyle,
                 ),
-              ),
-              child: Text(
-                current.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: metrics.fieldTextStyle,
               ),
             ),
           ),
