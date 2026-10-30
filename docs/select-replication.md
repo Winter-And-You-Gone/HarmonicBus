@@ -343,3 +343,65 @@ topLeft, offset: (0, panelTop - 触发器顶))`。几何断言见 `hb_form_test`
   用 `tester.getRect` 量 + 在图上按描边行做标定才可靠。
 * **渲染管线的坑要用最小变量实验定位**：并排渲染 4 个变体、逐行统计墨迹，
   比读一百行 Flutter 源码更快得到答案。
+## 14. 第四轮（v1.6.3）：去动画 + 文字零位移 + 选中项高亮
+
+依据是用户提供的两张 ZCode 实拍（触发器 `GitHub Dark` / 展开面板含
+`GitHub Light / GitHub Dark / Vitesse Light / Vitesse Dark`）。
+
+### 14.1 去掉展开动画
+
+ZCode 的 `SelectContent` 在 item-aligned 模式下带
+`data-[align-trigger=true]:animate-none` —— **面板是瞬时出现的**。之前保留的
+100ms `fade-in-0 zoom-in-95` 会让文字在打开瞬间缩放/淡入，既不像 ZCode，也
+违反"文字位置丝毫不变"。现在 `_HbSelectPanel` 退化成无状态的纯 `Container`，
+没有任何 `AnimationController`。
+
+回归用例：打开后**只 `pump()` 一帧**就截图/断言，此时面板必须已完全成形。
+
+### 14.2 文字零位移（本轮最硬的一条）
+
+要求：展开瞬间，选中项那行文字必须与展开前触发器里的文字**逐像素重合**。
+
+踩过两次坑：
+
+1. **按中线对齐不行**。触发器行盒 = 14×1.2 = 16.8，选项行盒 = 14×1.625 =
+   22.75，高度不同；中线一对齐，顶边仍差 (22.75−16.8)/2 ≈ 3px，打开时文字
+   会跳 3px。
+2. **按行盒顶边对齐还差 1px**，来自 `Row(crossAxisAlignment: center)` 把
+   22.75 的行盒居中在 30.75 高的 item 里的小数舍入。
+
+最终公式：
+
+```
+triggerTextTop = (fieldHeight − fieldOpticalBottomOffset − 14×1.2) / 2
+itemTextTop    = 描边 + panelPad + 序号×extent − scroll + itemPadY
+panelTop       = 触发器顶 + triggerTextTop − itemTextTop − 1   // −1 为舍入补偿
+```
+
+**硬约束测试**：`hb_form_test` 的「item-aligned：选中项文字与触发器文字位置
+完全重合（零跳动）」直接比较展开前后两个 `Text` 的 `getRect`：
+`left` 253.0 → 253.0、`top` 300.0 → 300.0，误差 ≤0.5px。
+（高度允许不同——那是 `text-ui-base` vs `text-ui-base/relaxed` 的既有差异。）
+
+### 14.3 选中项高亮回来了（以实拍为准）
+
+上一版按"展开不预置高亮"改成了 `_highlight = -1`，但 ZCode 实拍里
+`GitHub Dark` 那一行**明确是浅灰块 + 右侧勾**。正确理解是：
+
+> 面板盖住触发器，选中项正好落在触发器位置上；因为**文字已经零位移**，
+> 这一块灰底看起来是"输入框原地变成了列表行"，而不是"输入框自己变灰了"。
+
+所以 `_highlight = _selectedIndex` 恢复；之前那种"像输入框变灰"的错觉，根源
+其实是文字跳位，不是高亮本身。
+
+键盘行为也随之回到 radix 口径：展开即高亮选中项，第一次 ↓ 走到下一项。
+
+### 14.4 与实拍的其余比对结论
+
+| 项 | 实拍 | 实现 |
+|---|---|---|
+| 触发器中线高 | 64px @2x = 32 | 32 ✓ |
+| 选项行距 | 60px @2x = 30 | 30.75 ✓ |
+| 选中块 | 左右内缩、圆角 6、`#f0f0f0` | ✓ |
+| 勾 | 16px、`foreground-subtle`、右边距 8 | ✓ |
+| 面板 | 盖住触发器、白底、1px 描边、柔和双层投影 | ✓ |

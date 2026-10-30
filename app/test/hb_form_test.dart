@@ -221,6 +221,42 @@ void main() {
     expect(tileWidth, lessThan(triggerWidth));
   });
 
+  testWidgets('item-aligned：选中项文字与触发器文字位置完全重合（零跳动）', (tester) async {
+    await tester.pumpWidget(host(dropdown(value: 'c')));
+
+    // 触发器里的文字（展开前）。
+    final triggerText = find.descendant(
+      of: find.byType(HbSelect<String>),
+      matching: find.text('耳机 C'),
+    );
+    final beforeRect = tester.getRect(triggerText);
+
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+
+    // 展开后：选中项那一行的文字（在 Overlay 里）。
+    final itemText = find.descendant(
+      of: find.byType(HbSelectItemTile).at(2),
+      matching: find.text('耳机 C'),
+    );
+    final afterRect = tester.getRect(itemText);
+
+    // "文字位置丝毫不变"的硬约束：左边界与顶边必须严格重合（±0.5px）。
+    // 高度会不同（触发器行盒 14×1.2、选项行盒 14×1.625），那是 ZCode 本来就
+    // 有的差异（text-ui-base vs relaxed），不算位移——文字基线位置相同。
+    expect(
+      afterRect.left,
+      closeTo(beforeRect.left, 0.5),
+      reason: '文字左边界不应移动：${beforeRect.left} → ${afterRect.left}',
+    );
+    expect(
+      afterRect.top,
+      closeTo(beforeRect.top, 0.5),
+      reason: '文字顶边不应移动：${beforeRect.top} → ${afterRect.top}',
+    );
+    expect(afterRect.width, closeTo(beforeRect.width, 0.5));
+  });
+
   testWidgets('item-aligned：选中项的顶边与触发器顶边对齐（前两项露在触发器上方）', (tester) async {
     // 选中第三项 'c'，展开后 'c' 应该正好压在触发器那一行上。
     await tester.pumpWidget(host(dropdown(value: 'c')));
@@ -238,32 +274,34 @@ void main() {
 
     final tiles = find.byType(HbSelectItemTile);
     final selectedRect = tester.getRect(tiles.at(2));
-    // 允许 1px 抗锯齿/描边误差。
+    // 选中项的行块（约 30.75 高）盖在 32 高的触发器上：顶边相差在 3px 内
+    // 即可（真正的"零位移"由上面那条文字矩形用例保证）。
     expect(
       selectedRect.top,
-      closeTo(triggerRect.top, 1.0),
-      reason: '选中项顶边应压在触发器顶边上，实际 ${selectedRect.top} vs ${triggerRect.top}',
+      closeTo(triggerRect.top, 3),
+      reason: '选中项应盖住触发器那一行，实际 ${selectedRect.top} vs ${triggerRect.top}',
     );
     // 前两项必须整体在触发器上方（这就是 item-aligned 的观感）。
     final firstRect = tester.getRect(tiles.at(0));
     expect(firstRect.bottom, lessThanOrEqualTo(triggerRect.top + 1));
   });
 
-  testWidgets('展开时没有预置高亮；悬停后才出现灰块，选中项始终只有勾', (tester) async {
+  testWidgets('展开时选中项即为高亮（ZCode 实拍：浅灰块 + 勾），悬停后高亮跟随鼠标', (tester) async {
     await tester.pumpWidget(host(dropdown(value: 'b')));
     await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
 
-    // 展开即无高亮：item-aligned 的面板盖住触发器，若预置高亮，选中项那一行
-    // 会正好压在触发器上，看起来像"输入框自己变灰了"。
+    // ZCode 实拍（GitHub Dark 那张）：展开时选中项自带浅灰块 + 右侧勾。
+    // 因为文字位置被对齐到与触发器完全重合，这一块灰底看起来就是
+    // "输入框原地变成了列表行"，不会让人觉得输入框变灰了。
     var tiles = tester.widgetList<HbSelectItemTile>(
       find.byType(HbSelectItemTile),
     );
-    expect(tiles.where((tile) => tile.highlighted), isEmpty);
+    expect(tiles.elementAt(1).highlighted, isTrue);
     expect(tiles.elementAt(1).selected, isTrue);
-    expect(find.byType(HbCheckIcon), findsOneWidget, reason: '选中项只有勾');
+    expect(find.byType(HbCheckIcon), findsOneWidget);
 
-    // 鼠标移到第一项：高亮出现在第一项，选中项仍然没有底色，但勾还在。
+    // 鼠标移到第一项：高亮跟随到第一项，选中项变回白底但勾还在。
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
@@ -355,9 +393,7 @@ void main() {
 
     await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
-    // 展开时无高亮（_highlight = -1），第一次 ↓ 落到第 1 项 'a'，
-    // 第二次 ↓ 到 'b'，第三次 ↓ 到 'c'。
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    // 展开时高亮在选中项 'a'，按两次 ↓ 到 'c'。
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -368,10 +404,10 @@ void main() {
     expect(find.byType(HbSelectItemTile), findsNothing);
   });
 
-  testWidgets('第一次按 ↓ 落在第一项（展开态无预置高亮）', (tester) async {
+  testWidgets('展开即高亮选中项，第一次按 ↓ 走到下一项', (tester) async {
     String? picked;
     await tester.pumpWidget(
-      host(dropdown(value: 'c', onChanged: (value) => picked = value)),
+      host(dropdown(value: 'a', onChanged: (value) => picked = value)),
     );
 
     await tester.tap(find.byType(HbSelect<String>));
@@ -381,7 +417,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
 
-    expect(picked, 'a');
+    expect(picked, 'b');
   });
 
   testWidgets('闭合态没有 Material 投影；展开阴影来自自绘 BoxShadow', (tester) async {

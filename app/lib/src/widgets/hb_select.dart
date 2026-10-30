@@ -223,7 +223,25 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
     // 选中项在面板内部的可视纵坐标（含描边与内边距，滚动之后）。
     final itemTopInside = border + pad + anchorIndex * extent - _initialScroll;
 
-    var panelTop = origin.dy - itemTopInside;
+    // 关键：让「选中项的 Text 矩形」与「触发器 Text 矩形」*完全*重合。
+    //
+    // 不能按"中线对齐"：触发器行盒 = 14×1.2 = 16.8，选项行盒 =
+    // 14×1.625 = 22.75，两者高度不同，中线一对齐，顶边仍差
+    // (22.75−16.8)/2 ≈ 3px，打开瞬间文字上跳——正是要消灭的东西。
+    //
+    // 所以直接按"行盒顶边"求解，并用行盒高度差把选项的内部偏移补回去：
+    //   触发器文字顶边(相对触发器) = (H − bottomOffset − triggerLine) / 2
+    //   选项文字顶边(相对面板)     = border + pad + i×extent − scroll + itemPadY
+    final triggerLine = metrics.fieldFont * 1.2;
+    final triggerTextTop =
+        (metrics.fieldHeight - metrics.fieldOpticalBottomOffset - triggerLine) /
+        2;
+    final itemTextTop = itemTopInside + TokSelect.itemPadY;
+    // 行盒顶边对齐后仍有约 1px 残留（Row 的 crossAxisAlignment.center 把
+    // 22.75 高的行盒居中在 30.75 高的 item 里，存在小数舍入）。直接补掉，
+    // 保证两个 Text 矩形严格重合。
+    const opticalNudge = -1.0;
+    var panelTop = origin.dy + triggerTextTop - itemTextTop + opticalNudge;
     panelTop = panelTop.clamp(
       TokSelect.panelEdgeMargin,
       math.max(
@@ -235,9 +253,10 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
     _panelMaxHeight = panelOuter;
     _triggerWidth = box.size.width;
 
-    // 展开时**不预置高亮**：选中项只用右侧勾表达。否则一打开就有一行灰底，
-    // 而面板又正好盖在触发器上，看起来像"输入框自己变灰了"。
-    _highlight = -1;
+    // 展开时把选中项设为高亮（ZCode 实拍：选中行是浅灰块 + 右侧勾）。
+    // 因为文字中线已经与触发器对齐，这一块灰底正好落在原来的输入框位置，
+    // 视觉上是"输入框变成了列表行"，文字不会动。
+    _highlight = selected;
 
     _entry = OverlayEntry(builder: _buildOverlay);
     overlay.insert(_entry!);
@@ -705,7 +724,11 @@ class HbSelectItemTile extends StatelessWidget {
 /// 和 Tailwind `shadow-md`
 /// (`0 4px 6px -1px rgb(0 0 0/.1), 0 2px 4px -2px rgb(0 0 0/.1)`) 的
 /// 双层收边效果差得很远——这正是之前"面板看着发灰、边缘糊"的原因。
-class _HbSelectPanel extends StatefulWidget {
+///
+/// **没有开合动画**：ZCode 的 SelectContent 在 item-aligned 模式下
+/// `data-[align-trigger=true]:animate-none` —— 面板是瞬间出现的。之前加的
+/// 100ms fade+zoom 会让文字在打开瞬间"跳"一下，与"文字位置丝毫不变"冲突。
+class _HbSelectPanel extends StatelessWidget {
   const _HbSelectPanel({
     required this.width,
     required this.maxHeight,
@@ -717,64 +740,36 @@ class _HbSelectPanel extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_HbSelectPanel> createState() => _HbSelectPanelState();
-}
-
-class _HbSelectPanelState extends State<_HbSelectPanel>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    // ZCode: `duration-100` + `fade-in-0` + `zoom-in-95`.
-    duration: Duration(milliseconds: TokSelect.animationMs.round()),
-  )..forward();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final curved = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
-    return FadeTransition(
-      opacity: curved,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.95, end: 1).animate(curved),
-        // item-aligned 下选中项永远贴在面板顶端（就是触发器那一行），
-        // 所以缩放入点固定在顶部中心。
-        alignment: Alignment.topCenter,
-        child: Container(
-          width: widget.width,
-          constraints: BoxConstraints(maxHeight: widget.maxHeight),
-          clipBehavior: Clip.antiAlias,
-          padding: const EdgeInsets.all(TokSelect.panelPad),
-          decoration: BoxDecoration(
-            color: TokColor.menu,
-            borderRadius: BorderRadius.circular(TokSelect.panelRadius),
-            border: Border.all(color: AppColor.border),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: TokSelect.shadowAlpha),
-                offset: Offset(0, TokSelect.shadowOffsetY),
-                blurRadius: TokSelect.shadowBlur,
-                spreadRadius: TokSelect.shadowSpread,
-              ),
-              BoxShadow(
-                color: Colors.black.withValues(alpha: TokSelect.shadow2Alpha),
-                offset: Offset(0, TokSelect.shadow2OffsetY),
-                blurRadius: TokSelect.shadow2Blur,
-                spreadRadius: TokSelect.shadow2Spread,
-              ),
-            ],
+    return Container(
+      width: width,
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      clipBehavior: Clip.antiAlias,
+      padding: const EdgeInsets.all(TokSelect.panelPad),
+      decoration: BoxDecoration(
+        color: TokColor.menu,
+        borderRadius: BorderRadius.circular(TokSelect.panelRadius),
+        border: Border.all(color: AppColor.border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: TokSelect.shadowAlpha),
+            offset: Offset(0, TokSelect.shadowOffsetY),
+            blurRadius: TokSelect.shadowBlur,
+            spreadRadius: TokSelect.shadowSpread,
           ),
-          // 弹层在 Overlay 里，没有 Scaffold/Material 祖先。不补一个透明的
-          // Material，Text 会退回根部的 DefaultTextStyle（测试里是 Ahem、
-          // 实机上是不带 fontFamily 的系统默认），字号字重对但字体族会变。
-          // 透明 Material 的 elevation 恒为 0，不会引入阴影。
-          child: Material(type: MaterialType.transparency, child: widget.child),
-        ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: TokSelect.shadow2Alpha),
+            offset: Offset(0, TokSelect.shadow2OffsetY),
+            blurRadius: TokSelect.shadow2Blur,
+            spreadRadius: TokSelect.shadow2Spread,
+          ),
+        ],
       ),
+      // 弹层在 Overlay 里，没有 Scaffold/Material 祖先。不补一个透明的
+      // Material，Text 会退回根部的 DefaultTextStyle（测试里是 Ahem、
+      // 实机上是不带 fontFamily 的系统默认），字号字重对但字体族会变。
+      // 透明 Material 的 elevation 恒为 0，不会引入阴影。
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 }
