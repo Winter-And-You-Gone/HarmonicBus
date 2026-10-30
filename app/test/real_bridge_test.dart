@@ -227,10 +227,16 @@ void main() {
         final bits = bytes[off + 6] | (bytes[off + 7] << 8);
         entries.add((w, h, bits));
       }
-      expect(entries.any((e) => e.$1 == 16 && e.$3 == 32), isTrue,
-          reason: '需要 16x16 32bpp（任务栏小图标）');
-      expect(entries.any((e) => e.$1 == 32 && e.$3 == 32), isTrue,
-          reason: '需要 32x32 32bpp（高 DPI 托盘）');
+      expect(
+        entries.any((e) => e.$1 == 16 && e.$3 == 32),
+        isTrue,
+        reason: '需要 16x16 32bpp（任务栏小图标）',
+      );
+      expect(
+        entries.any((e) => e.$1 == 32 && e.$3 == 32),
+        isTrue,
+        reason: '需要 32x32 32bpp（高 DPI 托盘）',
+      );
     });
 
     test('托盘图标与软件图标一致（同一份 ICO，避免两套视觉）', () {

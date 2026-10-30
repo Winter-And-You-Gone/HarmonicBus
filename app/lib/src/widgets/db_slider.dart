@@ -8,11 +8,7 @@ import '../theme/app_theme.dart';
 ///
 /// 视觉：2–4px 细轨 + 12px 圆形滑块，主色是前景黑（不是蓝色）。
 class DbSlider extends StatelessWidget {
-  const DbSlider({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
+  const DbSlider({super.key, required this.value, required this.onChanged});
 
   final double value;
   final ValueChanged<double>? onChanged;

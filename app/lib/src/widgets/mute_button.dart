@@ -32,7 +32,9 @@ class MuteButton extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
           side: BorderSide(
-            color: muted ? AppColor.bad.withValues(alpha: 0.24) : AppColor.border,
+            color: muted
+                ? AppColor.bad.withValues(alpha: 0.24)
+                : AppColor.border,
           ),
         ),
         foregroundColor: muted ? AppColor.bad : AppColor.textSecondary,

@@ -66,8 +66,11 @@ void main() {
         text.bodyMedium,
         text.bodySmall,
       ]) {
-        expect(allowed.contains(style?.fontWeight), isTrue,
-            reason: 'unexpected weight: ${style?.fontWeight}');
+        expect(
+          allowed.contains(style?.fontWeight),
+          isTrue,
+          reason: 'unexpected weight: ${style?.fontWeight}',
+        );
       }
     });
 
@@ -174,11 +177,7 @@ void main() {
     });
 
     testWidgets('外观与输入框同源：闭合态用同一份 InputDecoration', (tester) async {
-      await pumpDropdown(
-        tester,
-        devices: const ['扬声器'],
-        value: '扬声器',
-      );
+      await pumpDropdown(tester, devices: const ['扬声器'], value: '扬声器');
       // 下拉框的锚点内必须有 InputDecorator（浮动标签/描边），这样它和
       // HbTextField 的外观由同一套主题决定，不会各写一份。
       expect(

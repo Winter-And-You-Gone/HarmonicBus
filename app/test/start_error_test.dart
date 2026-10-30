@@ -75,7 +75,10 @@ void main() {
         Exception('something odd happened'),
         receiver: true,
       ),
-      Strings.en.errStartFailedFmt.replaceFirst('{detail}', 'Exception: something odd happened'),
+      Strings.en.errStartFailedFmt.replaceFirst(
+        '{detail}',
+        'Exception: something odd happened',
+      ),
     );
     expect(
       describeBridgeError(
@@ -84,7 +87,10 @@ void main() {
         receiver: true,
         stopping: true,
       ),
-      Strings.en.errStopFailedFmt.replaceFirst('{detail}', 'Exception: something odd happened'),
+      Strings.en.errStopFailedFmt.replaceFirst(
+        '{detail}',
+        'Exception: something odd happened',
+      ),
     );
   });
 
@@ -93,7 +99,9 @@ void main() {
     expect(
       describeBridgeError(
         Strings.zh,
-        Exception('open default output: unsupported output format: 8ch 48000 Hz 16-bit'),
+        Exception(
+          'open default output: unsupported output format: 8ch 48000 Hz 16-bit',
+        ),
         receiver: true,
       ),
       Strings.zh.errAudioFormat,

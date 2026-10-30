@@ -40,10 +40,7 @@ void main() {
     await tester.tap(find.text('启动接收'));
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('控制端口 46000 已被占用，请关闭占用该端口的程序后重试。'),
-      findsOneWidget,
-    );
+    expect(find.text('控制端口 46000 已被占用，请关闭占用该端口的程序后重试。'), findsOneWidget);
     expect(find.text('接收端未运行'), findsOneWidget);
     expect(find.text('启动接收'), findsOneWidget);
     expect(find.text('停止接收'), findsNothing);
@@ -69,10 +66,7 @@ void main() {
     await tester.tap(find.text('启动接收'));
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('未找到可用的音频输出设备，请检查系统默认播放设备后重试。'),
-      findsOneWidget,
-    );
+    expect(find.text('未找到可用的音频输出设备，请检查系统默认播放设备后重试。'), findsOneWidget);
     expect(find.text('接收端未运行'), findsOneWidget);
     // 让 SnackBar 自动收起，避免残留计时器。
     await tester.pump(const Duration(seconds: 7));
@@ -188,10 +182,7 @@ void main() {
     expect(find.text(Strings.en.initErrorTitle), findsOneWidget);
     expect(find.text(Strings.en.initErrorHint), findsOneWidget);
     expect(find.text(Strings.en.errorDetailsTitle), findsOneWidget);
-    expect(
-      find.text('cargo build --release -p hb_bridge'),
-      findsOneWidget,
-    );
+    expect(find.text('cargo build --release -p hb_bridge'), findsOneWidget);
     expect(find.textContaining('Library not found'), findsOneWidget);
 
     await tester.pumpWidget(
@@ -234,7 +225,8 @@ void main() {
           if (trimmed.startsWith('//') || trimmed.startsWith('///')) continue;
           // 剥掉行尾注释后再找中文字符串字面量。
           final code = line.split('//').first;
-          final matches = RegExp(r"'[^']*[\u4e00-\u9fff][^']*'").allMatches(code);
+          final matches = RegExp(r"'[^']*[\u4e00-\u9fff][^']*'")
+              .allMatches(code);
           for (final m in matches) {
             offenders.add('${entity.path}:${i + 1}: ${m.group(0)}');
           }

@@ -16,8 +16,7 @@ class SettingsController extends ChangeNotifier {
   factory SettingsController({
     required HarmonicBusBridge bridge,
     SettingsStore store = const SettingsStore(),
-  }) =>
-      SettingsController._(bridge, store);
+  }) => SettingsController._(bridge, store);
 
   SettingsController._(this._bridge, this._store);
 
@@ -212,7 +211,9 @@ class SettingsController extends ChangeNotifier {
       captureDevice: _captureDevice,
       outputDevice: _outputDevice,
     );
-    _saveChain = _saveChain.then((_) => _store.save(data)).catchError((Object error) {
+    _saveChain = _saveChain.then((_) => _store.save(data)).catchError((
+      Object error,
+    ) {
       debugPrint('SettingsController: save failed: $error');
     });
   }

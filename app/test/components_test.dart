@@ -13,17 +13,17 @@ import 'package:harmonic_bus/src/widgets/status_badge.dart';
 void main() {
   group('LevelBar', () {
     testWidgets('初始即目标值；目标变化后 20fps 平滑收敛；峰值不小于当前值', (tester) async {
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: LevelBar(dbfs: -12)),
-      ));
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: LevelBar(dbfs: -12))),
+      );
       final state = tester.state<LevelBarState>(find.byType(LevelBar));
       // -12 dBFS → (−12+60)/60 = 0.8
       expect(state.fraction, closeTo(0.8, 0.01));
 
       // 目标降为 -36 dBFS → 0.4；释放慢，逐帧收敛（含峰值保持约 1s 后缓降）。
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: LevelBar(dbfs: -36)),
-      ));
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: LevelBar(dbfs: -36))),
+      );
       expect(state.fraction, closeTo(0.8, 0.02)); // 50ms 内未刷新仍接近旧值
       for (var i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -33,9 +33,9 @@ void main() {
     });
 
     testWidgets('静底（-60）不触发持续重绘（可 pumpAndSettle）', (tester) async {
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: LevelBar(dbfs: -60)),
-      ));
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: LevelBar(dbfs: -60))),
+      );
       await tester.pumpAndSettle();
       final state = tester.state<LevelBarState>(find.byType(LevelBar));
       expect(state.fraction, 0.0);
@@ -45,17 +45,20 @@ void main() {
   group('DbSlider', () {
     testWidgets('范围/步进符合 UI 契约，拖动向右回调增益', (tester) async {
       double? last;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: DbSlider(value: 0, onChanged: (v) => last = v),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: DbSlider(value: 0, onChanged: (v) => last = v)),
         ),
-      ));
+      );
       final slider = tester.widget<Slider>(find.byType(Slider));
       expect(slider.min, minGainDb);
       expect(slider.max, maxGainDb);
       expect(slider.divisions, 72);
 
-      await tester.dragFrom(tester.getCenter(find.byType(Slider)), const Offset(400, 0));
+      await tester.dragFrom(
+        tester.getCenter(find.byType(Slider)),
+        const Offset(400, 0),
+      );
       await tester.pump();
       expect(last, isNotNull);
       expect(last!, greaterThan(6));
@@ -78,11 +81,13 @@ void main() {
     });
 
     testWidgets('渲染标签与圆点', (tester) async {
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(
-          body: StatusBadge(label: '已连接', tone: BadgeTone.ok),
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: StatusBadge(label: '已连接', tone: BadgeTone.ok),
+          ),
         ),
-      ));
+      );
       expect(find.text('已连接'), findsOneWidget);
     });
   });
@@ -90,19 +95,23 @@ void main() {
   group('MuteButton', () {
     testWidgets('点击切换静音回调', (tester) async {
       bool? last;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: MuteButton(muted: false, onChanged: (m) => last = m),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MuteButton(muted: false, onChanged: (m) => last = m),
+          ),
         ),
-      ));
+      );
       await tester.tap(find.byType(IconButton));
       expect(last, isTrue);
 
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: MuteButton(muted: true, onChanged: (m) => last = m),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MuteButton(muted: true, onChanged: (m) => last = m),
+          ),
         ),
-      ));
+      );
       await tester.tap(find.byType(IconButton));
       expect(last, isFalse);
     });
@@ -111,11 +120,13 @@ void main() {
   group('HbCard', () {
     testWidgets('onTap 回调', (tester) async {
       var tapped = false;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: HbCard(onTap: () => tapped = true, child: const Text('card')),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: HbCard(onTap: () => tapped = true, child: const Text('card')),
+          ),
         ),
-      ));
+      );
       await tester.tap(find.text('card'));
       expect(tapped, isTrue);
     });

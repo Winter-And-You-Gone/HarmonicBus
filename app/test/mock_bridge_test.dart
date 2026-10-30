@@ -63,7 +63,9 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('发送端生命周期：connecting → connected → sentPackets 单调增长', (tester) async {
+  testWidgets('发送端生命周期：connecting → connected → sentPackets 单调增长', (
+    tester,
+  ) async {
     final bridge = MockBridge();
     addTearDown(bridge.dispose);
     final events = <SenderSnapshot>[];
@@ -83,8 +85,10 @@ void main() {
 
     await tester.pump(const Duration(seconds: 1));
     // 第 3 个 tick 可能落进 1-tick 的重连窗口，此时不计数，故只断言不减。
-    expect(events.last.link,
-        anyOf(SenderLinkState.connected, SenderLinkState.reconnecting));
+    expect(
+      events.last.link,
+      anyOf(SenderLinkState.connected, SenderLinkState.reconnecting),
+    );
     expect(events.last.sentPackets, greaterThanOrEqualTo(after2s));
 
     await bridge.stopSender();
@@ -115,11 +119,31 @@ void main() {
       final rb = eb[i];
       expect(ra.sources.length, rb.sources.length, reason: 'tick $i 源数不一致');
       for (var j = 0; j < ra.sources.length; j++) {
-        expect(ra.sources[j].levelDbfs, rb.sources[j].levelDbfs, reason: 'tick $i 源 $j 电平不一致');
-        expect(ra.sources[j].rttMs, rb.sources[j].rttMs, reason: 'tick $i 源 $j RTT 不一致');
-        expect(ra.sources[j].lossPct, rb.sources[j].lossPct, reason: 'tick $i 源 $j 丢包不一致');
-        expect(ra.sources[j].bufferedMs, rb.sources[j].bufferedMs, reason: 'tick $i 源 $j 水位不一致');
-        expect(ra.sources[j].underruns, rb.sources[j].underruns, reason: 'tick $i 源 $j underruns 不一致');
+        expect(
+          ra.sources[j].levelDbfs,
+          rb.sources[j].levelDbfs,
+          reason: 'tick $i 源 $j 电平不一致',
+        );
+        expect(
+          ra.sources[j].rttMs,
+          rb.sources[j].rttMs,
+          reason: 'tick $i 源 $j RTT 不一致',
+        );
+        expect(
+          ra.sources[j].lossPct,
+          rb.sources[j].lossPct,
+          reason: 'tick $i 源 $j 丢包不一致',
+        );
+        expect(
+          ra.sources[j].bufferedMs,
+          rb.sources[j].bufferedMs,
+          reason: 'tick $i 源 $j 水位不一致',
+        );
+        expect(
+          ra.sources[j].underruns,
+          rb.sources[j].underruns,
+          reason: 'tick $i 源 $j underruns 不一致',
+        );
       }
     }
 

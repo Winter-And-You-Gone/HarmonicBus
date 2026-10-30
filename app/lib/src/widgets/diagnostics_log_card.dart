@@ -54,9 +54,8 @@ class DiagnosticsLogCard extends StatelessWidget {
           ),
           Text(
             s.diagnosticsLogHint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: AppColor.textTertiary,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColor.textTertiary),
           ),
           const SizedBox(height: Dimens.sm),
           StreamBuilder<List<String>>(

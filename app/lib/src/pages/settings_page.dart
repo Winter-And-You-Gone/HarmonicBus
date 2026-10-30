@@ -34,9 +34,7 @@ class SettingsPage extends StatelessWidget {
         Dimens.lg,
       ),
       children: [
-        HbCard(
-          child: _DeviceNameField(),
-        ),
+        HbCard(child: _DeviceNameField()),
         const SizedBox(height: Dimens.xl),
         _SectionLabel(s.language),
         const SizedBox(height: Dimens.sm),
@@ -84,9 +82,8 @@ class SettingsPage extends StatelessWidget {
             title: Text(s.autoStart),
             subtitle: Text(
               s.autoStartHint,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColor.textTertiary,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColor.textTertiary),
             ),
             value: false,
             onChanged: null,
@@ -112,17 +109,15 @@ class SettingsPage extends StatelessWidget {
         Text(
           s.autoSaveHint,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: AppColor.textTertiary,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AppColor.textTertiary),
         ),
         const SizedBox(height: Dimens.xs),
         Text(
           s.versionFooter,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: AppColor.textTertiary,
-          ),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AppColor.textTertiary),
         ),
       ],
     );
@@ -254,9 +249,8 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
           ),
           Text(
             s.diagnosticsHint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: AppColor.textTertiary,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColor.textTertiary),
           ),
           const SizedBox(height: Dimens.sm),
           FutureBuilder<String>(

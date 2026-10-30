@@ -15,8 +15,8 @@ String fmtPct(double pct) => '${pct.toStringAsFixed(1)} %';
 
 /// 链路状态 → 文案（首页角色卡与采集端页共用）。
 String linkStateLabel(Strings s, SenderLinkState state) => switch (state) {
-      SenderLinkState.idle => s.linkIdle,
-      SenderLinkState.connecting => s.linkConnecting,
-      SenderLinkState.connected => s.linkConnected,
-      SenderLinkState.reconnecting => s.linkReconnecting,
-    };
+  SenderLinkState.idle => s.linkIdle,
+  SenderLinkState.connecting => s.linkConnecting,
+  SenderLinkState.connected => s.linkConnected,
+  SenderLinkState.reconnecting => s.linkReconnecting,
+};

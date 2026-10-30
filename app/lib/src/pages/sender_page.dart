@@ -417,9 +417,8 @@ class _SenderPageState extends State<SenderPage> {
                     Expanded(
                       child: Text(
                         '${s.connectionIssue}：${ss.lastError}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppColor.destructive,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: AppColor.destructive),
                       ),
                     ),
                   ],
@@ -440,9 +439,8 @@ class _SenderPageState extends State<SenderPage> {
                 padding: const EdgeInsets.only(top: Dimens.xs),
                 child: Text(
                   '${s.captureState}：$_captureStatus',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: AppColor.textTertiary,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: AppColor.textTertiary),
                 ),
               ),
             const SizedBox(height: Dimens.md),
@@ -504,9 +502,8 @@ class _SenderPageState extends State<SenderPage> {
                       padding: const EdgeInsets.only(top: Dimens.xs),
                       child: Text(
                         s.deviceUnsupported,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppColor.textTertiary,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: AppColor.textTertiary),
                       ),
                     ),
                 ],
@@ -519,16 +516,12 @@ class _SenderPageState extends State<SenderPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    s.group,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
+                  Text(s.group, style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 2),
                   Text(
                     s.groupHint,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: AppColor.textTertiary,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: AppColor.textTertiary),
                   ),
                   const SizedBox(height: Dimens.sm),
                   SizedBox(
@@ -582,9 +575,8 @@ class _SenderPageState extends State<SenderPage> {
                   ),
                   Text(
                     s.discoveredHosts,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: AppColor.textTertiary,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: AppColor.textTertiary),
                   ),
                   const SizedBox(height: Dimens.xs),
                   if (_discoveryError)
@@ -633,9 +625,8 @@ class _SenderPageState extends State<SenderPage> {
                       padding: const EdgeInsets.only(bottom: Dimens.sm),
                       child: Text(
                         s.discoveryEmpty,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: AppColor.textTertiary,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: AppColor.textTertiary),
                       ),
                     ),
                   ] else
@@ -711,9 +702,8 @@ class _SenderPageState extends State<SenderPage> {
             const SizedBox(height: Dimens.sm),
             Text(
               s.senderFootnote,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColor.textTertiary,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColor.textTertiary),
             ),
             const SizedBox(height: Dimens.md),
             const DiagnosticsLogCard(),
@@ -824,9 +814,8 @@ class _StatTile extends StatelessWidget {
         children: [
           Text(
             label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: AppColor.textTertiary,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColor.textTertiary),
           ),
           const SizedBox(height: 2),
           Text(

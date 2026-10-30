@@ -52,8 +52,14 @@ void main() {
         isTrue,
       );
       // 按钮同一套档位：桌面上按 32，触摸平台 44（触摸目标）。
-      expect(desktop.filledButtonTheme.style?.minimumSize?.resolve({})?.height, 32);
-      expect(mobile.filledButtonTheme.style?.minimumSize?.resolve({})?.height, 44);
+      expect(
+        desktop.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
+        32,
+      );
+      expect(
+        mobile.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
+        44,
+      );
     });
 
     testWidgets('渲染高度：桌面 ≈32、安卓 ≈44', (tester) async {
@@ -90,7 +96,10 @@ void main() {
                 children: [
                   SizedBox(
                     width: 240,
-                    child: HbTextField(fieldKey: const Key('field'), label: '设备名'),
+                    child: HbTextField(
+                      fieldKey: const Key('field'),
+                      label: '设备名',
+                    ),
                   ),
                   SizedBox(
                     width: 240,
@@ -113,10 +122,18 @@ void main() {
       }
 
       final desktop = await pumpBoth(TargetPlatform.windows);
-      expect(desktop.height, closeTo(32, 2), reason: '下拉框应与桌面输入框同高，实际 ${desktop.height}');
+      expect(
+        desktop.height,
+        closeTo(32, 2),
+        reason: '下拉框应与桌面输入框同高，实际 ${desktop.height}',
+      );
 
       final mobile = await pumpBoth(TargetPlatform.android);
-      expect(mobile.height, closeTo(44, 2), reason: '下拉框应与安卓输入框同高，实际 ${mobile.height}');
+      expect(
+        mobile.height,
+        closeTo(44, 2),
+        reason: '下拉框应与安卓输入框同高，实际 ${mobile.height}',
+      );
     });
   });
 

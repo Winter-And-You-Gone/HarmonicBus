@@ -159,7 +159,12 @@ def gen_theme_arkts() -> str:
 
 def gen_theme_dart() -> str:
     tokens = load("tokens.json")
-    lines = [HEADER.format(source="ui-contract/tokens.json"), ""]
+    lines = [HEADER.format(source="ui-contract/tokens.json")]
+    # 这个文件由脚本逐字节生成，`gen-ui-tokens.py --check` 会做内容比对；
+    # 让 dart format 跳过它，否则"格式化"与"重新生成"会互相打架。
+    # （`// dart format off` 是 Dart 官方支持的格式化豁免指令。）
+    lines.append("// dart format off")
+    lines.append("")
     lines.append("import 'dart:ui' show Color;")
     lines.append("")
 

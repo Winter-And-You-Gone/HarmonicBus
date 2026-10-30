@@ -67,9 +67,7 @@ class ReceiverPage extends StatelessWidget {
                 Dimens.lg,
                 Dimens.md,
               ),
-              sliver: SliverToBoxAdapter(
-                child: _ReceiverHeader(snapshot: rs),
-              ),
+              sliver: SliverToBoxAdapter(child: _ReceiverHeader(snapshot: rs)),
             ),
             if (!rs.running)
               SliverFillRemaining(
@@ -99,8 +97,7 @@ class ReceiverPage extends StatelessWidget {
                 ),
                 sliver: SliverList.separated(
                   itemCount: rs.sources.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: Dimens.md),
+                  separatorBuilder: (_, _) => const SizedBox(height: Dimens.md),
                   itemBuilder: (_, i) => _SourceCard(
                     source: rs.sources[i],
                     targetMs: rs.jitterTargetMs,
@@ -416,9 +413,8 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               padding: const EdgeInsets.only(top: 6),
               child: Text(
                 s.deviceUnsupported,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: AppColor.textTertiary,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: AppColor.textTertiary),
               ),
             ),
           const SizedBox(height: Dimens.sm),
@@ -429,9 +425,8 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                     targetMs.toStringAsFixed(0),
                   )
                 : s.presetHint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: AppColor.textTertiary,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: AppColor.textTertiary),
           ),
         ],
       ),
@@ -491,9 +486,8 @@ class _RuntimeFact extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColor.textSecondary,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColor.textSecondary),
             ),
           ),
         ],
@@ -562,9 +556,8 @@ class _BluetoothWarningState extends State<_BluetoothWarning> {
           Expanded(
             child: Text(
               s.bluetoothWarning,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColor.warn,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColor.warn),
             ),
           ),
         ],
@@ -606,9 +599,8 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               hint,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColor.textTertiary,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: AppColor.textTertiary),
               textAlign: TextAlign.center,
             ),
           ],
@@ -645,10 +637,8 @@ class _SourceCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   source.name,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

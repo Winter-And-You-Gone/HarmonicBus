@@ -65,9 +65,9 @@ Future<void> _configureWindowChrome() async {
 /// 启动失败界面用的语言：直接读持久化设置（不依赖桥），超时/失败回退中文。
 Future<AppLocale> _persistedLocale() async {
   try {
-    final data = await const SettingsStore()
-        .load()
-        .timeout(const Duration(seconds: 2));
+    final data = await const SettingsStore().load().timeout(
+      const Duration(seconds: 2),
+    );
     return data.locale ?? AppLocale.zh;
   } on Object {
     return AppLocale.zh;
@@ -102,7 +102,9 @@ class HarmonicBusApp extends StatelessWidget {
             create: (_) => SettingsController(bridge: bridge),
           )
         else
-          ChangeNotifierProvider<SettingsController>.value(value: providedSettings),
+          ChangeNotifierProvider<SettingsController>.value(
+            value: providedSettings,
+          ),
       ],
       child: MaterialApp(
         title: 'HarmonicBus',

@@ -58,11 +58,9 @@ class HbMetrics {
   double get navItemHeight =>
       touch ? TokNav.itemHeightMobile : TokNav.itemHeight;
 
-  double get navIconSize =>
-      touch ? TokNav.iconSizeMobile : TokNav.iconSize;
+  double get navIconSize => touch ? TokNav.iconSizeMobile : TokNav.iconSize;
 
-  double get navLabelFont =>
-      touch ? TokNav.labelFontMobile : TokNav.labelFont;
+  double get navLabelFont => touch ? TokNav.labelFontMobile : TokNav.labelFont;
 
   double get tapTarget => TokControl.tapTargetMin;
 

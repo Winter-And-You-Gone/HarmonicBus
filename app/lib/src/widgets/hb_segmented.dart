@@ -29,11 +29,7 @@ class HbSegmentedGroove extends StatelessWidget {
 /// [SegmentedButton] 的所有分段共享同一条 side（也用作内部分隔线），做不到
 /// “只给选中项描边”，因此把描边画在标签自己身上，主题里 side 设 none。
 class HbSegmentChip extends StatelessWidget {
-  const HbSegmentChip({
-    super.key,
-    required this.label,
-    required this.selected,
-  });
+  const HbSegmentChip({super.key, required this.label, required this.selected});
 
   final String label;
   final bool selected;

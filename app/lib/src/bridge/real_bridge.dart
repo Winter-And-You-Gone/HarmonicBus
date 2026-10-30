@@ -22,7 +22,6 @@ import 'platform_channel.dart';
 /// Dart 侧无法引用 Rust 常量，两处须同步修改。
 const int _ctrlPort = 46000;
 
-
 /// RealBridge：[HarmonicBusBridge] 的 flutter_rust_bridge 实现，
 /// 包装 crates/hb_bridge 的 ReceiverSession/SenderSession。
 ///

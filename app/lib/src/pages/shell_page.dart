@@ -119,9 +119,7 @@ class _ShellPageState extends State<ShellPage> {
     return Scaffold(
       backgroundColor: AppColor.background,
       body: switch (layout) {
-        ShellLayout.sidebar => _WindowFrame(
-          child: _desktopBody(s, bridge),
-        ),
+        ShellLayout.sidebar => _WindowFrame(child: _desktopBody(s, bridge)),
         ShellLayout.bottomNav => _mobileBody(s, bridge),
       },
     );
@@ -347,10 +345,8 @@ class _TitleBar extends StatelessWidget {
                 key: shellContentTitleKey,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
               ),
             ),
             const SizedBox(width: Dimens.sm),
@@ -476,10 +472,7 @@ class _GlyphPainter extends CustomPainter {
       case _WindowGlyph.minimize:
         canvas.drawLine(Offset(1, h / 2), Offset(w - 1, h / 2), paint);
       case _WindowGlyph.maximize:
-        canvas.drawRect(
-          Rect.fromLTWH(1, 1, w - 2.5, h - 2.5),
-          paint,
-        );
+        canvas.drawRect(Rect.fromLTWH(1, 1, w - 2.5, h - 2.5), paint);
       case _WindowGlyph.close:
         canvas
           ..drawLine(const Offset(1, 1), Offset(w - 1, h - 1), paint)
@@ -555,9 +548,8 @@ class _Sidebar extends StatelessWidget {
                     const SizedBox(width: 4),
                     Text(
                       '${rs.sources.length}',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: AppColor.textTertiary,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: AppColor.textTertiary),
                     ),
                   ],
                 );
@@ -592,10 +584,8 @@ class _Sidebar extends StatelessWidget {
                 : Text(
                     s.versionFooter,
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: 11,
-                      color: AppColor.textTertiary,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(fontSize: 11, color: AppColor.textTertiary),
                   ),
           ),
         ],
@@ -661,8 +651,9 @@ class _BottomNav extends StatelessWidget {
                 status: StreamBuilder<ReceiverSnapshot>(
                   stream: bridge.receiverSnapshotStream,
                   initialData: ReceiverSnapshot.idle,
-                  builder: (context, snap) =>
-                      snap.data!.running ? const _Dot() : const SizedBox.shrink(),
+                  builder: (context, snap) => snap.data!.running
+                      ? const _Dot()
+                      : const SizedBox.shrink(),
                 ),
               ),
               _BottomNavItem(

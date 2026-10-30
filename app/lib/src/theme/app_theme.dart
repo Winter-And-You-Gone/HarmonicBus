@@ -152,9 +152,7 @@ class AppTheme {
               : TokControl.fieldHeight,
         ),
         contentPadding: EdgeInsets.symmetric(
-          horizontal: touch
-              ? TokControl.fieldPadXMobile
-              : TokControl.fieldPadX,
+          horizontal: touch ? TokControl.fieldPadXMobile : TokControl.fieldPadX,
           vertical: touch ? TokControl.fieldPadYMobile : TokControl.fieldPadY,
         ),
         // 标签浮到 1px 描边缺口里，聚焦时只加深描边，没有 Material 的蓝色光晕。
@@ -398,9 +396,7 @@ class AppTheme {
 
   /// 幽灵按钮（文字/图标）。
   static ButtonStyle _textButtonStyle() => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(
-      Size(0, TokControl.buttonHeight),
-    ),
+    minimumSize: const WidgetStatePropertyAll(Size(0, TokControl.buttonHeight)),
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: Dimens.sm),
     ),
@@ -434,10 +430,7 @@ class AppTheme {
   /// 下拉菜单项：与输入框同一套字号/内边距/圆角，悬停浅灰，选中浅蓝。
   static ButtonStyle _menuItemStyle({required bool touch}) => ButtonStyle(
     minimumSize: WidgetStatePropertyAll(
-      Size(
-        0,
-        touch ? TokSelect.itemHeightMobile : TokSelect.itemHeight,
-      ),
+      Size(0, touch ? TokSelect.itemHeightMobile : TokSelect.itemHeight),
     ),
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: TokSelect.itemPadX),
@@ -458,7 +451,8 @@ class AppTheme {
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
     backgroundColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.hovered) ||
+      (states) =>
+          states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.pressed) ||
               states.contains(WidgetState.focused)
           ? AppColor.hover
@@ -524,17 +518,67 @@ class AppTheme {
     );
 
     return base.copyWith(
-      displayLarge: style(base.displayLarge, TokText.displayLarge, weightStrong, height: 1.2),
-      displayMedium: style(base.displayMedium, TokText.displayMedium, weightStrong, height: 1.2),
-      displaySmall: style(base.displaySmall, TokText.displaySmall, weightStrong, height: 1.25),
-      headlineLarge: style(base.headlineLarge, TokText.headlineLarge, weightStrong, height: 1.3),
-      headlineMedium: style(base.headlineMedium, TokText.headlineMedium, weightStrong, height: 1.3),
-      headlineSmall: style(base.headlineSmall, TokText.headlineSmall, weightStrong, height: 1.3),
-      titleLarge: style(base.titleLarge, TokText.titleLarge, weightStrong, height: 1.3),
-      titleMedium: style(base.titleMedium, TokText.titleMedium, weightStrong, height: 1.3),
+      displayLarge: style(
+        base.displayLarge,
+        TokText.displayLarge,
+        weightStrong,
+        height: 1.2,
+      ),
+      displayMedium: style(
+        base.displayMedium,
+        TokText.displayMedium,
+        weightStrong,
+        height: 1.2,
+      ),
+      displaySmall: style(
+        base.displaySmall,
+        TokText.displaySmall,
+        weightStrong,
+        height: 1.25,
+      ),
+      headlineLarge: style(
+        base.headlineLarge,
+        TokText.headlineLarge,
+        weightStrong,
+        height: 1.3,
+      ),
+      headlineMedium: style(
+        base.headlineMedium,
+        TokText.headlineMedium,
+        weightStrong,
+        height: 1.3,
+      ),
+      headlineSmall: style(
+        base.headlineSmall,
+        TokText.headlineSmall,
+        weightStrong,
+        height: 1.3,
+      ),
+      titleLarge: style(
+        base.titleLarge,
+        TokText.titleLarge,
+        weightStrong,
+        height: 1.3,
+      ),
+      titleMedium: style(
+        base.titleMedium,
+        TokText.titleMedium,
+        weightStrong,
+        height: 1.3,
+      ),
       // 卡片/分区标题（「本机」「群组」…）走粗体：层级只靠 400/700 两档表达。
-      titleSmall: style(base.titleSmall, TokText.titleSmall, weightStrong, height: 1.35),
-      labelLarge: style(base.labelLarge, TokText.labelLarge, weightRegular, height: 1.2),
+      titleSmall: style(
+        base.titleSmall,
+        TokText.titleSmall,
+        weightStrong,
+        height: 1.35,
+      ),
+      labelLarge: style(
+        base.labelLarge,
+        TokText.labelLarge,
+        weightRegular,
+        height: 1.2,
+      ),
       labelMedium: style(
         base.labelMedium,
         TokText.labelMedium,
@@ -549,8 +593,18 @@ class AppTheme {
         height: 1.2,
         color: AppColor.textSecondary,
       ),
-      bodyLarge: style(base.bodyLarge, TokText.bodyLarge, weightRegular, height: 1.45),
-      bodyMedium: style(base.bodyMedium, TokText.bodyMedium, weightRegular, height: 1.45),
+      bodyLarge: style(
+        base.bodyLarge,
+        TokText.bodyLarge,
+        weightRegular,
+        height: 1.45,
+      ),
+      bodyMedium: style(
+        base.bodyMedium,
+        TokText.bodyMedium,
+        weightRegular,
+        height: 1.45,
+      ),
       bodySmall: style(
         base.bodySmall,
         TokText.bodySmall,

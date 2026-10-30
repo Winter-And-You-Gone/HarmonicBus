@@ -58,7 +58,9 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 240.0;
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 240.0;
         return MenuAnchor(
           controller: _controller,
           style: MenuStyle(

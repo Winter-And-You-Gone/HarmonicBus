@@ -95,9 +95,8 @@ class HbNotice extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: tone,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: tone),
             ),
           ),
         ],
