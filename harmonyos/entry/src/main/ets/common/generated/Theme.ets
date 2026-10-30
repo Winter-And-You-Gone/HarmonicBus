@@ -43,6 +43,7 @@ export class Colors {
   static readonly neutral: string = '#FF5C5C5C';
   static readonly chartRtt: string = '#FF0B7FFF';
   static readonly chartBuffer: string = '#FF7B5CE5';
+  static readonly menuHover: string = '#FFF0F0F0';
 }
 
 /** DarkColors: colours (dark theme, unused today). */
@@ -65,6 +66,7 @@ export class DarkColors {
   static readonly accent: string = '#FF001D3D';
   static readonly brand: string = '#FF4099FF';
   static readonly destructive: string = '#FFE03131';
+  static readonly menuHover: string = '#FF2E2E2E';
 }
 
 /** Dimens: spacing and radii. */
@@ -88,21 +90,21 @@ export class ControlSpec {
   static readonly sidebarWidth: number = 220;
   static readonly sidebarCollapsedWidth: number = 72;
   static readonly bottomNavHeight: number = 56;
-  static readonly buttonHeight: number = 32;
-  static readonly buttonHeightMobile: number = 44;
+  static readonly buttonHeight: number = 34;
+  static readonly buttonHeightMobile: number = 46;
   static readonly buttonPadX: number = 12;
-  static readonly fieldHeight: number = 32;
-  static readonly fieldHeightMobile: number = 44;
+  static readonly fieldHeight: number = 38;
+  static readonly fieldHeightMobile: number = 48;
   static readonly fieldPadX: number = 10;
   static readonly fieldPadXMobile: number = 12;
-  static readonly fieldPadY: number = 7;
-  static readonly fieldPadYMobile: number = 11;
-  static readonly fieldFont: number = 13;
+  static readonly fieldPadY: number = 9;
+  static readonly fieldPadYMobile: number = 12;
+  static readonly fieldFont: number = 14;
   static readonly fieldFontMobile: number = 15;
-  static readonly fieldLabelFont: number = 11;
-  static readonly fieldLabelFontMobile: number = 12;
-  static readonly fieldHintFont: number = 13;
-  static readonly fieldHintFontMobile: number = 14;
+  static readonly fieldLabelFont: number = 12;
+  static readonly fieldLabelFontMobile: number = 13;
+  static readonly fieldHintFont: number = 14;
+  static readonly fieldHintFontMobile: number = 15;
   static readonly iconSize: number = 16;
   static readonly tapTargetMin: number = 44;
 }
@@ -112,13 +114,15 @@ export class SelectSpec {
   static readonly menuPadY: number = 4;
   static readonly menuMaxHeight: number = 280;
   static readonly menuRadius: number = 6;
-  static readonly itemHeight: number = 32;
-  static readonly itemHeightMobile: number = 44;
-  static readonly itemPadX: number = 10;
-  static readonly itemFont: number = 13;
+  static readonly itemHeight: number = 38;
+  static readonly itemHeightMobile: number = 48;
+  static readonly itemPadX: number = 14;
+  static readonly itemFont: number = 14;
   static readonly itemFontMobile: number = 15;
   static readonly chevronSize: number = 16;
   static readonly gap: number = 6;
+  static readonly itemRadius: number = 6;
+  static readonly itemInsetX: number = 6;
 }
 
 /** BadgeSpec: status badge. */

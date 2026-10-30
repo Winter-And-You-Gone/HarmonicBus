@@ -19,8 +19,8 @@ void main() {
       expect(TokColor.accent, const Color(0xFFEBF4FF));
       expect(TokDimens.radiusMd, 6);
       expect(TokDimens.radiusLg, 8);
-      expect(TokControl.fieldHeight, 32);
-      expect(TokControl.fieldHeightMobile, 44);
+      expect(TokControl.fieldHeight, 38);
+      expect(TokControl.fieldHeightMobile, 48);
       expect(TokControl.tapTargetMin, 44);
       expect(TokSelect.menuRadius, 6);
       expect(TokText.bodyMedium, 13);
@@ -39,30 +39,30 @@ void main() {
   });
 
   group('输入框随平台放大（安卓端偏小的根治）', () {
-    test('触摸平台 44 高 + 字号 15；桌面 32 高 + 字号 13', () {
+    test('触摸平台 48 高 + 字号 15；桌面 38 高 + 字号 14', () {
       final desktop = AppTheme.light(platform: TargetPlatform.windows);
       final mobile = AppTheme.light(platform: TargetPlatform.android);
 
-      expect(desktop.inputDecorationTheme.constraints?.minHeight, 32);
-      expect(mobile.inputDecorationTheme.constraints?.minHeight, 44);
+      expect(desktop.inputDecorationTheme.constraints?.minHeight, 38);
+      expect(mobile.inputDecorationTheme.constraints?.minHeight, 48);
       expect(mobile.inputDecorationTheme.contentPadding, isNotNull);
       expect(
         (mobile.inputDecorationTheme.hintStyle?.fontSize ?? 0) >
             (desktop.inputDecorationTheme.hintStyle?.fontSize ?? 0),
         isTrue,
       );
-      // 按钮同一套档位：桌面上按 32，触摸平台 44（触摸目标）。
+      // 按钮同一套档位：桌面 34，触摸平台 46（触摸目标）。
       expect(
         desktop.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
-        32,
+        34,
       );
       expect(
         mobile.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
-        44,
+        46,
       );
     });
 
-    testWidgets('渲染高度：桌面 ≈32、安卓 ≈44', (tester) async {
+    testWidgets('渲染高度：桌面 ≈38、安卓 ≈48', (tester) async {
       Future<double> heightFor(TargetPlatform platform) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -76,13 +76,14 @@ void main() {
         );
         // 主题切换是 200ms 的 AnimatedTheme：不 settle 会读到上一个平台。
         await tester.pumpAndSettle();
-        return tester.getSize(find.byType(HbTextField)).height;
+        // 量输入框本体：HbTextField 外面还挂了标签行（框外标签）。
+        return tester.getSize(find.byType(TextField)).height;
       }
 
       final desktop = await heightFor(TargetPlatform.windows);
       final mobile = await heightFor(TargetPlatform.android);
-      expect(desktop, closeTo(32, 2), reason: '桌面输入框应约 32 高，实际 $desktop');
-      expect(mobile, closeTo(44, 2), reason: '安卓输入框应约 44 高，实际 $mobile');
+      expect(desktop, closeTo(38, 2), reason: '桌面输入框应约 38 高，实际 $desktop');
+      expect(mobile, closeTo(48, 2), reason: '安卓输入框应约 48 高，实际 $mobile');
       expect(mobile - desktop, greaterThanOrEqualTo(8));
     });
 
@@ -124,14 +125,14 @@ void main() {
       final desktop = await pumpBoth(TargetPlatform.windows);
       expect(
         desktop.height,
-        closeTo(32, 2),
+        closeTo(38, 2),
         reason: '下拉框应与桌面输入框同高，实际 ${desktop.height}',
       );
 
       final mobile = await pumpBoth(TargetPlatform.android);
       expect(
         mobile.height,
-        closeTo(44, 2),
+        closeTo(48, 2),
         reason: '下拉框应与安卓输入框同高，实际 ${mobile.height}',
       );
     });

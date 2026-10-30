@@ -295,7 +295,11 @@ class AppTheme {
         style: MenuStyle(
           backgroundColor: const WidgetStatePropertyAll(AppColor.panel),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          // ZCode 的下拉面板是"白底 + 1px 描边"分层，没有投影。Material 的
+          // MenuAnchor 默认会给面板加 elevation（悬停/滚动时看得到一圈阴影），
+          // 这里把 elevation 与 shadowColor 都显式清零。
           elevation: const WidgetStatePropertyAll(0),
+          shadowColor: const WidgetStatePropertyAll(Colors.transparent),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(vertical: TokSelect.menuPadY),
           ),
@@ -435,9 +439,13 @@ class AppTheme {
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: TokSelect.itemPadX),
     ),
-    // ZCode 的下拉项是整行铺满的高亮（菜单自身已有 1px 描边与圆角），
-    // 项内再套一个圆角会让选中态看起来缩进了一圈。这里保持方角。
-    shape: const WidgetStatePropertyAll(RoundedRectangleBorder()),
+    // ZCode 的高亮块左右各缩进（itemInsetX）、自带 itemRadius 圆角，不贯穿
+    // 到面板边缘；项本身用 padding 而不是整行底色来实现这个内缩。
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(TokSelect.itemRadius),
+      ),
+    ),
     elevation: const WidgetStatePropertyAll(0),
     textStyle: WidgetStatePropertyAll(
       TextStyle(
@@ -448,12 +456,14 @@ class AppTheme {
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+    // ZCode 菜单 hover 用 --color-menu-hover = neutral-100（≈#f0f0f0 实测），
+    // 不是浅蓝（浅蓝 accent 留给"已选中"）。
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) =>
           states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.pressed) ||
               states.contains(WidgetState.focused)
-          ? AppColor.hover
+          ? AppColor.menuHover
           : Colors.transparent,
     ),
     iconSize: const WidgetStatePropertyAll(TokSelect.chevronSize),
@@ -628,6 +638,9 @@ class AppColor {
 
   /// 聚焦/展开态底色（ZCode `--color-input-focused` = neutral-50 #fafafa）。
   static const inputFocused = TokColor.inputFocused;
+
+  /// 下拉项悬停底色（ZCode `--color-menu-hover` = neutral-100）。
+  static const menuHover = TokColor.menuHover;
 
   /// 黑 8%：极淡的面（分组/次级块/分段槽）。
   static const surface = TokColor.surface;

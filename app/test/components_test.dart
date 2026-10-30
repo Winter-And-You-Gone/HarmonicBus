@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/theme/app_theme.dart';
+import 'package:harmonic_bus/src/theme/generated/tokens.g.dart';
 import 'package:harmonic_bus/src/util/format.dart';
 import 'package:harmonic_bus/src/widgets/db_slider.dart';
 import 'package:harmonic_bus/src/widgets/hb_card.dart';
@@ -153,9 +154,11 @@ void main() {
       expect(Dimens.radiusMd, 6);
     });
 
-    test('组件尺寸：按钮 32 高、标题栏 38 高', () {
-      expect(Dimens.controlHeight, 32);
+    test('组件尺寸：按 ZCode 实测——按钮 34 高、输入框 38 高、标题栏 38 高', () {
+      expect(Dimens.controlHeight, 34);
       expect(Dimens.titleBarHeight, 38);
+      expect(TokControl.fieldHeight, 38);
+      expect(TokSelect.itemHeight, 38);
     });
 
     test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌蓝', () {

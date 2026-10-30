@@ -74,7 +74,7 @@ class _HbTextFieldState extends State<HbTextField> {
   @override
   Widget build(BuildContext context) {
     final metrics = HbMetrics.of(context);
-    return TextField(
+    final field = TextField(
       key: widget.fieldKey,
       controller: widget.controller,
       focusNode: _focus,
@@ -86,10 +86,31 @@ class _HbTextFieldState extends State<HbTextField> {
       textAlignVertical: TextAlignVertical.center,
       style: metrics.fieldTextStyle,
       decoration: InputDecoration(
-        labelText: widget.label,
+        // 标签放在框外上方（ZCode 的字段标签就是独立一行），不用 Material
+        // 的浮动标签——那会把字压进 1px 描边的缺口里，中文一多就和边框重叠。
         hintText: widget.hint,
         fillColor: _focused ? AppColor.inputFocused : AppColor.input,
       ),
+    );
+    final label = widget.label;
+    if (label == null || label.isEmpty) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: metrics.fieldLabelFont,
+              color: AppColor.textSecondary,
+              height: 1.2,
+            ),
+          ),
+        ),
+        field,
+      ],
     );
   }
 }

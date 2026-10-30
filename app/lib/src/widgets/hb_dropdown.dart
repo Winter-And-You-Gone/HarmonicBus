@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import '../theme/metrics.dart';
 
 /// 下拉框的一项。
@@ -76,42 +77,55 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
               // 不能用 PrimaryScrollController：菜单面板自己也挂了滚动视图，
               // 两个位置共用同一个 controller 会触发 Scrollbar 的断言。
               primary: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final item in widget.items)
-                    MenuItemButton(
-                      // 选中项：浅蓝底 + 勾（与侧栏选中态同一套令牌）。
-                      style: ButtonStyle(
-                        backgroundColor: WidgetStatePropertyAll(
-                          item.value == current.value
-                              ? AppColor.accent
-                              : Colors.transparent,
+              // 面板宽度＝锚点宽度：ZCode 的下拉面板与输入框左右严格对齐，
+              // MenuAnchor 默认会按内容自适应（长设备名撑宽），必须锁死。
+              child: SizedBox(
+                width: width,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final item in widget.items)
+                      // ZCode 的高亮块左右各缩进 itemInsetX、自带圆角，不贯穿；
+                      // 用外层 Padding + 内层圆角容器实现，而不是整行底色。
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: TokSelect.itemInsetX,
+                          vertical: 1,
+                        ),
+                        child: MenuItemButton(
+                          // 选中项：浅蓝底 + 勾；悬停由 menuButtonTheme 给浅灰。
+                          style: ButtonStyle(
+                            backgroundColor: WidgetStatePropertyAll(
+                              item.value == current.value
+                                  ? AppColor.accent
+                                  : null,
+                            ),
+                          ),
+                          trailingIcon: item.value == current.value
+                              ? const Icon(
+                                  Icons.check,
+                                  size: 14,
+                                  color: AppColor.foreground,
+                                )
+                              : null,
+                          onPressed: () {
+                            _controller.close();
+                            if (item.value != widget.value) {
+                              widget.onChanged(item.value);
+                            }
+                          },
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         ),
                       ),
-                      trailingIcon: item.value == current.value
-                          ? const Icon(
-                              Icons.check,
-                              size: 14,
-                              color: AppColor.foreground,
-                            )
-                          : null,
-                      onPressed: () {
-                        _controller.close();
-                        if (item.value != widget.value) {
-                          widget.onChanged(item.value);
-                        }
-                      },
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -124,7 +138,7 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
             child: InputDecorator(
               isEmpty: false,
               decoration: InputDecoration(
-                labelText: widget.label,
+                // 标签外置（见 HbTextField）：不用浮动标签，避免中文压边框。
                 enabled: widget.enabled,
                 // ZCode：下拉展开时（aria-expanded=true）底色转 neutral-50，
                 // 与输入框聚焦同一套反馈，闭合态是纯白。
@@ -153,8 +167,33 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
               ),
             ),
           ),
-        );
+        ).withLabel(widget.label, metrics);
       },
+    );
+  }
+}
+
+extension on Widget {
+  /// 字段标签：框外上方一行（ZCode 的字段标签不在框内）。
+  Widget withLabel(String label, HbMetrics metrics) {
+    if (label.isEmpty) return this;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: metrics.fieldLabelFont,
+              color: AppColor.textSecondary,
+              height: 1.2,
+            ),
+          ),
+        ),
+        this,
+      ],
     );
   }
 }

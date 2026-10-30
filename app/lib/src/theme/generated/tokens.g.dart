@@ -48,6 +48,7 @@ class TokColor {
   static const Color neutral = Color(0xFF5C5C5C);
   static const Color chartRtt = Color(0xFF0B7FFF);
   static const Color chartBuffer = Color(0xFF7B5CE5);
+  static const Color menuHover = Color(0xFFF0F0F0);
 }
 
 /// TokColorDark: colours (dark theme, unused today).
@@ -72,6 +73,7 @@ class TokColorDark {
   static const Color accent = Color(0xFF001D3D);
   static const Color brand = Color(0xFF4099FF);
   static const Color destructive = Color(0xFFE03131);
+  static const Color menuHover = Color(0xFF2E2E2E);
 }
 
 /// TokDimens: spacing and radii.
@@ -99,21 +101,21 @@ class TokControl {
   static const double sidebarWidth = 220.0;
   static const double sidebarCollapsedWidth = 72.0;
   static const double bottomNavHeight = 56.0;
-  static const double buttonHeight = 32.0;
-  static const double buttonHeightMobile = 44.0;
+  static const double buttonHeight = 34.0;
+  static const double buttonHeightMobile = 46.0;
   static const double buttonPadX = 12.0;
-  static const double fieldHeight = 32.0;
-  static const double fieldHeightMobile = 44.0;
+  static const double fieldHeight = 38.0;
+  static const double fieldHeightMobile = 48.0;
   static const double fieldPadX = 10.0;
   static const double fieldPadXMobile = 12.0;
-  static const double fieldPadY = 7.0;
-  static const double fieldPadYMobile = 11.0;
-  static const double fieldFont = 13.0;
+  static const double fieldPadY = 9.0;
+  static const double fieldPadYMobile = 12.0;
+  static const double fieldFont = 14.0;
   static const double fieldFontMobile = 15.0;
-  static const double fieldLabelFont = 11.0;
-  static const double fieldLabelFontMobile = 12.0;
-  static const double fieldHintFont = 13.0;
-  static const double fieldHintFontMobile = 14.0;
+  static const double fieldLabelFont = 12.0;
+  static const double fieldLabelFontMobile = 13.0;
+  static const double fieldHintFont = 14.0;
+  static const double fieldHintFontMobile = 15.0;
   static const double iconSize = 16.0;
   static const double tapTargetMin = 44.0;
 }
@@ -125,13 +127,15 @@ class TokSelect {
   static const double menuPadY = 4.0;
   static const double menuMaxHeight = 280.0;
   static const double menuRadius = 6.0;
-  static const double itemHeight = 32.0;
-  static const double itemHeightMobile = 44.0;
-  static const double itemPadX = 10.0;
-  static const double itemFont = 13.0;
+  static const double itemHeight = 38.0;
+  static const double itemHeightMobile = 48.0;
+  static const double itemPadX = 14.0;
+  static const double itemFont = 14.0;
   static const double itemFontMobile = 15.0;
   static const double chevronSize = 16.0;
   static const double gap = 6.0;
+  static const double itemRadius = 6.0;
+  static const double itemInsetX = 6.0;
 }
 
 /// TokBadge: status badge.

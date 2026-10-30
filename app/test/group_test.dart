@@ -122,7 +122,9 @@ void main() {
 
     // hint 只在空值时可读（InputDecorator 始终保留 hint 组件，故查 decoration）。
     final field = tester.widget<TextField>(find.byKey(groupNameFieldKey));
-    expect(field.decoration?.labelText, '群组名称');
+    // 标签是框外独立一行（ZCode 风格），不再是 InputDecoration.labelText。
+    expect(field.decoration?.labelText, isNull);
+    expect(find.text('群组名称'), findsOneWidget);
     expect(field.decoration?.hintText, '留空 = 默认群组');
     // 已有群组值时输入框回填。
     expect(field.controller?.text, '客厅');

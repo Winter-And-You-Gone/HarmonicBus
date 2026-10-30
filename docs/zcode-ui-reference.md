@@ -59,11 +59,13 @@ ZCode 的输入框/下拉框是同一套"白底 + 1px 描边 + radius 6"的表�
 
 | 项 | 桌面 | 触摸（Android / HarmonyOS） | 出处 |
 |---|---|---|---|
-| 输入框 / 按钮高度 | 32 | 44 | `control.fieldHeight` / `fieldHeightMobile` |
-| 输入框字号 | 13 | 15 | `control.fieldFont` / `fieldFontMobile` |
-| 输入框内边距（横/纵） | 10 / 7 | 12 / 11 | `control.fieldPadX*` / `fieldPadY*` |
-| 浮动标签字号 | 11 | 12 | `control.fieldLabelFont*` |
-| 下拉框项高 | 32 | 44 | `select.itemHeight` / `itemHeightMobile` |
+| 输入框高度 | **38** | **48** | `control.fieldHeight` / `fieldHeightMobile` |
+| 按钮高度 | 34 | 46 | `control.buttonHeight` / `buttonHeightMobile` |
+| 输入框字号 | 14 | 15 | `control.fieldFont` / `fieldFontMobile` |
+| 输入框内边距（横/纵） | 10 / 9 | 12 / 12 | `control.fieldPadX*` / `fieldPadY*` |
+| 字段标签字号 | 12 | 13 | `control.fieldLabelFont*` |
+| 下拉框项高 | 38 | 48 | `select.itemHeight` / `itemHeightMobile` |
+| 下拉项高亮缩进 / 圆角 | 6 / 6 | 同左 | `select.itemInsetX` / `itemRadius` |
 | 下拉面板 | 白底 + 1px 描边 + radius 6 + **无阴影** | 同左 | `select.menuRadius`、主题 `menuTheme` |
 | 徽章 | 内边距 6/2、圆点 5、字号 11、描边 alpha 0.16 | 同左 | `badge` |
 | 提示条 | 内边距 8、radius 6、图标 16 | 同左 | `notice` |
@@ -71,7 +73,12 @@ ZCode 的输入框/下拉框是同一套"白底 + 1px 描边 + radius 6"的表�
 
 设计要点：
 
-0. **聚焦/展开态换底色**（ZCode `--color-input-focused` = `--color-neutral-50` = #fafafa）：
+0. **控件高度按 ZCode 实测（38 / 48）**：早期版本用了 32 / 44，现场反馈"输入框和
+   选择框太矮"。ZCode 的设置页截图（2361×1460，1.68x）里输入框 64px、下拉面板项
+   约 64px，折算逻辑高 38；颜色与圆角不变，只是高度与字号抬了一档。
+   字段标签一律**在框外上方**独立一行（不是 Material 的浮动标签），中文标签不会
+   再压到 1px 描边上。
+0b. **聚焦/展开态换底色**（ZCode `--color-input-focused` = `--color-neutral-50` = #fafafa）：
    输入框聚焦、下拉框展开时底色由纯白转 #fafafa、描边转 `border-hover`。
    这是 ZCode 表单"一眼看出被激活"的主要反馈，Material 的 `InputDecoration`
    没有这个状态位（`filled` 的 fillColor 是常量），所以由 `HbTextField` /
