@@ -9,6 +9,7 @@ import '../bridge/api.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import '../theme/generated/tokens.g.dart';
 import 'receiver_page.dart';
 import 'sender_page.dart';
@@ -108,6 +109,7 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     final bridge = context.read<HarmonicBusBridge>();
@@ -117,7 +119,7 @@ class _ShellPageState extends State<ShellPage> {
             ? ShellLayout.sidebar
             : ShellLayout.bottomNav);
     return Scaffold(
-      backgroundColor: AppColor.background,
+      backgroundColor: c.background,
       body: switch (layout) {
         ShellLayout.sidebar => _WindowFrame(child: _desktopBody(s, bridge)),
         ShellLayout.bottomNav => _mobileBody(s, bridge),
@@ -265,14 +267,13 @@ class _WindowFrameState extends State<_WindowFrame> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final radius = _maximized ? 0.0 : Dimens.radiusXl;
     final frame = DecoratedBox(
       decoration: BoxDecoration(
-        color: AppColor.background,
+        color: c.background,
         borderRadius: BorderRadius.circular(radius),
-        border: _maximized
-            ? null
-            : Border.all(color: AppColor.border, width: 1),
+        border: _maximized ? null : Border.all(color: c.border, width: 1),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
@@ -318,6 +319,7 @@ class _TitleBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final dragArea = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onPanStart: showWindowControls ? (_) => _startDrag() : null,
@@ -333,11 +335,11 @@ class _TitleBar extends StatelessWidget {
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w400,
-                color: AppColor.textSecondary,
+                color: c.textSecondary,
               ),
             ),
             const SizedBox(width: Dimens.md),
-            Container(width: 1, height: 14, color: AppColor.border),
+            Container(width: 1, height: 14, color: c.border),
             const SizedBox(width: Dimens.md),
             Expanded(
               child: Text(
@@ -357,9 +359,9 @@ class _TitleBar extends StatelessWidget {
     return Container(
       key: shellTitleBarKey,
       height: Dimens.titleBarHeight,
-      decoration: const BoxDecoration(
-        color: AppColor.header,
-        border: Border(bottom: BorderSide(color: AppColor.border)),
+      decoration: BoxDecoration(
+        color: c.header,
+        border: Border(bottom: BorderSide(color: c.border)),
       ),
       child: Row(
         children: [
@@ -424,8 +426,9 @@ class _WindowButtonState extends State<_WindowButton> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final dangerHover = widget.danger && _hovered;
-    final color = dangerHover ? AppColor.onBrand : AppColor.textSecondary;
+    final color = dangerHover ? c.onBrand : c.textSecondary;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -438,9 +441,9 @@ class _WindowButtonState extends State<_WindowButton> {
           width: 46,
           height: Dimens.titleBarHeight,
           color: dangerHover
-              ? AppColor.destructive
+              ? c.destructive
               : _hovered
-              ? AppColor.hover
+              ? c.hover
               : Colors.transparent,
           alignment: Alignment.center,
           child: CustomPaint(
@@ -502,8 +505,9 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return ColoredBox(
-      color: AppColor.sidebar,
+      color: c.sidebar,
       child: Column(
         crossAxisAlignment: collapsed
             ? CrossAxisAlignment.center
@@ -549,7 +553,7 @@ class _Sidebar extends StatelessWidget {
                     Text(
                       '${rs.sources.length}',
                       style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: AppColor.textTertiary),
+                          ?.copyWith(color: c.textTertiary),
                     ),
                   ],
                 );
@@ -575,17 +579,17 @@ class _Sidebar extends StatelessWidget {
             child: collapsed
                 ? Tooltip(
                     message: s.versionFooter,
-                    child: const Icon(
+                    child: Icon(
                       Icons.info_outline,
                       size: 14,
-                      color: AppColor.textTertiary,
+                      color: c.textTertiary,
                     ),
                   )
                 : Text(
                     s.versionFooter,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(fontSize: 11, color: AppColor.textTertiary),
+                        ?.copyWith(fontSize: 11, color: c.textTertiary),
                   ),
           ),
         ],
@@ -597,8 +601,8 @@ class _Sidebar extends StatelessWidget {
 /// 手机端底部导航：三项等宽，图标在上文字在下。
 ///
 /// 手机竖屏宽度不足以同时放侧栏和内容（侧栏会挤掉一半混音台），拇指也够
-/// 不到屏幕顶部，所以手机上用底部导航。选中项用 [AppColor.accent] 底色块 +
-/// [AppColor.foreground] 文字（与桌面侧栏同一套令牌），运行状态绿点叠在图标
+/// 不到屏幕顶部，所以手机上用底部导航。选中项用 [c.accent] 底色块 +
+/// [c.foreground] 文字（与桌面侧栏同一套令牌），运行状态绿点叠在图标
 /// 右上角。
 class _BottomNav extends StatelessWidget {
   const _BottomNav({
@@ -615,11 +619,12 @@ class _BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Container(
       key: shellBottomNavKey,
-      decoration: const BoxDecoration(
-        color: AppColor.header,
-        border: Border(top: BorderSide(color: AppColor.border)),
+      decoration: BoxDecoration(
+        color: c.header,
+        border: Border(top: BorderSide(color: c.border)),
       ),
       child: SafeArea(
         top: false,
@@ -692,7 +697,8 @@ class _BottomNavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = selected ? AppColor.foreground : AppColor.textSecondary;
+    final c = context.palette;
+    final foreground = selected ? c.foreground : c.textSecondary;
     final iconWidget = Icon(icon, size: 20, color: foreground);
     return Expanded(
       child: Padding(
@@ -701,7 +707,7 @@ class _BottomNavItem extends StatelessWidget {
           vertical: Dimens.xs,
         ),
         child: Material(
-          color: selected ? AppColor.accent : Colors.transparent,
+          color: selected ? c.accent : Colors.transparent,
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
           child: InkWell(
             key: itemKey,
@@ -745,14 +751,15 @@ class _BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Container(
       width: 18,
       height: 18,
       decoration: BoxDecoration(
-        color: AppColor.foreground,
+        color: c.foreground,
         borderRadius: BorderRadius.circular(Dimens.radiusSm),
       ),
-      child: const Icon(Icons.graphic_eq, size: 12, color: AppColor.onBrand),
+      child: Icon(Icons.graphic_eq, size: 12, color: c.onBrand),
     );
   }
 }
@@ -780,7 +787,8 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = selected ? AppColor.foreground : AppColor.textSecondary;
+    final c = context.palette;
+    final foreground = selected ? c.foreground : c.textSecondary;
     final iconWidget = Icon(icon, size: 16, color: foreground);
     return Tooltip(
       message: label,
@@ -791,12 +799,12 @@ class _NavItem extends StatelessWidget {
           vertical: 1,
         ),
         child: Material(
-          color: selected ? AppColor.accent : Colors.transparent,
+          color: selected ? c.accent : Colors.transparent,
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
           child: InkWell(
             key: itemKey,
             borderRadius: BorderRadius.circular(Dimens.radiusMd),
-            hoverColor: AppColor.hover,
+            hoverColor: c.hover,
             onTap: onTap,
             child: SizedBox(
               height: Dimens.controlHeight,
@@ -849,13 +857,11 @@ class _Dot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Container(
       width: 6,
       height: 6,
-      decoration: const BoxDecoration(
-        color: AppColor.ok,
-        shape: BoxShape.circle,
-      ),
+      decoration: BoxDecoration(color: c.ok, shape: BoxShape.circle),
     );
   }
 }

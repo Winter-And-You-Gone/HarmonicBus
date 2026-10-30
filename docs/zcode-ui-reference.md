@@ -235,3 +235,64 @@ v1.5.0–v1.5.3 的生成器直接把 CSS 串塞进 Dart，导致 `#26262699`（
 现在约定：**`ui-contract/tokens.json` 里所有颜色一律 `#RRGGBB` 或 `#RRGGBBAA`（CSS 约定）**，
 由 `scripts/gen-ui-tokens.py` 的 `css_to_argb()` 统一转换成两端的 alpha 前置格式。
 新增/修改颜色时照此写，不要手写 `#AARRGGBB`。
+
+## 8. 暗色主题（v1.7.0 实装）
+
+**取值来源**：`packages/ui/src/styles.css` 的 `.theme-zai-dark`。neutral 系列
+来自 Tailwind 默认调色板（neutral-200 `#e5e5e5` / 300 `#d4d4d4` / 900 `#171717`）。
+
+### 8.1 架构：为什么不是"再加一套常量"
+
+`AppColor` 是一堆 `static const`——静态常量在编译期定死，**不可能随主题切换**。
+所以暗色不是"复制一份颜色"，而是把取色方式换掉：
+
+```
+ui-contract/tokens.json  color / dark 两段（59 个语义色，键完全对称）
+        │  scripts/gen-ui-tokens.py
+        ▼
+TokColor / TokColorDark
+        │
+        ▼
+theme/palette.dart   HbPalette（ThemeExtension）
+   ├─ HbPalette.light  ← TokColor
+   ├─ HbPalette.dark   ← TokColorDark
+   └─ context.palette  ← Theme.of(context).extension<HbPalette>()
+        │
+        ▼
+所有 widgets / pages：`final c = context.palette;` 后一律用 `c.xxx`
+```
+
+`AppTheme.light()` / `AppTheme.dark()` 共用同一个 `_build(palette, brightness)`，
+把 palette 挂到 `ThemeData.extensions`。切换主题只换 ThemeData，页面状态（保活、
+输入内容、滚动位置）不受影响。
+
+### 8.2 与旧 dark 段的三处修正
+
+| 令牌 | 旧值（错） | 源码值（对） |
+|---|---|---|
+| `menu` | `#0a0a0a` | **`#2b2b2b`** |
+| `menuHover` | `#171717` | **`#363636`** |
+| `foreground` | `#e5e5e5`（neutral-200） | **`#d4d4d4`**（neutral-300） |
+| `secondary` | `#404040` | **`#363636`** |
+| `inputFocused` | `#0a0a0a` | **`#2b2b2b`**（= `--color-input`） |
+
+旧值直接导致"暗色下菜单比面板还黑、悬浮块几乎看不见"。
+
+### 8.3 主题模式
+
+`AppThemeMode { system, light, dark }`，持久化在 `settings.themeMode`
+（存枚举名而不是 int，将来插值不会读错）。设置页「外观」小节三个分段选项，
+默认跟随系统。`MaterialApp` 用 `theme` / `darkTheme` / `themeMode` 三件套。
+
+### 8.4 迁移时踩到的坑
+
+1. **`const` 与运行时颜色互斥**：`const BoxDecoration(color: c.x)` 全部要拆
+   `const`，否则编译不过（41 处）。
+2. **CustomPainter 不能取 context**：`_MeterPainter`、`_ChartPainter` 的颜色
+   必须由外部传入（`meter: [c.ok, c.warn, c.bad]`），否则暗色下电平平条还是
+   浅色主题的绿/黄/红。
+3. **`Container(alignment: ...)` 会撑满**：它与 `Align(widthFactor: null)`
+   等价，在有界约束下按最大宽度布局。`StatusBadge` 因此在 `Wrap` 里被拉成
+   一条长条——改成 `Center(widthFactor: 1, heightFactor: 1)` 才按内容收缩。
+4. **弹层没有 Material 祖先**：`Overlay` 里的文字会退回根部 DefaultTextStyle，
+   已在面板里补透明 `Material`（见 §4.2 注）。

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 
 /// 电平条：输入 dBFS，内部 20fps（50ms）平滑趋近目标——攻击快、释放慢，
 /// 带峰值保持；收敛后停表，目标变化（didUpdateWidget）再恢复，静止不空转。
@@ -112,6 +113,7 @@ class LevelBarState extends State<LevelBar> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return SizedBox(
       height: widget.height,
       width: double.infinity,
@@ -119,8 +121,9 @@ class LevelBarState extends State<LevelBar> {
         painter: _MeterPainter(
           fraction: _fraction,
           peak: _peak,
-          trackColor: AppColor.track,
-          peakColor: AppColor.foreground,
+          trackColor: c.track,
+          peakColor: c.foreground,
+          meter: [c.ok, c.warn, c.bad],
         ),
       ),
     );
@@ -133,12 +136,14 @@ class _MeterPainter extends CustomPainter {
     required this.peak,
     required this.trackColor,
     required this.peakColor,
+    required this.meter,
   });
 
   final double fraction;
   final double peak;
   final Color trackColor;
   final Color peakColor;
+  final List<Color> meter;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -155,7 +160,7 @@ class _MeterPainter extends CustomPainter {
           ..shader = ui.Gradient.linear(
             rect.topLeft,
             rect.topRight,
-            HbTone.meter,
+            meter,
             const [0.0, 0.78, 1.0],
           ),
       );

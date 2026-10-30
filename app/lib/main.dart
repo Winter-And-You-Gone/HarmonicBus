@@ -106,12 +106,23 @@ class HarmonicBusApp extends StatelessWidget {
             value: providedSettings,
           ),
       ],
-      child: MaterialApp(
-        title: 'HarmonicBus',
-        theme: AppTheme.light(),
-        // 单壳导航：不再用命名路由/初始路由；三个页面由 ShellPage 统一
-        // 承载（首次进入后保活）。初始 section 读持久化 lastRole，null = 接收端。
-        home: ShellPage(layout: layout),
+      // 主题模式是用户设置（跟随系统 / 浅色 / 暗色）：读懂 SettingsController，
+      // 用 MaterialApp.themeMode 切换。两套 ThemeData 都预先构造好，切换只换
+      // ThemeData，不重建任何页面状态（页面保活不受影响）。
+      child: Consumer<SettingsController>(
+        builder: (context, settings, _) => MaterialApp(
+          title: 'HarmonicBus',
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: switch (settings.themeMode) {
+            AppThemeMode.system => ThemeMode.system,
+            AppThemeMode.light => ThemeMode.light,
+            AppThemeMode.dark => ThemeMode.dark,
+          },
+          // 单壳导航：不再用命名路由/初始路由；三个页面由 ShellPage 统一
+          // 承载（首次进入后保活）。初始 section 读持久化 lastRole，null = 接收端。
+          home: ShellPage(layout: layout),
+        ),
       ),
     );
   }

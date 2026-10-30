@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import '../theme/generated/tokens.g.dart';
 
 /// 分段控件的底槽：ZCode `tabs` 槽——muted(#f0f0f0) 底 + radius 8 + 3px 内边距。
@@ -14,10 +14,11 @@ class HbSegmentedGroove extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Container(
       padding: const EdgeInsets.all(TokTabs.pad),
       decoration: BoxDecoration(
-        color: AppColor.muted,
+        color: c.muted,
         borderRadius: BorderRadius.circular(TokTabs.radius),
       ),
       child: child,
@@ -37,16 +38,15 @@ class HbSegmentChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Container(
       height: TokTabs.height - TokTabs.pad * 2,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: selected ? AppColor.panel : Colors.transparent,
+        color: selected ? c.panel : Colors.transparent,
         borderRadius: BorderRadius.circular(TokTabs.itemRadius),
-        border: Border.all(
-          color: selected ? AppColor.border : Colors.transparent,
-        ),
+        border: Border.all(color: selected ? c.border : Colors.transparent),
       ),
       child: Text(
         label,
@@ -55,7 +55,7 @@ class HbSegmentChip extends StatelessWidget {
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
           fontSize: TokText.labelSmall,
           height: 1.2,
-          color: selected ? AppColor.foreground : AppColor.textSecondary,
+          color: selected ? c.foreground : c.textSecondary,
         ),
       ),
     );

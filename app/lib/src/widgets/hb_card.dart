@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import '../theme/generated/tokens.g.dart';
 
 /// 统一卡片：ZCode `card`——白底 + 1px 描边 + radius 12 + 内边距 16，无阴影。
@@ -19,13 +19,14 @@ class HbCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(TokCard.radius),
-      side: const BorderSide(color: AppColor.border),
+      side: BorderSide(color: c.border),
     );
     final content = Padding(padding: padding, child: child);
     return Material(
-      color: AppColor.card,
+      color: c.card,
       shape: shape,
       // 显式 0：避免 Material 在浅色主题上叠投影（ZCode 无阴影）。
       elevation: 0,

@@ -2,27 +2,28 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
+import '../theme/palette.dart';
 
 /// 徽章语气：ok/warn/bad 对应语义色，info 强调链路过程态，neutral 弱化展示。
 enum BadgeTone { ok, warn, bad, info, neutral }
 
 extension BadgeToneColor on BadgeTone {
-  /// 文字色（深色前景）。
-  Color get color => switch (this) {
-    BadgeTone.ok => AppColor.ok,
-    BadgeTone.warn => AppColor.warn,
-    BadgeTone.bad => AppColor.bad,
-    BadgeTone.info => AppColor.info,
-    BadgeTone.neutral => AppColor.neutral,
+  /// 文字色（深色前景）。语义色随明暗主题变化，所以必须从 [HbPalette] 取。
+  Color color(HbPalette c) => switch (this) {
+    BadgeTone.ok => c.ok,
+    BadgeTone.warn => c.warn,
+    BadgeTone.bad => c.bad,
+    BadgeTone.info => c.info,
+    BadgeTone.neutral => c.neutral,
   };
 
   /// 极淡底色。
-  Color get background => switch (this) {
-    BadgeTone.ok => AppColor.okBg,
-    BadgeTone.warn => AppColor.warnBg,
-    BadgeTone.bad => AppColor.badBg,
-    BadgeTone.info => AppColor.infoBg,
-    BadgeTone.neutral => AppColor.neutralBg,
+  Color background(HbPalette c) => switch (this) {
+    BadgeTone.ok => c.okBg,
+    BadgeTone.warn => c.warnBg,
+    BadgeTone.bad => c.badBg,
+    BadgeTone.info => c.infoBg,
+    BadgeTone.neutral => c.neutralBg,
   };
 }
 
@@ -42,28 +43,35 @@ class StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = tone.color;
+    final c = context.palette;
+    final color = tone.color(c);
     return Container(
       height: TokBadge.height,
       padding: const EdgeInsets.symmetric(
         horizontal: TokBadge.padX,
         vertical: TokBadge.padY,
       ),
-      alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: tone.background,
+        color: tone.background(c),
         borderRadius: BorderRadius.circular(Dimens.radiusFull),
         border: Border.all(color: color.withValues(alpha: 0.16)),
       ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: TokBadge.font,
-          fontWeight: AppTheme.weightStrong,
-          color: color,
-          height: 1.2,
+      // 不要用 Container.alignment：它等价于 Align(widthFactor: null)，在
+      // 有界约束下会把容器撑满整行（Wrap/Expanded 里徽章会变成一条长条）。
+      // Center 加 widthFactor/heightFactor = 1 才是"按内容收缩 + 文字居中"。
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: TokBadge.font,
+            fontWeight: AppTheme.weightStrong,
+            color: color,
+            height: 1.2,
+          ),
         ),
       ),
     );

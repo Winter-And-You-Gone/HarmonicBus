@@ -8,6 +8,7 @@ import '../bridge/api.dart';
 import '../bridge/platform_channel.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
 import '../widgets/diagnostics_log_card.dart';
@@ -350,6 +351,7 @@ class _SenderPageState extends State<SenderPage> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
@@ -387,12 +389,12 @@ class _SenderPageState extends State<SenderPage> {
                 FilledButton.icon(
                   onPressed: canPress ? () => _toggle(running: running) : null,
                   icon: _busy
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 14,
                           height: 14,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
-                            color: AppColor.onBrand,
+                            color: c.onBrand,
                           ),
                         )
                       : Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
@@ -408,17 +410,17 @@ class _SenderPageState extends State<SenderPage> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.warning_amber_rounded,
                       size: 16,
-                      color: AppColor.destructive,
+                      color: c.destructive,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         '${s.connectionIssue}：${ss.lastError}',
                         style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: AppColor.destructive),
+                            ?.copyWith(color: c.destructive),
                       ),
                     ),
                   ],
@@ -429,7 +431,7 @@ class _SenderPageState extends State<SenderPage> {
                 key: silentCaptureHintKey,
                 padding: const EdgeInsets.only(top: Dimens.sm),
                 child: HbNotice(
-                  tone: AppColor.warn,
+                  tone: c.warn,
                   icon: Icons.volume_off_outlined,
                   message: s.silentCaptureHint,
                 ),
@@ -440,7 +442,7 @@ class _SenderPageState extends State<SenderPage> {
                 child: Text(
                   '${s.captureState}：$_captureStatus',
                   style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: AppColor.textTertiary),
+                      ?.copyWith(color: c.textTertiary),
                 ),
               ),
             const SizedBox(height: Dimens.md),
@@ -503,7 +505,7 @@ class _SenderPageState extends State<SenderPage> {
                       child: Text(
                         s.deviceUnsupported,
                         style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: AppColor.textTertiary),
+                            ?.copyWith(color: c.textTertiary),
                       ),
                     ),
                 ],
@@ -521,7 +523,7 @@ class _SenderPageState extends State<SenderPage> {
                   Text(
                     s.groupHint,
                     style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: AppColor.textTertiary),
+                        ?.copyWith(color: c.textTertiary),
                   ),
                   const SizedBox(height: Dimens.sm),
                   SizedBox(
@@ -576,7 +578,7 @@ class _SenderPageState extends State<SenderPage> {
                   Text(
                     s.discoveredHosts,
                     style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: AppColor.textTertiary),
+                        ?.copyWith(color: c.textTertiary),
                   ),
                   const SizedBox(height: Dimens.xs),
                   if (_discoveryError)
@@ -588,7 +590,7 @@ class _SenderPageState extends State<SenderPage> {
                             child: Text(
                               s.discoveryUnavailable,
                               style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: AppColor.destructive),
+                                  ?.copyWith(color: c.destructive),
                             ),
                           ),
                           TextButton(
@@ -615,7 +617,7 @@ class _SenderPageState extends State<SenderPage> {
                             child: Text(
                               s.discoverySearching,
                               style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: AppColor.textTertiary),
+                                  ?.copyWith(color: c.textTertiary),
                             ),
                           ),
                         ],
@@ -626,7 +628,7 @@ class _SenderPageState extends State<SenderPage> {
                       child: Text(
                         s.discoveryEmpty,
                         style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: AppColor.textTertiary),
+                            ?.copyWith(color: c.textTertiary),
                       ),
                     ),
                   ] else
@@ -689,7 +691,7 @@ class _SenderPageState extends State<SenderPage> {
                         Text(
                           s.level,
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: AppColor.textTertiary),
+                              ?.copyWith(color: c.textTertiary),
                         ),
                         const SizedBox(height: 8),
                         LevelBar(dbfs: ss.levelDbfs),
@@ -703,7 +705,7 @@ class _SenderPageState extends State<SenderPage> {
             Text(
               s.senderFootnote,
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColor.textTertiary),
+                  ?.copyWith(color: c.textTertiary),
             ),
             const SizedBox(height: Dimens.md),
             const DiagnosticsLogCard(),
@@ -738,14 +740,15 @@ class _HostTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
-        color: selected ? AppColor.accent : Colors.transparent,
+        color: selected ? c.accent : Colors.transparent,
         borderRadius: BorderRadius.circular(Dimens.radiusMd),
         child: InkWell(
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
-          hoverColor: AppColor.hover,
+          hoverColor: c.hover,
           onTap: enabled ? onTap : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -758,7 +761,7 @@ class _HostTile extends StatelessWidget {
                   selected
                       ? Icons.radio_button_checked
                       : Icons.radio_button_unchecked,
-                  color: selected ? AppColor.foreground : AppColor.textTertiary,
+                  color: selected ? c.foreground : c.textTertiary,
                   size: 14,
                 ),
                 const SizedBox(width: Dimens.sm),
@@ -772,9 +775,7 @@ class _HostTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontSize: 13,
-                          color: enabled
-                              ? AppColor.foreground
-                              : AppColor.disabledText,
+                          color: enabled ? c.foreground : c.disabledText,
                         ),
                       ),
                       if (subtitle != null)
@@ -783,10 +784,7 @@ class _HostTile extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                fontSize: 11,
-                                color: AppColor.textTertiary,
-                              ),
+                              ?.copyWith(fontSize: 11, color: c.textTertiary),
                         ),
                     ],
                   ),
@@ -808,6 +806,7 @@ class _StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -815,7 +814,7 @@ class _StatTile extends StatelessWidget {
           Text(
             label,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColor.textTertiary),
+                ?.copyWith(color: c.textTertiary),
           ),
           const SizedBox(height: 2),
           Text(

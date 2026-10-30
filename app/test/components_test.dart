@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/theme/app_theme.dart';
+import 'package:harmonic_bus/src/theme/palette.dart';
 import 'package:harmonic_bus/src/theme/generated/tokens.g.dart';
 import 'package:harmonic_bus/src/util/format.dart';
 import 'package:harmonic_bus/src/widgets/db_slider.dart';
@@ -75,10 +76,13 @@ void main() {
   });
 
   group('StatusBadge', () {
-    test('五种 tone 语义色互不相同', () {
-      final colors = BadgeTone.values.map((t) => t.color).toSet();
-      expect(colors.length, BadgeTone.values.length);
-      expect(colors, containsAll(HbTone.meter));
+    test('五种 tone 语义色互不相同（随主题解析）', () {
+      for (final palette in [HbPalette.light, HbPalette.dark]) {
+        final colors = BadgeTone.values
+            .map((tone) => tone.color(palette))
+            .toSet();
+        expect(colors.length, BadgeTone.values.length);
+      }
     });
 
     testWidgets('渲染标签与圆点', (tester) async {
@@ -161,10 +165,12 @@ void main() {
       expect(TokSelect.itemMinHeight, 28);
     });
 
-    test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌蓝', () {
-      expect(HbTone.ok, isNot(HbTone.warn));
-      expect(HbTone.warn, isNot(HbTone.bad));
-      expect(HbTone.ok, isNot(AppColor.brand));
+    test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌色', () {
+      for (final palette in [HbPalette.light, HbPalette.dark]) {
+        expect(palette.ok, isNot(palette.warn));
+        expect(palette.warn, isNot(palette.bad));
+        expect(palette.ok, isNot(palette.brand));
+      }
     });
   });
 }

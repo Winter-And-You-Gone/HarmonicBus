@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
 import '../theme/metrics.dart';
+import '../theme/palette.dart';
 import 'hb_control.dart';
 
 /// 一个可选项。[enabled] 为 false 时不可点、键盘导航会跳过。
@@ -453,7 +454,7 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
       children: [
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 4),
-          child: Text(label, style: metrics.fieldLabelStyle),
+          child: Text(label, style: metrics.fieldLabelStyle(context)),
         ),
         trigger,
       ],
@@ -464,7 +465,9 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
     final current = _current;
     // 描边状态机与输入框共用同一份实现（hb_control.dart），不在这里重写一遍：
     // 默认 border、悬停/聚焦/展开 border-hover，禁用整体 opacity-50。
+    final c = context.palette;
     final borderColor = hbControlBorderColor(
+      palette: c,
       enabled: widget.enabled,
       hovered: _hovered,
       active: _open || _buttonFocused,
@@ -508,7 +511,10 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
                     right: TokSelect.triggerPadRight,
                     bottom: metrics.fieldOpticalBottomOffset,
                   ),
-                  decoration: hbControlDecoration(borderColor: borderColor),
+                  decoration: hbControlDecoration(
+                    palette: c,
+                    borderColor: borderColor,
+                  ),
                   child: Row(
                     children: [
                       Expanded(
@@ -522,8 +528,8 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
                             // ZCode 的触发器是 text-ui-base（非 relaxed）。
                             height: 1.2,
                             color: current == null
-                                ? AppColor.textTertiary
-                                : AppColor.foreground,
+                                ? c.textTertiary
+                                : c.foreground,
                           ),
                         ),
                       ),
@@ -664,6 +670,7 @@ class HbSelectItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return MouseRegion(
       cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => onHover?.call(),
@@ -681,9 +688,7 @@ class HbSelectItemTile extends StatelessWidget {
           ),
           decoration: BoxDecoration(
             // 高亮（悬停 / 键盘）才有灰底；选中项本身不带底色。
-            color: highlighted && enabled
-                ? AppColor.menuHover
-                : Colors.transparent,
+            color: highlighted && enabled ? c.menuHover : Colors.transparent,
             borderRadius: BorderRadius.circular(TokSelect.itemRadius),
           ),
           child: Row(
@@ -697,18 +702,13 @@ class HbSelectItemTile extends StatelessWidget {
                     fontSize: fontSize,
                     fontWeight: AppTheme.weightRegular,
                     height: TokSelect.itemLineHeight,
-                    color: enabled
-                        ? AppColor.foreground
-                        : AppColor.textTertiary,
+                    color: enabled ? c.foreground : c.textTertiary,
                   ),
                 ),
               ),
               if (selected) ...[
                 const SizedBox(width: TokSelect.itemGap),
-                HbCheckIcon(
-                  size: TokSelect.checkSize,
-                  color: AppColor.textSecondary,
-                ),
+                HbCheckIcon(size: TokSelect.checkSize, color: c.textSecondary),
               ],
             ],
           ),
@@ -741,15 +741,16 @@ class _HbSelectPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Container(
       width: width,
       constraints: BoxConstraints(maxHeight: maxHeight),
       clipBehavior: Clip.antiAlias,
       padding: const EdgeInsets.all(TokSelect.panelPad),
       decoration: BoxDecoration(
-        color: TokColor.menu,
+        color: c.menu,
         borderRadius: BorderRadius.circular(TokSelect.panelRadius),
-        border: Border.all(color: AppColor.border),
+        border: Border.all(color: c.border),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: TokSelect.shadowAlpha),
@@ -784,11 +785,12 @@ class HbChevron extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _ChevronPainter(color: color ?? AppColor.textSecondary),
+        painter: _ChevronPainter(color: color ?? c.textSecondary),
       ),
     );
   }
@@ -831,11 +833,12 @@ class HbCheckIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _CheckPainter(color: color ?? AppColor.textSecondary),
+        painter: _CheckPainter(color: color ?? c.textSecondary),
       ),
     );
   }

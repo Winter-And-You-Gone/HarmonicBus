@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'generated/tokens.g.dart';
+import 'palette.dart';
 
 /// ZCode 复刻设计系统：中性灰阶 + 1px 描边分层，几乎不用彩色。
 ///
@@ -54,45 +55,57 @@ class AppTheme {
   static bool isTouchPlatform(TargetPlatform platform) =>
       platform == TargetPlatform.android || platform == TargetPlatform.iOS;
 
-  static ThemeData light({TargetPlatform? platform}) {
+  /// 浅色主题（ZCode .theme-zai-light）。platform 只影响控件尺寸档位。
+  static ThemeData light({TargetPlatform? platform}) =>
+      _build(HbPalette.light, Brightness.light, platform: platform);
+
+  /// 暗色主题（ZCode .theme-zai-dark）。
+  static ThemeData dark({TargetPlatform? platform}) =>
+      _build(HbPalette.dark, Brightness.dark, platform: platform);
+
+  static ThemeData _build(
+    HbPalette c,
+    Brightness brightness, {
+    TargetPlatform? platform,
+  }) {
     final effectivePlatform = platform ?? defaultTargetPlatform;
     final touch = isTouchPlatform(effectivePlatform);
 
-    const scheme = ColorScheme(
-      brightness: Brightness.light,
+    final scheme = ColorScheme(
+      brightness: brightness,
       // primary 就是“主文字/主按钮”的黑：ZCode 浅色主题不用品牌蓝做按钮。
-      primary: AppColor.foreground,
-      onPrimary: AppColor.onBrand,
-      primaryContainer: AppColor.sidebar,
-      onPrimaryContainer: AppColor.foreground,
-      secondary: AppColor.textSecondary,
-      onSecondary: AppColor.onBrand,
-      secondaryContainer: AppColor.sidebar,
-      onSecondaryContainer: AppColor.foreground,
-      tertiary: AppColor.chartBuffer,
-      onTertiary: AppColor.onBrand,
-      tertiaryContainer: AppColor.accent,
-      onTertiaryContainer: AppColor.foreground,
-      error: AppColor.destructive,
-      onError: AppColor.onBrand,
-      errorContainer: AppColor.badBg,
-      onErrorContainer: AppColor.destructive,
-      surface: AppColor.background,
-      onSurface: AppColor.foreground,
-      surfaceDim: AppColor.sidebar,
-      surfaceBright: AppColor.panel,
-      surfaceContainerLowest: AppColor.panel,
-      surfaceContainerLow: AppColor.panel,
-      surfaceContainer: AppColor.background,
-      surfaceContainerHigh: AppColor.sidebar,
-      surfaceContainerHighest: AppColor.surface,
-      onSurfaceVariant: AppColor.textSecondary,
-      outline: AppColor.borderHover,
-      outlineVariant: AppColor.border,
+      primary: c.foreground,
+      onPrimary: c.onBrand,
+      primaryContainer: c.sidebar,
+      onPrimaryContainer: c.foreground,
+      secondary: c.textSecondary,
+      onSecondary: c.onBrand,
+      secondaryContainer: c.sidebar,
+      onSecondaryContainer: c.foreground,
+      tertiary: c.chartBuffer,
+      onTertiary: c.onBrand,
+      tertiaryContainer: c.accent,
+      onTertiaryContainer: c.foreground,
+      error: c.destructive,
+      onError: c.onBrand,
+      errorContainer: c.badBg,
+      onErrorContainer: c.destructive,
+      surface: c.background,
+      onSurface: c.foreground,
+      surfaceDim: c.sidebar,
+      surfaceBright: c.panel,
+      surfaceContainerLowest: c.panel,
+      surfaceContainerLow: c.panel,
+      surfaceContainer: c.background,
+      surfaceContainerHigh: c.sidebar,
+      surfaceContainerHighest: c.surface,
+      onSurfaceVariant: c.textSecondary,
+      outline: c.borderHover,
+      outlineVariant: c.border,
       shadow: Color(0xFF000000),
       scrim: Color(0xFF000000),
-      inverseSurface: AppColor.foreground,
-      onInverseSurface: AppColor.background,
+      inverseSurface: c.foreground,
+      onInverseSurface: c.background,
       inversePrimary: AppColorDark.brand,
       surfaceTint: Colors.transparent,
     );
@@ -105,50 +118,49 @@ class AppTheme {
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       fontFamily: fontFamily,
       fontFamilyFallback: fontFamilyFallback,
-      scaffoldBackgroundColor: AppColor.background,
-      hoverColor: AppColor.hover,
-      highlightColor: AppColor.hover,
-      splashColor: AppColor.hover,
-      dividerColor: AppColor.border,
+      scaffoldBackgroundColor: c.background,
+      hoverColor: c.hover,
+      highlightColor: c.hover,
+      splashColor: c.hover,
+      dividerColor: c.border,
     );
-    final text = _textTheme(base.textTheme);
+    final text = _textTheme(c, base.textTheme);
 
     return base.copyWith(
+      // 组件统一通过 context.palette 取语义色；挂在 extension 上，明暗切换
+      // 只换 ThemeData，不需要任何全局状态。
+      extensions: <ThemeExtension<dynamic>>[c],
       textTheme: text,
       primaryTextTheme: text,
-      canvasColor: AppColor.panel,
-      cardColor: AppColor.panel,
+      canvasColor: c.panel,
+      cardColor: c.panel,
       appBarTheme: AppBarTheme(
-        backgroundColor: AppColor.header,
-        foregroundColor: AppColor.foreground,
+        backgroundColor: c.header,
+        foregroundColor: c.foreground,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: text.titleMedium,
       ),
       cardTheme: CardThemeData(
-        color: AppColor.panel,
+        color: c.panel,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(TokCard.radius),
-          side: const BorderSide(color: AppColor.border),
+          side: BorderSide(color: c.border),
         ),
       ),
-      dividerTheme: const DividerThemeData(
-        color: AppColor.border,
-        thickness: 1,
-        space: 1,
-      ),
-      iconTheme: const IconThemeData(
-        color: AppColor.textSecondary,
+      dividerTheme: DividerThemeData(color: c.border, thickness: 1, space: 1),
+      iconTheme: IconThemeData(
+        color: c.textSecondary,
         size: TokControl.iconSize,
       ),
       listTileTheme: ListTileThemeData(
         dense: true,
-        iconColor: AppColor.textSecondary,
-        textColor: AppColor.foreground,
+        iconColor: c.textSecondary,
+        textColor: c.foreground,
         contentPadding: const EdgeInsets.symmetric(horizontal: Dimens.sm),
         minVerticalPadding: 4,
         shape: RoundedRectangleBorder(
@@ -160,36 +172,36 @@ class AppTheme {
       // InputDecorationTheme，它的 enabledBorder（OutlineInputBorder 圆角 8）
       // 会被 TextField 优先采用，在自绘外框里又画一个内嵌圆角矩形——现在
       // 整块删掉，避免"两套规格打架"。裸 TextField 不应再出现在页面里。
-      textSelectionTheme: const TextSelectionThemeData(
-        cursorColor: AppColor.foreground,
-        selectionColor: AppColor.selection,
-        selectionHandleColor: AppColor.brand,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: c.foreground,
+        selectionColor: c.selection,
+        selectionHandleColor: c.brand,
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: _filledButtonStyle(touch: touch),
+        style: _filledButtonStyle(c, touch: touch),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: _outlinedButtonStyle(touch: touch),
+        style: _outlinedButtonStyle(c, touch: touch),
       ),
-      textButtonTheme: TextButtonThemeData(style: _textButtonStyle()),
-      iconButtonTheme: IconButtonThemeData(style: _iconButtonStyle()),
-      segmentedButtonTheme: _segmentedButtonTheme(),
-      sliderTheme: const SliderThemeData(
+      textButtonTheme: TextButtonThemeData(style: _textButtonStyle(c)),
+      iconButtonTheme: IconButtonThemeData(style: _iconButtonStyle(c)),
+      segmentedButtonTheme: _segmentedButtonTheme(c),
+      sliderTheme: SliderThemeData(
         trackHeight: 3,
-        activeTrackColor: AppColor.foreground,
-        inactiveTrackColor: AppColor.surface,
-        disabledActiveTrackColor: AppColor.textTertiary,
-        disabledInactiveTrackColor: AppColor.surface,
-        thumbColor: AppColor.foreground,
-        disabledThumbColor: AppColor.textTertiary,
-        overlayColor: AppColor.hover,
+        activeTrackColor: c.foreground,
+        inactiveTrackColor: c.surface,
+        disabledActiveTrackColor: c.textTertiary,
+        disabledInactiveTrackColor: c.surface,
+        thumbColor: c.foreground,
+        disabledThumbColor: c.textTertiary,
+        overlayColor: c.hover,
         thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
         overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
         trackShape: RoundedRectSliderTrackShape(),
-        valueIndicatorColor: AppColor.foreground,
+        valueIndicatorColor: c.foreground,
         valueIndicatorTextStyle: TextStyle(
           fontSize: 11,
-          color: AppColor.onBrand,
+          color: c.onBrand,
           fontFamily: fontFamily,
         ),
         showValueIndicator: ShowValueIndicator.onlyForDiscrete,
@@ -197,23 +209,23 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         // ZCode switch：32×18 胶囊，开=primary、关=primary@30%，滑块 primary-foreground。
-        thumbColor: const WidgetStatePropertyAll(AppColor.onBrand),
+        thumbColor: WidgetStatePropertyAll(c.onBrand),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? AppColor.primary
-              : AppColor.primary.withValues(alpha: 0.3),
+              ? c.primary
+              : c.primary.withValues(alpha: 0.3),
         ),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
       checkboxTheme: CheckboxThemeData(
         // ZCode checkbox：16×16、radius 4、选中黑底白勾。
-        side: const BorderSide(color: AppColor.border),
+        side: BorderSide(color: c.border),
         fillColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? AppColor.primary
+              ? c.primary
               : Colors.transparent,
         ),
-        checkColor: const WidgetStatePropertyAll(AppColor.onBrand),
+        checkColor: WidgetStatePropertyAll(c.onBrand),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(TokCheckbox.radius),
         ),
@@ -226,23 +238,23 @@ class AppTheme {
         radius: const Radius.circular(4),
         thumbColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.dragged)
-              ? AppColor.scrollbarActive
+              ? c.scrollbarActive
               : states.contains(WidgetState.hovered)
-              ? AppColor.scrollbarHover
-              : AppColor.scrollbar,
+              ? c.scrollbarHover
+              : c.scrollbar,
         ),
         crossAxisMargin: 2,
       ),
       // ZCode tooltip：浅灰底（#f0f0f0）+ 深字 + radius 8 + px-3 py-1.5 + 12px。
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: AppColor.tooltip,
+          color: c.tooltip,
           borderRadius: BorderRadius.circular(TokTooltip.radius),
-          border: Border.all(color: AppColor.border),
+          border: Border.all(color: c.border),
         ),
-        textStyle: const TextStyle(
+        textStyle: TextStyle(
           fontSize: TokTooltip.font,
-          color: AppColor.tooltipForeground,
+          color: c.tooltipForeground,
           fontFamily: fontFamily,
         ),
         padding: const EdgeInsets.symmetric(
@@ -253,29 +265,27 @@ class AppTheme {
       ),
       // ZCode toast：白底（60% + 毛玻璃）+ 1px 描边 + radius 16 + 阴影。
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: AppColor.toast.withValues(
-          alpha: TokToast.backgroundAlpha,
-        ),
-        contentTextStyle: const TextStyle(
+        backgroundColor: c.toast.withValues(alpha: TokToast.backgroundAlpha),
+        contentTextStyle: TextStyle(
           fontSize: 14,
           fontWeight: weightRegular,
-          color: AppColor.foreground,
+          color: c.foreground,
           fontFamily: fontFamily,
         ),
         behavior: SnackBarBehavior.floating,
         elevation: 6,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(TokToast.radius),
-          side: const BorderSide(color: AppColor.border),
+          side: BorderSide(color: c.border),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: AppColor.panel,
+        backgroundColor: c.panel,
         surfaceTintColor: Colors.transparent,
         elevation: 8,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Dimens.radiusXl),
-          side: const BorderSide(color: AppColor.border),
+          side: BorderSide(color: c.border),
         ),
         titleTextStyle: text.titleMedium,
         contentTextStyle: text.bodyMedium,
@@ -285,26 +295,29 @@ class AppTheme {
       // 焦点环和 elevation 会覆盖掉 ZCode 的规格，v1.5.1–v1.5.5 反复调参仍
       // 对不上的根因就在这儿。这里只留 popupMenuTheme 给通用右键菜单用。
       popupMenuTheme: PopupMenuThemeData(
-        color: AppColor.panel,
+        color: c.panel,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         textStyle: text.bodyMedium,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(TokSelect.panelRadius),
-          side: const BorderSide(color: AppColor.border),
+          side: BorderSide(color: c.border),
         ),
       ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: AppColor.foreground,
-        linearTrackColor: AppColor.surface,
-        circularTrackColor: AppColor.surface,
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: c.foreground,
+        linearTrackColor: c.surface,
+        circularTrackColor: c.surface,
       ),
       splashFactory: InkSparkle.splashFactory,
     );
   }
 
   /// 主按钮：黑底白字、高 32（触摸平台 44）、radius 6、无胶囊无投影。
-  static ButtonStyle _filledButtonStyle({required bool touch}) => ButtonStyle(
+  static ButtonStyle _filledButtonStyle(
+    HbPalette c, {
+    required bool touch,
+  }) => ButtonStyle(
     minimumSize: WidgetStatePropertyAll(
       Size(0, touch ? TokControl.buttonHeightMobile : TokControl.buttonHeight),
     ),
@@ -326,24 +339,26 @@ class AppTheme {
     ),
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.disabled)
-          ? AppColor.disabledFill
+          ? c.disabledFill
           : states.contains(WidgetState.hovered) ||
                 states.contains(WidgetState.pressed)
-          ? AppColor.foregroundHover
-          : AppColor.brandButton,
+          ? c.foregroundHover
+          : c.brandButton,
     ),
     foregroundColor: WidgetStateProperty.resolveWith(
-      (states) => states.contains(WidgetState.disabled)
-          ? AppColor.disabledText
-          : AppColor.onBrand,
+      (states) =>
+          states.contains(WidgetState.disabled) ? c.disabledText : c.onBrand,
     ),
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
     iconSize: const WidgetStatePropertyAll(TokControl.iconSize),
-    iconColor: const WidgetStatePropertyAll(AppColor.onBrand),
+    iconColor: WidgetStatePropertyAll(c.onBrand),
   );
 
   /// 次按钮：透明底 + 1px 描边（悬停底色加深）。
-  static ButtonStyle _outlinedButtonStyle({required bool touch}) => ButtonStyle(
+  static ButtonStyle _outlinedButtonStyle(
+    HbPalette c, {
+    required bool touch,
+  }) => ButtonStyle(
     minimumSize: WidgetStatePropertyAll(
       Size(0, touch ? TokControl.buttonHeightMobile : TokControl.buttonHeight),
     ),
@@ -366,23 +381,21 @@ class AppTheme {
     // ZCode outline：悬停时描边加深 + 底色 input/50。
     side: WidgetStateProperty.resolveWith(
       (states) => BorderSide(
-        color: states.contains(WidgetState.hovered)
-            ? AppColor.borderHover
-            : AppColor.border,
+        color: states.contains(WidgetState.hovered) ? c.borderHover : c.border,
       ),
     ),
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.hovered)
-          ? AppColor.input.withValues(alpha: 0.5)
+          ? c.input.withValues(alpha: 0.5)
           : Colors.transparent,
     ),
-    foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
+    foregroundColor: WidgetStatePropertyAll(c.foreground),
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
     iconSize: const WidgetStatePropertyAll(TokControl.iconSize),
   );
 
   /// 幽灵按钮（文字/图标）。
-  static ButtonStyle _textButtonStyle() => ButtonStyle(
+  static ButtonStyle _textButtonStyle(HbPalette c) => ButtonStyle(
     minimumSize: const WidgetStatePropertyAll(Size(0, TokControl.buttonHeight)),
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: Dimens.sm),
@@ -399,12 +412,12 @@ class AppTheme {
         height: 1.2,
       ),
     ),
-    foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
-    overlayColor: const WidgetStatePropertyAll(AppColor.hover),
+    foregroundColor: WidgetStatePropertyAll(c.foreground),
+    overlayColor: WidgetStatePropertyAll(c.hover),
     iconSize: const WidgetStatePropertyAll(TokControl.iconSize),
   );
 
-  static ButtonStyle _iconButtonStyle() => ButtonStyle(
+  static ButtonStyle _iconButtonStyle(HbPalette c) => ButtonStyle(
     minimumSize: const WidgetStatePropertyAll(Size(28, 28)),
     maximumSize: const WidgetStatePropertyAll(Size(28, 28)),
     padding: const WidgetStatePropertyAll(EdgeInsets.zero),
@@ -413,8 +426,8 @@ class AppTheme {
         borderRadius: BorderRadius.circular(Dimens.radiusMd),
       ),
     ),
-    foregroundColor: const WidgetStatePropertyAll(AppColor.textSecondary),
-    overlayColor: const WidgetStatePropertyAll(AppColor.hover),
+    foregroundColor: WidgetStatePropertyAll(c.textSecondary),
+    overlayColor: WidgetStatePropertyAll(c.hover),
     iconSize: const WidgetStatePropertyAll(18),
   );
 
@@ -423,7 +436,7 @@ class AppTheme {
   /// [SegmentedButton] 的每个分段共享同一个 side（内部分隔线也用它），无法
   /// 只给选中项描边；因此这里把 side 设为 none（去掉分隔线），选中态由
   /// 每段标签内的 [HbSegmentChip] 自己画白底 + 1px 描边。
-  static SegmentedButtonThemeData _segmentedButtonTheme() =>
+  static SegmentedButtonThemeData _segmentedButtonTheme(HbPalette c) =>
       SegmentedButtonThemeData(
         style: ButtonStyle(
           minimumSize: const WidgetStatePropertyAll(Size(0, 26)),
@@ -445,14 +458,14 @@ class AppTheme {
           backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled)
-                ? AppColor.disabledText
+                ? c.disabledText
                 : states.contains(WidgetState.selected)
-                ? AppColor.foreground
-                : AppColor.textSecondary,
+                ? c.foreground
+                : c.textSecondary,
           ),
           overlayColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.hovered)
-                ? AppColor.hover
+                ? c.hover
                 : Colors.transparent,
           ),
         ),
@@ -460,18 +473,18 @@ class AppTheme {
 
   /// 字号阶梯全部来自令牌（`ui-contract/tokens.json` → `TokText`）。
   /// 字重只有 400（正文/标签/按钮）与 700（标题/卡片标题）两档。
-  static TextTheme _textTheme(TextTheme base) {
+  static TextTheme _textTheme(HbPalette c, TextTheme base) {
     TextStyle style(
       TextStyle? source,
       double size,
       FontWeight weight, {
       double? height,
-      Color color = AppColor.foreground,
+      Color? color,
     }) => (source ?? const TextStyle()).copyWith(
       fontSize: size,
+      color: color ?? c.foreground,
       fontWeight: weight,
       height: height,
-      color: color,
     );
 
     return base.copyWith(
@@ -541,14 +554,14 @@ class AppTheme {
         TokText.labelMedium,
         weightRegular,
         height: 1.2,
-        color: AppColor.textSecondary,
+        color: c.textSecondary,
       ),
       labelSmall: style(
         base.labelSmall,
         TokText.labelSmall,
         weightRegular,
         height: 1.2,
-        color: AppColor.textSecondary,
+        color: c.textSecondary,
       ),
       bodyLarge: style(
         base.bodyLarge,
@@ -567,7 +580,7 @@ class AppTheme {
         TokText.bodySmall,
         weightRegular,
         height: 1.45,
-        color: AppColor.textSecondary,
+        color: c.textSecondary,
       ),
     );
   }

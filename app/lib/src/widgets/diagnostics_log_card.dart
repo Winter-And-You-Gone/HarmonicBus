@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../diagnostics/diagnostics_log.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import 'hb_card.dart';
 
 /// 发送页底部的内存诊断日志卡片：每秒一行指标，现场直接截图或复制。
@@ -14,6 +15,7 @@ class DiagnosticsLogCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final s = context.watch<SettingsController>().strings;
     return HbCard(
       child: Column(
@@ -21,11 +23,7 @@ class DiagnosticsLogCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.terminal,
-                size: 16,
-                color: AppColor.textSecondary,
-              ),
+              Icon(Icons.terminal, size: 16, color: c.textSecondary),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -55,7 +53,7 @@ class DiagnosticsLogCard extends StatelessWidget {
           Text(
             s.diagnosticsLogHint,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColor.textTertiary),
+                ?.copyWith(color: c.textTertiary),
           ),
           const SizedBox(height: Dimens.sm),
           StreamBuilder<List<String>>(
@@ -70,9 +68,9 @@ class DiagnosticsLogCard extends StatelessWidget {
                 padding: const EdgeInsets.all(Dimens.sm),
                 decoration: BoxDecoration(
                   // 日志底比卡片再深一档：读代码块的层级。
-                  color: AppColor.background,
+                  color: c.background,
                   borderRadius: BorderRadius.circular(Dimens.radiusMd),
-                  border: Border.all(color: AppColor.border),
+                  border: Border.all(color: c.border),
                 ),
                 child: SelectableText(
                   text.isEmpty ? s.logEmpty : text,
@@ -80,7 +78,7 @@ class DiagnosticsLogCard extends StatelessWidget {
                   style: AppTheme.monoTextStyle.copyWith(
                     fontSize: 11,
                     height: 1.4,
-                    color: AppColor.textSecondary,
+                    color: c.textSecondary,
                   ),
                 ),
               );

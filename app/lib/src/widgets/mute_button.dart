@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 
 /// 静音按钮：未静音为普通图标钮，静音后浅红底 + 红图标（rect，不是胶囊）。
 class MuteButton extends StatelessWidget {
@@ -19,6 +20,7 @@ class MuteButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return IconButton(
       onPressed: () => onChanged(!muted),
       isSelected: muted,
@@ -32,14 +34,12 @@ class MuteButton extends StatelessWidget {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
           side: BorderSide(
-            color: muted
-                ? AppColor.bad.withValues(alpha: 0.24)
-                : AppColor.border,
+            color: muted ? c.bad.withValues(alpha: 0.24) : c.border,
           ),
         ),
-        foregroundColor: muted ? AppColor.bad : AppColor.textSecondary,
-        backgroundColor: muted ? AppColor.badBg : AppColor.panel,
-        overlayColor: AppColor.hover,
+        foregroundColor: muted ? c.bad : c.textSecondary,
+        backgroundColor: muted ? c.badBg : c.panel,
+        overlayColor: c.hover,
       ),
     );
   }

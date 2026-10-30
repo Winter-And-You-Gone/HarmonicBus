@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../bridge/api.dart';
 import '../util/format.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 
 /// 增益滑条：UI 契约范围 -60..+12 dB，1dB 步进，拖动/悬浮显示格式化标签。
 ///
@@ -15,23 +16,24 @@ class DbSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         trackHeight: 3,
-        activeTrackColor: AppColor.foreground,
-        inactiveTrackColor: AppColor.track,
-        disabledActiveTrackColor: AppColor.disabledText,
-        disabledInactiveTrackColor: AppColor.track,
-        thumbColor: AppColor.foreground,
-        disabledThumbColor: AppColor.textTertiary,
-        overlayColor: AppColor.hover,
+        activeTrackColor: c.foreground,
+        inactiveTrackColor: c.track,
+        disabledActiveTrackColor: c.disabledText,
+        disabledInactiveTrackColor: c.track,
+        thumbColor: c.foreground,
+        disabledThumbColor: c.textTertiary,
+        overlayColor: c.hover,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
         trackShape: const RoundedRectSliderTrackShape(),
-        valueIndicatorColor: AppColor.foreground,
-        valueIndicatorTextStyle: const TextStyle(
+        valueIndicatorColor: c.foreground,
+        valueIndicatorTextStyle: TextStyle(
           fontSize: 11,
-          color: AppColor.onBrand,
+          color: c.onBrand,
           fontFamily: AppTheme.fontFamily,
         ),
         padding: const EdgeInsets.symmetric(horizontal: 6),

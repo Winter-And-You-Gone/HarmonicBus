@@ -68,6 +68,10 @@ class Strings {
     required this.runtimeSettings,
     required this.jitterLockedHintFmt,
     required this.language,
+    required this.theme,
+    required this.themeSystem,
+    required this.themeLight,
+    required this.themeDark,
     required this.autoStart,
     required this.autoStartHint,
     required this.autoSaveHint,
@@ -232,6 +236,13 @@ class Strings {
   final String jitterLockedHintFmt;
 
   final String language;
+
+  /// 主题模式（外观）小节标题与三个选项。
+  final String theme;
+  final String themeSystem;
+  final String themeLight;
+  final String themeDark;
+
   final String autoStart;
   final String autoStartHint;
 
@@ -371,10 +382,14 @@ class Strings {
     runtimeSettings: '运行设置',
     jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
     language: '语言 / Language',
+    theme: '外观',
+    themeSystem: '跟随系统',
+    themeLight: '浅色',
+    themeDark: '深色',
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.6.3',
+    versionFooter: 'HarmonicBus v1.7.0',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -485,10 +500,14 @@ class Strings {
     runtimeSettings: 'Runtime settings',
     jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
     language: 'Language / 语言',
+    theme: 'Appearance',
+    themeSystem: 'System',
+    themeLight: 'Light',
+    themeDark: 'Dark',
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.6.3',
+    versionFooter: 'HarmonicBus v1.7.0',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

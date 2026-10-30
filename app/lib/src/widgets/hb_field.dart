@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
 import '../theme/metrics.dart';
+import '../theme/palette.dart';
 import 'hb_control.dart';
 
 /// 全应用唯一的文本输入控件（ZCode `input size=lg` 的复刻）。
@@ -75,7 +76,9 @@ class _HbTextFieldState extends State<HbTextField> {
   @override
   Widget build(BuildContext context) {
     final metrics = HbMetrics.of(context);
+    final c = context.palette;
     final border = hbControlBorderColor(
+      palette: c,
       enabled: widget.enabled,
       hovered: _hovered,
       active: _focused,
@@ -102,7 +105,7 @@ class _HbTextFieldState extends State<HbTextField> {
           right: metrics.fieldPadX,
           bottom: metrics.fieldOpticalBottomOffset,
         ),
-        decoration: hbControlDecoration(borderColor: border),
+        decoration: hbControlDecoration(palette: c, borderColor: border),
         // 桌面平台的 MaterialScrollBehavior 会给**每一个**可滚动区域自动套
         // Scrollbar —— 包括单行 TextField 内部那个横向 Scrollable。文本不长时
         // 它照样画一条占满宽的浅灰 thumb，看起来就是输入框中间横着一条灰线。
@@ -118,8 +121,8 @@ class _HbTextFieldState extends State<HbTextField> {
             keyboardType: widget.keyboardType,
             onChanged: widget.onChanged,
             autofocus: widget.autofocus,
-            style: metrics.fieldTextStyle,
-            cursorColor: AppColor.foreground,
+            style: metrics.fieldTextStyle(context),
+            cursorColor: c.foreground,
             cursorWidth: 1,
             // 不要设 textAlignVertical: center —— 在 isCollapsed 下它会把
             // 文字压到框底（v1.6.1"文字不居中"的真凶）。默认对齐即可。
@@ -143,7 +146,7 @@ class _HbTextFieldState extends State<HbTextField> {
                 fontSize: metrics.fieldHintFont,
                 fontWeight: AppTheme.weightRegular,
                 height: 1.2,
-                color: AppColor.textTertiary,
+                color: c.textTertiary,
               ),
             ),
           ),
@@ -164,7 +167,7 @@ class _HbTextFieldState extends State<HbTextField> {
       children: [
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 4),
-          child: Text(label, style: metrics.fieldLabelStyle),
+          child: Text(label, style: metrics.fieldLabelStyle(context)),
         ),
         usable,
       ],

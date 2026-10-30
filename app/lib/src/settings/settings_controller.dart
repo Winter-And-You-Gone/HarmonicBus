@@ -34,6 +34,7 @@ class SettingsController extends ChangeNotifier {
   String _groupPassword = '';
   String? _captureDevice;
   String? _outputDevice;
+  AppThemeMode _themeMode = AppThemeMode.system;
   bool _loaded = false;
 
   /// Serializes writes so the last edit always wins even if the platform
@@ -67,6 +68,9 @@ class SettingsController extends ChangeNotifier {
   /// 播放设备友好名；null = 系统默认设备（仅 Windows 有枚举入口）。
   String? get outputDevice => _outputDevice;
 
+  /// 主题模式（默认跟随系统）。
+  AppThemeMode get themeMode => _themeMode;
+
   Strings get strings => Strings.of(_locale);
 
   /// Loads persisted settings (idempotent). Failures/timeouts keep defaults;
@@ -94,6 +98,7 @@ class SettingsController extends ChangeNotifier {
     _captureDevice = _normalizeDevice(data.captureDevice);
     _outputDevice = _normalizeDevice(data.outputDevice);
     _lastRole = data.lastRole;
+    if (data.themeMode != null) _themeMode = data.themeMode!;
     _applyJitterTarget();
     notifyListeners();
   }
@@ -116,6 +121,13 @@ class SettingsController extends ChangeNotifier {
   set locale(AppLocale value) {
     if (value == _locale) return;
     _locale = value;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  set themeMode(AppThemeMode value) {
+    if (value == _themeMode) return;
+    _themeMode = value;
     notifyListeners();
     _scheduleSave();
   }
@@ -210,6 +222,7 @@ class SettingsController extends ChangeNotifier {
       groupPassword: _groupPassword,
       captureDevice: _captureDevice,
       outputDevice: _outputDevice,
+      themeMode: _themeMode,
     );
     _saveChain = _saveChain.then((_) => _store.save(data)).catchError((
       Object error,

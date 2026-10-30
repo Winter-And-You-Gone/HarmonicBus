@@ -8,6 +8,7 @@ import '../bridge/api.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
 import '../widgets/db_slider.dart';
@@ -236,6 +237,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final bridge = context.read<HarmonicBusBridge>();
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
@@ -279,12 +281,12 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               FilledButton.icon(
                 onPressed: _busy ? null : () => _toggle(running: running),
                 icon: _busy
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 14,
                         height: 14,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColor.onBrand,
+                          color: c.onBrand,
                         ),
                       )
                     : Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
@@ -414,7 +416,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               child: Text(
                 s.deviceUnsupported,
                 style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: AppColor.textTertiary),
+                    ?.copyWith(color: c.textTertiary),
               ),
             ),
           const SizedBox(height: Dimens.sm),
@@ -426,7 +428,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                   )
                 : s.presetHint,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColor.textTertiary),
+                ?.copyWith(color: c.textTertiary),
           ),
         ],
       ),
@@ -474,12 +476,13 @@ class _RuntimeFact extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: AppColor.textTertiary),
+          Icon(icon, size: 14, color: c.textTertiary),
           const SizedBox(width: 5),
           Flexible(
             child: Text(
@@ -487,7 +490,7 @@ class _RuntimeFact extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColor.textSecondary),
+                  ?.copyWith(color: c.textSecondary),
             ),
           ),
         ],
@@ -540,24 +543,25 @@ class _BluetoothWarningState extends State<_BluetoothWarning> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     if (!_visible) return const SizedBox.shrink();
     final s = context.watch<SettingsController>().strings;
     return Container(
       width: double.infinity,
-      color: AppColor.warnBg,
+      color: c.warnBg,
       padding: const EdgeInsets.symmetric(
         horizontal: Dimens.lg,
         vertical: Dimens.sm,
       ),
       child: Row(
         children: [
-          const Icon(Icons.bluetooth, size: 16, color: AppColor.warn),
+          Icon(Icons.bluetooth, size: 16, color: c.warn),
           const SizedBox(width: Dimens.sm),
           Expanded(
             child: Text(
               s.bluetoothWarning,
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColor.warn),
+                  ?.copyWith(color: c.warn),
             ),
           ),
         ],
@@ -579,6 +583,7 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(Dimens.xl),
@@ -589,10 +594,10 @@ class _EmptyState extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: AppColor.sidebar,
+                color: c.sidebar,
                 borderRadius: BorderRadius.circular(Dimens.radiusMd),
               ),
-              child: Icon(icon, size: 20, color: AppColor.textTertiary),
+              child: Icon(icon, size: 20, color: c.textTertiary),
             ),
             const SizedBox(height: Dimens.md),
             Text(title, style: Theme.of(context).textTheme.titleSmall),
@@ -600,7 +605,7 @@ class _EmptyState extends StatelessWidget {
             Text(
               hint,
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColor.textTertiary),
+                  ?.copyWith(color: c.textTertiary),
               textAlign: TextAlign.center,
             ),
           ],
@@ -625,6 +630,7 @@ class _SourceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final bridge = context.read<HarmonicBusBridge>();
     final s = context.watch<SettingsController>().strings;
     return HbCard(
@@ -702,7 +708,7 @@ class _SourceCard extends StatelessWidget {
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     fontSize: 13,
                     fontFeatures: const [FontFeature.tabularFigures()],
-                    color: AppColor.foreground,
+                    color: c.foreground,
                   ),
                 ),
               ),

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../bridge/api.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 
 /// 每源指标折线图：最近 5 分钟（1 Hz 快照）的 RTT 与抖动缓冲水位。
 ///
@@ -72,6 +73,7 @@ class _MetricsChartState extends State<MetricsChart> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final s = context.watch<SettingsController>().strings;
     if (_samples.length < 2) {
       return SizedBox(
@@ -80,7 +82,7 @@ class _MetricsChartState extends State<MetricsChart> {
           child: Text(
             s.chartWindow,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColor.textTertiary),
+                ?.copyWith(color: c.textTertiary),
           ),
         ),
       );
@@ -96,21 +98,21 @@ class _MetricsChartState extends State<MetricsChart> {
       children: [
         Row(
           children: [
-            _LegendDot(color: AppColor.chartRtt, label: s.rtt),
+            _LegendDot(color: c.chartRtt, label: s.rtt),
             const SizedBox(width: 4),
             Text(
               '${last.rtt.toStringAsFixed(0)} ms',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(width: Dimens.md),
-            _LegendDot(color: AppColor.chartBuffer, label: s.buffer),
+            _LegendDot(color: c.chartBuffer, label: s.buffer),
             const SizedBox(width: 4),
             Text(
               '${last.buffer.toStringAsFixed(0)} ms',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(width: Dimens.md),
-            _LegendDot(color: AppColor.textTertiary, label: s.gapLabel),
+            _LegendDot(color: c.textTertiary, label: s.gapLabel),
             const SizedBox(width: 4),
             Text(
               '${widget.maxGapMs.toStringAsFixed(0)}/'
@@ -122,7 +124,7 @@ class _MetricsChartState extends State<MetricsChart> {
         Text(
           '${s.chartWindow} · 0–${maxY.toStringAsFixed(0)} ms',
           style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: AppColor.textTertiary),
+              ?.copyWith(color: c.textTertiary),
         ),
         const SizedBox(height: 4),
         SizedBox(
@@ -132,10 +134,10 @@ class _MetricsChartState extends State<MetricsChart> {
               samples: List<_Sample>.unmodifiable(_samples),
               maxY: maxY,
               targetMs: widget.targetMs,
-              grid: AppColor.grid,
-              targetLine: AppColor.borderHover,
-              rtt: AppColor.chartRtt,
-              buffer: AppColor.chartBuffer,
+              grid: c.grid,
+              targetLine: c.borderHover,
+              rtt: c.chartRtt,
+              buffer: c.chartBuffer,
             ),
             size: Size.infinite,
           ),

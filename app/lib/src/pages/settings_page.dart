@@ -8,7 +8,9 @@ import '../bridge/api.dart';
 import '../bridge/metrics_log.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
+import '../settings/settings_store.dart';
 import '../theme/app_theme.dart';
+import '../theme/palette.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/hb_field.dart';
 import '../widgets/hb_segmented.dart';
@@ -23,6 +25,7 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
@@ -70,6 +73,47 @@ class SettingsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: Dimens.xl),
+        _SectionLabel(s.theme),
+        const SizedBox(height: Dimens.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: HbSegmentedGroove(
+            child: SegmentedButton<AppThemeMode>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              segments: [
+                ButtonSegment(
+                  value: AppThemeMode.system,
+                  label: HbSegmentChip(
+                    label: s.themeSystem,
+                    selected: settings.themeMode == AppThemeMode.system,
+                  ),
+                ),
+                ButtonSegment(
+                  value: AppThemeMode.light,
+                  label: HbSegmentChip(
+                    label: s.themeLight,
+                    selected: settings.themeMode == AppThemeMode.light,
+                  ),
+                ),
+                ButtonSegment(
+                  value: AppThemeMode.dark,
+                  label: HbSegmentChip(
+                    label: s.themeDark,
+                    selected: settings.themeMode == AppThemeMode.dark,
+                  ),
+                ),
+              ],
+              selected: {settings.themeMode},
+              onSelectionChanged: (selection) =>
+                  settings.themeMode = selection.first,
+            ),
+          ),
+        ),
+        const SizedBox(height: Dimens.xl),
         // 占位：开机自启随第 5 期托盘常驻一起实现。
         HbCard(
           padding: const EdgeInsets.symmetric(
@@ -83,7 +127,7 @@ class SettingsPage extends StatelessWidget {
             subtitle: Text(
               s.autoStartHint,
               style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: AppColor.textTertiary),
+                  ?.copyWith(color: c.textTertiary),
             ),
             value: false,
             onChanged: null,
@@ -110,14 +154,14 @@ class SettingsPage extends StatelessWidget {
           s.autoSaveHint,
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: AppColor.textTertiary),
+              ?.copyWith(color: c.textTertiary),
         ),
         const SizedBox(height: Dimens.xs),
         Text(
           s.versionFooter,
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: AppColor.textTertiary),
+              ?.copyWith(color: c.textTertiary),
         ),
       ],
     );
@@ -131,12 +175,13 @@ class _SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     return Text(
       text,
       style: Theme.of(context).textTheme.labelLarge?.copyWith(
         fontSize: 13,
         fontWeight: FontWeight.w400,
-        color: AppColor.textSecondary,
+        color: c.textSecondary,
       ),
     );
   }
@@ -226,6 +271,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.palette;
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     return HbCard(
@@ -250,7 +296,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
           Text(
             s.diagnosticsHint,
             style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: AppColor.textTertiary),
+                ?.copyWith(color: c.textTertiary),
           ),
           const SizedBox(height: Dimens.sm),
           FutureBuilder<String>(
@@ -276,9 +322,9 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
                     padding: const EdgeInsets.all(Dimens.sm),
                     decoration: BoxDecoration(
                       // 诊断框与日志块同款：背景色底 + radius 6 + 1px 描边。
-                      color: AppColor.background,
+                      color: c.background,
                       borderRadius: BorderRadius.circular(Dimens.radiusMd),
-                      border: Border.all(color: AppColor.border),
+                      border: Border.all(color: c.border),
                     ),
                     child: SelectableText(
                       text,
@@ -286,7 +332,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
                       style: AppTheme.monoTextStyle.copyWith(
                         fontSize: 11,
                         height: 1.45,
-                        color: AppColor.textSecondary,
+                        color: c.textSecondary,
                       ),
                     ),
                   ),

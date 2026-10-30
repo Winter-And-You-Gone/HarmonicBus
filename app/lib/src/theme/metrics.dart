@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
+import 'palette.dart';
 import 'generated/tokens.g.dart';
 
 /// 平台相关的控件尺寸（同一份令牌的两种档位）。
@@ -83,10 +84,10 @@ class HbMetrics {
   /// 稳定做法：`isCollapsed` + 默认对齐（Container 的 centerLeft），此时
   /// 行盒自然居中，只剩中文基线造成的 2px 偏上，用
   /// [fieldOpticalBottomOffset] 补掉。
-  TextStyle get fieldTextStyle => TextStyle(
+  TextStyle fieldTextStyle(BuildContext context) => TextStyle(
     fontSize: fieldFont,
     fontWeight: AppTheme.weightRegular,
-    color: AppColor.foreground,
+    color: context.palette.foreground,
     height: 1.2,
   );
 
@@ -96,10 +97,10 @@ class HbMetrics {
 
   /// 字段标签（ZCode `SettingsPageParts` 的 `text-ui-base font-medium
   /// text-foreground`）：14px / 500 / 正文色，不是 13px 的次要灰。
-  TextStyle get fieldLabelStyle => TextStyle(
+  TextStyle fieldLabelStyle(BuildContext context) => TextStyle(
     fontSize: fieldLabelFont,
     fontWeight: AppTheme.weightMedium,
-    color: AppColor.foreground,
+    color: context.palette.foreground,
     height: 1.2,
   );
 }

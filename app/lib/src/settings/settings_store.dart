@@ -9,6 +9,10 @@ import '../l10n/strings.dart';
 /// per device in practice).
 enum AppRole { capture, receive }
 
+/// 主题模式：跟随系统 / 强制浅色 / 强制暗色。持久化的是枚举名，不存 int——
+/// 以后插入新值不会把旧配置读错。
+enum AppThemeMode { system, light, dark }
+
 /// Persisted settings payload. Every field is nullable so a partial or
 /// corrupt store still yields usable defaults instead of failing startup.
 class SettingsData {
@@ -21,6 +25,7 @@ class SettingsData {
     this.groupPassword,
     this.captureDevice,
     this.outputDevice,
+    this.themeMode,
   });
 
   final String? deviceName;
@@ -39,6 +44,9 @@ class SettingsData {
 
   /// 播放设备友好名；null/空 = 系统默认设备（仅 Windows 可选）。
   final String? outputDevice;
+
+  /// 主题模式；null = 跟随系统。
+  final AppThemeMode? themeMode;
 }
 
 /// Settings persistence boundary.
@@ -60,6 +68,7 @@ class SettingsStore {
   static const _kGroupPassword = 'settings.groupPassword';
   static const _kCaptureDevice = 'settings.captureDevice';
   static const _kOutputDevice = 'settings.outputDevice';
+  static const _kThemeMode = 'settings.themeMode';
 
   Future<SettingsData> load() async {
     try {
@@ -73,6 +82,7 @@ class SettingsStore {
         groupPassword: prefs.getString(_kGroupPassword),
         captureDevice: prefs.getString(_kCaptureDevice),
         outputDevice: prefs.getString(_kOutputDevice),
+        themeMode: _parseThemeMode(prefs.getString(_kThemeMode)),
       );
     } on Object catch (error) {
       debugPrint('SettingsStore: load failed: $error');
@@ -119,6 +129,12 @@ class SettingsStore {
       } else {
         await prefs.setString(_kGroupPassword, groupPassword);
       }
+      final themeMode = data.themeMode;
+      if (themeMode == null) {
+        await prefs.remove(_kThemeMode);
+      } else {
+        await prefs.setString(_kThemeMode, themeMode.name);
+      }
       final captureDevice = data.captureDevice;
       if (captureDevice == null) {
         await prefs.remove(_kCaptureDevice);
@@ -152,6 +168,13 @@ class SettingsStore {
   static AppRole? _parseRole(String? raw) => switch (raw) {
     'capture' => AppRole.capture,
     'receive' => AppRole.receive,
+    _ => null,
+  };
+
+  static AppThemeMode? _parseThemeMode(String? raw) => switch (raw) {
+    'system' => AppThemeMode.system,
+    'light' => AppThemeMode.light,
+    'dark' => AppThemeMode.dark,
     _ => null,
   };
 }

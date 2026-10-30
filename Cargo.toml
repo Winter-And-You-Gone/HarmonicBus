@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/hb_core", "crates/hb_net", "crates/hb_audio_win", "crates/hb_audio_android", "crates/hb_audio_ohos", "crates/hb_host", "crates/hb_bridge"]
 
 [workspace.package]
-version = "1.6.3"
+version = "1.7.0"
 edition = "2024"
 license = "UNLICENSED"
 
