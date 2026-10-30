@@ -16,6 +16,7 @@ import {
   Dimens,
   MeterSpec,
   NoticeSpec,
+  TabsSpec,
   TextSize,
   Weights,
 } from './generated/Theme';
@@ -159,7 +160,7 @@ export struct HbButton {
       .height(ControlSpec.buttonHeightMobile)
       .width('100%')
       .fontSize(ControlSpec.fieldFontMobile)
-      .fontColor(this.primary ? Colors.onBrand : Colors.foreground)
+      .fontColor(this.primary ? Colors.primaryForeground : Colors.foreground)
       .backgroundColor(this.primary ? Colors.brandButton : Color.Transparent)
       .borderRadius(Dimens.radiusMd)
       .border({
@@ -195,7 +196,7 @@ export struct HbField {
         .width('100%')
         .fontSize(ControlSpec.fieldFontMobile)
         .fontColor(Colors.foreground)
-        .placeholderColor(Colors.textTertiary)
+        .placeholderColor(Colors.foregroundSubtlest)
         .backgroundColor(Colors.input)
         .borderRadius(Dimens.radiusMd)
         .border({ width: 1, color: Colors.border })
@@ -206,7 +207,7 @@ export struct HbField {
       if (this.label.length > 0) {
         Text(this.label)
           .fontSize(ControlSpec.fieldLabelFontMobile)
-          .fontColor(Colors.textSecondary)
+          .fontColor(Colors.foregroundSubtle)
           .backgroundColor(this.isEnabled ? Colors.card : Colors.sidebar)
           .padding({ left: 4, right: 4 })
           .margin({ left: ControlSpec.fieldPadXMobile, top: -7 });
@@ -232,10 +233,10 @@ export struct HbSegmented {
         (label: string, index: number) => {
           Text(label)
             .fontSize(TextSize.labelMedium)
-            .fontColor(this.selected === index ? Colors.foreground : Colors.textSecondary)
+            .fontColor(this.selected === index ? Colors.foreground : Colors.foregroundSubtle)
             .padding({ left: Dimens.sm, right: Dimens.sm, top: 4, bottom: 4 })
             .backgroundColor(this.selected === index ? Colors.panel : Color.Transparent)
-            .borderRadius(Dimens.radiusSm)
+            .borderRadius(TabsSpec.itemRadius)
             .border({
               width: this.selected === index ? 1 : 0,
               color: Colors.border,
@@ -245,26 +246,27 @@ export struct HbSegmented {
         (label: string) => label,
       );
     }
-    .padding(2)
-    .backgroundColor(Colors.surface)
-    .borderRadius(Dimens.radiusMd);
+    .padding(TabsSpec.pad)
+    .backgroundColor(Colors.muted)
+    .borderRadius(TabsSpec.radius);
   }
 }
 
-/** 状态徽章：小圆角 rect（radius 4），浅底 + 深字 + 同色圆点，不是胶囊。 */
+/** 状态徽章：ZCode `badge` —— 胶囊（rounded-full）、高 20、px-2、10px 字、无圆点。 */
 @Component
 export struct HbBadge {
   @Prop label: string = '';
   @Prop tone: Tone = Tone.Neutral;
 
   build() {
-    Row({ space: BadgeSpec.dotGap }) {
-      Circle({ width: BadgeSpec.dotSize, height: BadgeSpec.dotSize })
-        .fill(toneColor(this.tone));
+    Row() {
       Text(this.label)
         .fontSize(BadgeSpec.font)
+        .fontWeight(FontWeight.Bold)
         .fontColor(toneColor(this.tone));
     }
+    .height(BadgeSpec.height)
+    .alignItems(VerticalAlign.Center)
     .padding({
       left: BadgeSpec.padX,
       right: BadgeSpec.padX,
@@ -272,8 +274,7 @@ export struct HbBadge {
       bottom: BadgeSpec.padY,
     })
     .backgroundColor(toneBackground(this.tone))
-    .borderRadius(Dimens.radiusSm)
-    .border({ width: 1, color: withAlpha(toneColor(this.tone), BadgeSpec.borderAlpha) });
+    .borderRadius(Dimens.radiusFull);
   }
 }
 

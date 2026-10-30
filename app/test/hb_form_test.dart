@@ -7,8 +7,8 @@ import 'package:harmonic_bus/src/widgets/hb_field.dart';
 
 /// ZCode 表单控件的观感（现场反馈"输入框和下拉框没有完全复刻"）：
 ///
-/// 1. 聚焦 / 展开时底色转 `neutral-50`（#fafafa），不是一直纯白；
-/// 2. 控件高度按 ZCode 实测：桌面 38、触摸 48（此前 32/44 偏矮）；
+/// 1. 聚焦 / 展开只加深描边，底色不变（源码：zai-light 的 input-focused == input）；
+/// 2. 控件高度按 ZCode `size=lg`：桌面 32、触摸 48；
 /// 3. 标签在框外上方独立一行，不压进 1px 描边的缺口；
 /// 4. 下拉面板与锚点同宽；高亮块左右内缩 + 圆角，不贯穿面板；
 /// 5. 下拉箭头是 1px 折线自绘。
@@ -25,15 +25,16 @@ void main() {
       .decoration
       .fillColor;
 
-  testWidgets('输入框：未聚焦纯白，聚焦转 #fafafa，失焦回纯白', (tester) async {
+  testWidgets('输入框：聚焦只加深描边，底色始终纯白（源码口径）', (tester) async {
     await tester.pumpWidget(host(const HbTextField(label: '群组名称')));
     expect(fillOf(tester), AppColor.input);
     expect(AppColor.input, const Color(0xFFFFFFFF));
 
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
-    expect(fillOf(tester), AppColor.inputFocused);
-    expect(AppColor.inputFocused, const Color(0xFFFAFAFA));
+    // 源码事实：Zai Light 的 input-focused 就是 input 本身，不做底色变化。
+    expect(AppColor.inputFocused, AppColor.input);
+    expect(fillOf(tester), AppColor.input);
 
     // 失焦（点空白处）回到未激活态。
     FocusManager.instance.primaryFocus?.unfocus();
@@ -41,7 +42,7 @@ void main() {
     expect(fillOf(tester), AppColor.input);
   });
 
-  testWidgets('下拉框：闭合纯白，展开转 #fafafa，选中后回纯白', (tester) async {
+  testWidgets('下拉框：闭合纯白，展开也不改底色，选中后仍纯白', (tester) async {
     String? value;
     await tester.pumpWidget(
       host(
@@ -60,7 +61,11 @@ void main() {
 
     await tester.tap(find.byType(InkWell).first);
     await tester.pumpAndSettle();
-    expect(fillOf(tester), AppColor.inputFocused);
+    // ZCode 源码：zai-light 里 `--color-input-focused` 等于 `--color-input`，
+    // 即展开/聚焦**不改底色**，反馈只有描边加深（v1.5.1 的 #fafafa 是误读
+    // @theme 默认值，v1.5.4 按源码纠正）。
+    expect(AppColor.inputFocused, AppColor.input);
+    expect(fillOf(tester), AppColor.input);
 
     await tester.tap(find.text('扬声器 B'));
     await tester.pumpAndSettle();
@@ -68,7 +73,7 @@ void main() {
     expect(fillOf(tester), AppColor.input);
   });
 
-  testWidgets('控件高度：桌面 38、触摸 48（ZCode 实测，不是 32/44）', (tester) async {
+  testWidgets('控件高度：桌面 32、触摸 48（ZCode size=lg = h-8）', (tester) async {
     Future<double> heightFor(TargetPlatform platform) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -88,8 +93,9 @@ void main() {
     final mobile = await heightFor(TargetPlatform.android);
     expect(desktop, closeTo(TokControl.fieldHeight, 1));
     expect(mobile, closeTo(TokControl.fieldHeightMobile, 1));
-    // 现场反馈"太矮"：必须明显高于旧的 32。
-    expect(desktop, greaterThan(32));
+    // 源码口径：桌面 32（input size=lg），触摸平台放大到 48。
+    expect(desktop, 32);
+    expect(mobile, 48);
   });
 
   testWidgets('标签在框外上方：不与输入框本体重叠', (tester) async {
@@ -120,13 +126,13 @@ void main() {
     final anchorWidth = tester.getSize(find.byType(InputDecorator)).width;
     await tester.tap(find.byType(InkWell).first);
     await tester.pumpAndSettle();
-    // 面板宽度＝锚点宽度（不随长选项撑宽）；项宽再左右各减 itemInsetX
-    // ——这正是"高亮不贯穿、两侧留白"的来源。
+    // 面板宽度＝锚点宽度（不随长选项撑宽）；项宽再左右各减面板内边距 p-1
+    // ——ZCode 的"高亮块不贯穿"来自 SelectContent 的 p-1，而不是选项自带 inset。
     final item = tester.getSize(find.byType(MenuItemButton).first);
     expect(
       item.width,
-      closeTo(anchorWidth - TokSelect.itemInsetX * 2, 1),
-      reason: '项宽应为锚点宽减去两侧内缩',
+      closeTo(anchorWidth - TokSelect.menuPadX * 2, 1),
+      reason: '项宽应为锚点宽减去面板左右内边距',
     );
     expect(item.width, lessThan(anchorWidth));
   });
@@ -190,21 +196,31 @@ void main() {
     expect(anchorMaterial.type, MaterialType.transparency);
     expect(anchorMaterial.elevation, 0);
 
-    final raised = tester
+    // 闭合态不得有任何投影（v1.5.2 现场反馈的"灰块"）；面板阴影只在展开后出现，
+    // 那条断言放到展开态用例里（ZCode SelectContent 本身就是 shadow-md）。
+    final closedRaised = tester
         .widgetList<Material>(find.byType(Material))
         .where((m) => m.elevation > 0)
         .toList();
-    expect(raised, isEmpty, reason: '不应存在 elevation > 0 的 Material');
+    expect(closedRaised, isEmpty, reason: '闭合态不应存在 elevation > 0 的 Material');
+
+    await tester.tap(find.byType(InkWell).first);
+    await tester.pumpAndSettle();
+    final openRaised = tester
+        .widgetList<Material>(find.byType(Material))
+        .where((m) => m.elevation > 0)
+        .toList();
+    expect(openRaised, isNotEmpty, reason: '展开面板应有 ZCode 的 shadow-md 投影');
   });
 
-  test('菜单项高亮：ZCode 规格是两侧缩进 + 圆角，不贯穿面板', () {
+  test('菜单项高亮：ZCode 规格是面板 p-1 留白 + 选项自身圆角，不贯穿面板', () {
     final theme = AppTheme.light();
     final shape = theme.menuButtonTheme.style?.shape?.resolve({});
     expect(shape, isA<RoundedRectangleBorder>());
     final radius = (shape! as RoundedRectangleBorder).borderRadius;
     expect(radius, BorderRadius.circular(TokSelect.itemRadius));
     expect(radius, isNot(BorderRadius.zero));
-    // 高亮块必须左右缩进，不能贴到面板描边上。
-    expect(TokSelect.itemInsetX, greaterThan(0));
+    // 高亮块不贴面板描边：留白由面板内边距提供。
+    expect(TokSelect.menuPadX, greaterThan(0));
   });
 }

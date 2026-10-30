@@ -69,6 +69,21 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
             maximumSize: WidgetStatePropertyAll(
               Size(width, metrics.selectMenuMaxHeight),
             ),
+            // ZCode SelectContent = `shadow-md`：闭合态的输入框本身没有阴影，
+            // 只有展开的面板有一层很轻的投影（v1.5.2 曾把两者一起清零）。
+            elevation: const WidgetStatePropertyAll(3),
+            shadowColor: WidgetStatePropertyAll(
+              Colors.black.withValues(alpha: TokSelect.menuShadowAlpha),
+            ),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(TokSelect.menuRadius),
+                side: const BorderSide(color: AppColor.border),
+              ),
+            ),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(vertical: TokSelect.menuPadY),
+            ),
           ),
           onOpen: () => setState(() => _open = true),
           onClose: () => setState(() => _open = false),
@@ -79,48 +94,50 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
               primary: false,
               // 面板宽度＝锚点宽度：ZCode 的下拉面板与输入框左右严格对齐，
               // MenuAnchor 默认会按内容自适应（长设备名撑宽），必须锁死。
+              // 面板内边距 p-1 = 4px（ZCode SelectContent），选项不再额外内缩：
+              // 之前 v1.5.2 用 itemInsetX 模拟的内缩，源头其实就是这层 padding。
               child: SizedBox(
                 width: width,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final item in widget.items)
-                      // ZCode 的高亮块左右各缩进 itemInsetX、自带圆角，不贯穿；
-                      // 用外层 Padding + 内层圆角容器实现，而不是整行底色。
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: TokSelect.itemInsetX,
-                          vertical: 1,
-                        ),
-                        child: MenuItemButton(
-                          // ZCode 实测：选中项**没有**底色，只是右侧多一个勾；
-                          // 灰底只出现在鼠标悬停那一行（--color-menu-hover）。
-                          // 之前给选中项加浅蓝底是错的。
-                          style: const ButtonStyle(),
-                          trailingIcon: item.value == current.value
-                              ? const Icon(
-                                  Icons.check,
-                                  size: 14,
-                                  color: AppColor.foreground,
-                                )
-                              : null,
-                          onPressed: () {
-                            _controller.close();
-                            if (item.value != widget.value) {
-                              widget.onChanged(item.value);
-                            }
-                          },
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: TokSelect.menuPadX,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final item in widget.items)
+                        // ZCode：选项之间 gap-0.5（2px），靠每项上下各 1px 实现。
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: MenuItemButton(
+                            // 选中项**没有**底色，只是右侧多一个勾；灰底只出现在
+                            // 鼠标悬停那一行（--color-menu-hover = #f0f0f0）。
+                            style: const ButtonStyle(),
+                            trailingIcon: item.value == current.value
+                                ? const Icon(
+                                    Icons.check,
+                                    size: TokSelect.checkSize,
+                                    color: AppColor.textSecondary,
+                                  )
+                                : null,
+                            onPressed: () {
+                              _controller.close();
+                              if (item.value != widget.value) {
+                                widget.onChanged(item.value);
+                              }
+                            },
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

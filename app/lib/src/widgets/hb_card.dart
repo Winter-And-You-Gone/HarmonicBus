@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 
-/// 统一卡片：白底 + 1px 描边 + radius 8，无阴影（ZCode 浅色主题靠描边分层）。
+/// 统一卡片：ZCode `card`——白底 + 1px 描边 + radius 12 + 内边距 16，无阴影。
 /// [onTap] 非空时整卡可点（带水波纹）。
 class HbCard extends StatelessWidget {
   const HbCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(Dimens.md),
+    this.padding = const EdgeInsets.all(TokCard.pad),
     this.onTap,
   });
 
@@ -19,7 +20,7 @@ class HbCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(Dimens.radiusLg),
+      borderRadius: BorderRadius.circular(TokCard.radius),
       side: const BorderSide(color: AppColor.border),
     );
     final content = Padding(padding: padding, child: child);

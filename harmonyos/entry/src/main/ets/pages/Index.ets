@@ -469,7 +469,7 @@ struct Index {
         .fontColor(Colors.foreground);
       Text(this.roleTitle())
         .fontSize(TextSize.bodySmall)
-        .fontColor(Colors.textTertiary);
+        .fontColor(Colors.foregroundSubtlest);
     }
     .width('100%')
     .height(ControlSpec.titleBarHeight)
@@ -497,7 +497,7 @@ struct Index {
     Column() {
       Text(label)
         .fontSize(NavSpec.labelFontMobile)
-        .fontColor(this.role === target ? Colors.foreground : Colors.textSecondary)
+        .fontColor(this.role === target ? Colors.foreground : Colors.foregroundSubtle)
         .fontWeight(this.role === target ? FontWeight.Bold : FontWeight.Normal);
     }
     .layoutWeight(1)
@@ -554,16 +554,16 @@ struct Index {
           Column({ space: Gap.sm }) {
             Text(fmt(this.s.bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
               .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.textTertiary);
+              .fontColor(Colors.foregroundSubtlest);
             Text(
               `${this.s.group}: ${this.groupName.length > 0 ? this.groupName : this.s.defaultGroup}`,
             )
               .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.textTertiary);
+              .fontColor(Colors.foregroundSubtlest);
             if (this.rxRunning) {
               Text(`${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
                 .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.textTertiary);
+                .fontColor(Colors.foregroundSubtlest);
             }
             HbSegmented({
               options: [`${this.s.wired} · 15`, `${this.s.wifi} · 40`, `${this.s.stable} · 85`],
@@ -603,7 +603,7 @@ struct Index {
                 fmt(this.s.jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0)),
               )
                 .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.textTertiary);
+                .fontColor(Colors.foregroundSubtlest);
             }
           }
           .width('100%')
@@ -614,7 +614,7 @@ struct Index {
           HbCard() {
             Text(this.rxRunning ? this.s.waitingSources : this.s.idleNoReceiverHint)
               .fontSize(TextSize.bodyMedium)
-              .fontColor(Colors.textSecondary);
+              .fontColor(Colors.foregroundSubtle);
           }
         }
 
@@ -639,13 +639,13 @@ struct Index {
                 Row({ space: Gap.md }) {
                   Text(`${this.s.rtt} ${source.rttMs.toFixed(0)} ms`)
                     .fontSize(TextSize.bodySmall)
-                    .fontColor(Colors.textSecondary);
+                    .fontColor(Colors.foregroundSubtle);
                   Text(`${this.s.loss} ${source.lossPct.toFixed(2)}%`)
                     .fontSize(TextSize.bodySmall)
-                    .fontColor(Colors.textSecondary);
+                    .fontColor(Colors.foregroundSubtle);
                   Text(`${this.s.buffer} ${source.bufferedMs.toFixed(0)} ms`)
                     .fontSize(TextSize.bodySmall)
-                    .fontColor(Colors.textSecondary);
+                    .fontColor(Colors.foregroundSubtle);
                 }
                 .width('100%');
 
@@ -672,7 +672,7 @@ struct Index {
                   `${this.s.chartWindow} · ${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`,
                 )
                   .fontSize(TextSize.labelSmall)
-                  .fontColor(Colors.textTertiary);
+                  .fontColor(Colors.foregroundSubtlest);
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start);
@@ -729,7 +729,7 @@ struct Index {
           Column({ space: Gap.sm }) {
             Text(this.s.groupHint)
               .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.textTertiary);
+              .fontColor(Colors.foregroundSubtlest);
             HbField({
               label: this.s.groupNameLabel,
               hint: this.s.groupNameHint,
@@ -761,11 +761,11 @@ struct Index {
           Column({ space: Gap.sm }) {
             Text(this.s.discoveredHosts)
               .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.textTertiary);
+              .fontColor(Colors.foregroundSubtlest);
             if (this.hosts.length === 0) {
               Text(this.s.discoverySearching)
                 .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.textTertiary);
+                .fontColor(Colors.foregroundSubtlest);
             }
             ForEach(
               this.hosts,
@@ -777,14 +777,14 @@ struct Index {
                       .fontColor(Colors.foreground);
                     Text(host.address)
                       .fontSize(TextSize.bodySmall)
-                      .fontColor(Colors.textTertiary);
+                      .fontColor(Colors.foregroundSubtlest);
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start);
                   Text(this.selectedAddress === host.address ? '✓' : '→')
                     .fontSize(TextSize.bodyMedium)
                     .fontColor(
-                      this.selectedAddress === host.address ? Colors.info : Colors.textTertiary,
+                      this.selectedAddress === host.address ? Colors.info : Colors.foregroundSubtlest,
                     );
                 }
                 .width('100%')
@@ -823,7 +823,7 @@ struct Index {
                 Column({ space: 2 }) {
                   Text(this.s.rtt)
                     .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.textTertiary);
+                    .fontColor(Colors.foregroundSubtlest);
                   Text(`${this.txRtt.toFixed(0)} ms`)
                     .fontSize(TextSize.titleSmall)
                     .fontWeight(FontWeight.Bold)
@@ -832,7 +832,7 @@ struct Index {
                 Column({ space: 2 }) {
                   Text(this.s.packetsSent)
                     .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.textTertiary);
+                    .fontColor(Colors.foregroundSubtlest);
                   Text(`${this.txSent}`)
                     .fontSize(TextSize.titleSmall)
                     .fontWeight(FontWeight.Bold)
@@ -841,7 +841,7 @@ struct Index {
                 Column({ space: 2 }) {
                   Text(this.s.captureState)
                     .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.textTertiary);
+                    .fontColor(Colors.foregroundSubtlest);
                   Text(`${this.captureChunks}`)
                     .fontSize(TextSize.titleSmall)
                     .fontWeight(FontWeight.Bold)
@@ -873,7 +873,7 @@ struct Index {
         Row({ space: Gap.sm }) {
           Text(this.s.diagnosticsLogHint)
             .fontSize(TextSize.labelSmall)
-            .fontColor(Colors.textTertiary)
+            .fontColor(Colors.foregroundSubtlest)
             .layoutWeight(1);
           Text(this.s.logClear)
             .fontSize(TextSize.labelSmall)
@@ -898,11 +898,11 @@ struct Index {
         if (DiagnosticsLog.isEmpty) {
           Text(this.s.logEmpty)
             .fontSize(TextSize.labelSmall)
-            .fontColor(Colors.textTertiary);
+            .fontColor(Colors.foregroundSubtlest);
         } else {
           Text(DiagnosticsLog.tail(20))
             .fontSize(9)
-            .fontColor(Colors.textSecondary)
+            .fontColor(Colors.foregroundSubtle)
             .fontFamily('monospace')
             .width('100%')
             .maxLines(12)
@@ -962,7 +962,7 @@ struct Index {
             Text(this.diagText.length > 0 ? this.diagText : '—')
               .fontSize(9)
               .fontFamily('monospace')
-              .fontColor(Colors.textSecondary)
+              .fontColor(Colors.foregroundSubtle)
               .width('100%');
           }
           .width('100%')
@@ -971,11 +971,11 @@ struct Index {
 
         Text(this.s.autoSaveHint)
           .fontSize(TextSize.labelSmall)
-          .fontColor(Colors.textTertiary)
+          .fontColor(Colors.foregroundSubtlest)
           .width('100%');
         Text(this.s.versionFooter)
           .fontSize(TextSize.labelSmall)
-          .fontColor(Colors.textTertiary)
+          .fontColor(Colors.foregroundSubtlest)
           .width('100%');
       }
       .width('100%')

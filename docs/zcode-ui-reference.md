@@ -1,93 +1,226 @@
 # ZCode UI 参考（HarmonicBus 视觉复刻依据）
 
-来源：本机 `F:\ZCode\resources\app.asar` → `out/renderer/assets/styles-*.css`（470 KB，实际产品样式）。
-用途：HarmonicBus 的 Flutter 主题按此复刻形状/颜色/组件样式，技术栈不变。
+**来源（2026-10-30 起为源码考证，不再靠截图推断）**
 
-## 1. 色板（ZCode 实际令牌，`theme-zai-light`）
+1. `https://github.com/zai-org/ZCode` → 本地 `X:\tmp\ZCode`（tag/版本 3.17.1）
+   - `packages/ui/src/styles.css`：Tailwind v4 `@theme` 令牌 + `.theme-zai-light` / `.theme-zai-dark` 覆盖
+   - `packages/ui/src/components/ui/*.tsx`：shadcn（radix-mira）组件源码，控件的类名与状态全在这里
+   - `DESIGN.md`：令牌语义与字号体系（`text-ui-*`）
+2. 本机安装版 `F:\ZCode\resources\app.asar` → `out/renderer/assets/styles-*.css`（480 KB，变量已解析成具体色值，用于交叉验证 var 引用）
 
-| 语义 | 值 | 用途 |
+用途：HarmonicBus 复刻 ZCode 的**全部非布局视觉**（颜色、字体、圆角、控件形状与状态、动效），布局仍按本项目自己的信息架构。
+
+> 上一版（v1.4.1）是从 asar 的 CSS 反推，v1.5.1–v1.5.3 又混入了截图实测（38px 控件高度等）。
+> 本次逐条对照源码后，**若干处与旧版不同**，已在 §5 列出差异。
+
+## 1. 色板（`.theme-zai-light`，编译后解析值）
+
+| 令牌 | 值 | 说明 |
 |---|---|---|
 | background | `#f8f8f8` | 应用底色 |
-| sidebar | `#f0f0f0` | 左侧栏（比背景更深一档） |
-| header | `#ffffff` | 顶部标题栏（比背景更亮） |
-| panel | `#ffffff` | 内容面板 |
+| background-alt | `#fafafab3` | 次级底（透明） |
+| sidebar | `#f0f0f0` | 侧栏 |
+| header / panel | `#ffffff` | 标题栏 / 面板 |
 | card | `#ffffff` | 卡片 |
-| card-border | `#0d0d0d1a`（黑 10%） | 卡片描边 |
-| border | `#0d0d0d1a` | 通用描边 |
-| border-hover | `#0d0d0d26` | 描边悬停 |
-| foreground | `#0d0d0d`（neutral-950 附近） | 主文字 |
-| 次文字 | `#5c5c5c` / `#8a8a8a` | 说明文字 |
-| accent | `#ebf4ff`（sky-50） | 选中/高亮底色 |
-| brand | `#0b7fff`（sky 系） | 品牌色/主要动作 |
-| hover | `#0d0d0d0d`（黑 5%） | 悬停 |
-| selected | `#0d0d0d0d` | 选中 |
+| popover / menu / toast | `#ffffff` | 浮层 |
+| popover-header | `#f8f8f8` | 浮层头 |
 | input | `#ffffff` | 输入框底 |
-| surface | `#0d0d0d08` | 极淡的面（分组/次级块） |
+| **input-focused** | `var(--color-input)` = `#ffffff` | **聚焦不改底色** |
+| surface | `#0d0d0d08`（3%） | 极淡面 |
+| surface-hover | `#0d0d0d0d`（5%） | 面悬停 |
+| hover | `#0d0d0d0d` | 通用悬停 |
+| selected | `#0d0d0d0d` | 选中 |
+| menu-hover | `#f0f0f0` | 菜单项悬停（neutral-100） |
+| border | `#0d0d0d1a`（10%） | 通用描边 |
+| border-hover | `#0d0d0d26`（15%） | 描边悬停 |
+| input-border | `var(--border)` | 输入框描边 |
+| input-border-hover | `var(--border-hover)` | 悬停描边 |
+| **input-border-focused** | `var(--border-hover)` | 聚焦描边（**不是**品牌蓝） |
+| **foreground** | `var(--color-neutral-800)` = `#262626` | 主文字 |
+| foreground-subtle | `#26262699`（60%） | 次文字 |
+| foreground-subtlest | `#26262666`（40%） | 弱文字 / placeholder |
+| foreground-inverse | `#ffffff` | 反色文字 |
+| brand | `#000000` | 品牌=黑（Zai 主题） |
+| primary / primary-foreground | `#000000` / `#ffffff` | 主按钮 |
+| secondary | `#e6e6e6` | 次按钮底 |
+| accent | `#ebf4ff` | 强调底（选中/信息） |
+| tag | `#e6e6e6` | 标签底 |
+| tooltip / tooltip-foreground | `#f0f0f0` / `#0d0d0d` | 提示（浅底深字） |
+| tooltip-tag | `#e6e6e6` | 提示里的快捷键底 |
 | destructive | `#e03131` | 危险/错误 |
+| success | `#1e8a3e` | 成功 |
+| warning | `#e07b00` | 警告 |
+| info / link | `#0b7fff` | 信息蓝（终端蓝、图表、远端 SSH 前景同族） |
+| muted | `#f0f0f0` | 分段槽 / 标签页槽 |
+| scrollbar thumb | `border`（悬停 30% / 拖动 45% 前景色） | 见 §4.9 |
 
-深色主题（`theme-zai-dark`）对照：background `#161616`、sidebar `#161616`、header/panel `#202020`、
-card `#2b2b2b`、input `#2b2b2b`、border `#ffffff1a`、foreground `#f8f8f8`、brand `#4099ff`、accent `#001d3d`。
+深色主题（`.theme-zai-dark`）：background `#161616`、sidebar `#161616`、header/panel `#202020`、
+card `#2b2b2b`、input `#2b2b2b`、border `#ffffff1a`、foreground `#e5e5e5`、brand `#ffffff`、accent `#001d3d`、
+menu `#0a0a0a`（neutral-950）、menu-hover `#171717`（neutral-900）。本期不启用。
 
-## 2. 形状与尺寸
+## 2. 字号体系（`DESIGN.md` · UI font tokens）
 
-| 令牌 | 值 |
-|---|---|
-| radius-xs | 2px |
-| radius-sm | 4px |
-| radius-md | 6px |
-| radius-lg | 8px |
-| radius-xl | 12px |
-| spacing 基准 | 0.25rem = 4px（4/8/12/16/24/32 阶梯） |
-| 字号 | xs 12 / sm 14 / base 16 / lg 18 / xl 20 |
-| 字重 | normal 400 / medium 500 / semibold 600 / bold 700 |
+`--ui-font-size` 默认 **14px**，其余按加减计算；界面字号设置只改这一个变量。
 
-## 3. 视觉要点（从样式表归纳）
-
-- **窗口**：无系统标题栏装饰（Electron 自绘），顶部一条 `header` 色（`#ffffff`）的细条，高度约 36–40px，右侧是窗口按钮（最小化/最大化/关闭，关闭悬停变红 `#e03131`）；整窗 `radius 0`（最大化态），非最大化时圆角约 8–12px + 1px 描边。
-- **侧栏**：`sidebar` 底色，宽约 220–260px，顶部是产品名+图标，导航项高约 32–34px、左右内边距 8–12px、圆角 6px；选中项用 `accent` 底色 + `foreground` 文字；悬停用 `hover` 底色。**无边框分隔线**，靠底色差异分层。
-- **卡片**：`card` 底 + 1px `card-border` + `radius-lg(8px)` + 无阴影（浅色主题靠描边而非投影）。
-- **按钮**：主按钮 `brand`/黑底白字（浅色主题品牌按钮是黑 `#000`/白字），`radius-md(6px)`，高 32px，字号 14，字重 500；次按钮 `secondary` 底（`#e6e6e6`）或透明+描边；危险操作 `destructive`。
-- **输入框**：`input` 底（白）+ 1px `input-border` + `radius-md`，高 32px，聚焦时描边 `border-hover`（更深的黑），**没有蓝色聚焦光晕**。
-- **分段控件/标签页**：`surface` 底槽 + `radius-md`，选中项白底 + 1px 描边。
-- **整体气质**：中性灰阶为主，**几乎不用彩色**（除品牌蓝 `#0b7fff` 与错误红）；层级靠"底色深浅 + 1px 描边"，不用投影和渐变；信息密度高、间距紧（8/12px 为主）。
-
-## 4. 表单控件：令牌化后的统一规格（2026-10-30）
-
-ZCode 的输入框/下拉框是同一套"白底 + 1px 描边 + radius 6"的表单语言，只是高度按密度分档。
-本项目的控件规格已全部落到 `ui-contract/tokens.json`（`control` / `select` / `badge` / `notice` / `card` / `nav` 段），
-由 `scripts/gen-ui-tokens.py` 同时生成 Flutter 与 ArkTS 常量。
-
-| 项 | 桌面 | 触摸（Android / HarmonyOS） | 出处 |
+| 令牌 | 公式 | 默认 | 用途 |
 |---|---|---|---|
-| 输入框高度 | **38** | **48** | `control.fieldHeight` / `fieldHeightMobile` |
-| 按钮高度 | 34 | 46 | `control.buttonHeight` / `buttonHeightMobile` |
-| 输入框字号 | 14 | 15 | `control.fieldFont` / `fieldFontMobile` |
-| 输入框内边距（横/纵） | 10 / 9 | 12 / 12 | `control.fieldPadX*` / `fieldPadY*` |
-| 字段标签字号 | 12 | 13 | `control.fieldLabelFont*` |
-| 下拉框项高 | 38 | 48 | `select.itemHeight` / `itemHeightMobile` |
-| 下拉项高亮缩进 / 圆角 | 6 / 6 | 同左 | `select.itemInsetX` / `itemRadius` |
-| 下拉面板 | 白底 + 1px 描边 + radius 6 + **无阴影** | 同左 | `select.menuRadius`、主题 `menuTheme` |
-| 徽章 | 内边距 6/2、圆点 5、字号 11、描边 alpha 0.16 | 同左 | `badge` |
-| 提示条 | 内边距 8、radius 6、图标 16 | 同左 | `notice` |
-| 卡片 | 内边距 12、radius 8、描边 1 | 同左 | `card` |
+| text-ui-xl | +4 | **18** | Markdown h1 / 一级标题 |
+| text-ui-lg | +2 | **16** | Markdown h2 / 二级标题 |
+| text-ui-base | — | **14** | 正文、按钮、区块标题 |
+| text-ui-caption | −1 | **13** | 紧凑说明 |
+| text-ui-sm | −2 | **12** | 次要说明、tooltip、行内代码 |
+| text-ui-xs | −4 | **10** | 徽章、计数器、极弱元数据 |
+| text-ui-2xs | −5 | 9 | **仅**工作流图轴面刻度 |
+| settings-title | +10 / +16 | 24 / 30 | 设置页大标题 |
 
-设计要点：
+字重：ZCode 用 `font-normal 400` / `font-medium 500` / `font-semibold 600`。
+**本项目只有 400 / 700 两档**（微软雅黑无 500 字面，见 `docs/ui-contract.md` §7）：
+ZCode 的 500（卡片标题、徽章）映射为 **700**，其余 400。
 
-0. **控件高度按 ZCode 实测（38 / 48）**：早期版本用了 32 / 44，现场反馈"输入框和
-   选择框太矮"。ZCode 的设置页截图（2361×1460，1.68x）里输入框 64px、下拉面板项
-   约 64px，折算逻辑高 38；颜色与圆角不变，只是高度与字号抬了一档。
-   字段标签一律**在框外上方**独立一行（不是 Material 的浮动标签），中文标签不会
-   再压到 1px 描边上。
-0b. **聚焦/展开态换底色**（ZCode `--color-input-focused` = `--color-neutral-50` = #fafafa）：
-   输入框聚焦、下拉框展开时底色由纯白转 #fafafa、描边转 `border-hover`。
-   这是 ZCode 表单"一眼看出被激活"的主要反馈，Material 的 `InputDecoration`
-   没有这个状态位（`filled` 的 fillColor 是常量），所以由 `HbTextField` /
-   `HbDropdown` 各自监听焦点与展开态切换 `fillColor`。
-   下拉箭头是 1px 折线自绘（Material `expand_more` 是实心字形、笔画偏粗）；
-   菜单项高亮整行铺满、不自带圆角（面板本身已有 1px 描边 + radius 6）。
+字体栈：
+- sans：系统默认（Windows 落到 Segoe UI Variable / 微软雅黑）
+- mono：`ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace`
+  （Windows 的 Consolas 没有中文字形，必须显式补 CJK 族，否则中文落到宋体）
 
-1. **下拉框复用输入框的装饰层**（Flutter `InputDecorator`），两者不存在"各写一份"的可能；
-   展开面板走主题的 `menuTheme` / `menuButtonTheme`，所以"白底、细描边、无阴影、项高一致"只写一次。
-2. **触摸平台整体放大一档**，不只是字号：高度、内边距、按钮、下拉项一起改，
-   否则会出现"字大了但点击区还是 32"这种半吊子适配。
-3. 页面里不再出现 `InputDecoration(...)` 字面量——统一用 `HbTextField` / `HbDropdown`。
+## 3. 形状与间距
+
+| 令牌 | 值 | 用途 |
+|---|---|---|
+| rounded-sm | 4 | 小徽标、checkbox、kbd |
+| rounded-md | 6 | 默认按钮/输入框、下拉项 |
+| rounded-lg | 8 | 大号控件、下拉面板、tooltip、标签页槽 |
+| rounded-xl | 12 | 卡片、对话框 |
+| rounded-2xl | 16 | toast |
+| rounded-full | 9999 | 徽章、switch、滚动条 |
+| spacing | 4px 基准 | 4/8/12/16/24/32 |
+
+## 4. 控件规格（源码类名 → 逻辑像素）
+
+### 4.1 输入框 `input.tsx`
+
+基础态：`border border-input-border bg-input text-foreground transition-colors outline-none
+placeholder:text-foreground-subtlest hover:border-input-border-hover
+focus-visible:border-input-border-focused focus-visible:bg-input-focused focus-visible:ring-0
+disabled:opacity-50 aria-invalid:border-destructive`
+
+| size | 高 | 圆角 | 内边距 | 字号 |
+|---|---|---|---|---|
+| xs | 20 (h-5) | 4 | 8 / 2 | 14 |
+| sm | 24 (h-6) | 6 | 8 / 2 | 14 |
+| default | **28 (h-7)** | 6 | 8 / 2 | 14 |
+| **lg**（设置类界面主流，`settings/` 用了 98 次） | **32 (h-8)** | **8** | **12 / 6** | **14** |
+
+- 聚焦：只换描边（`border-hover`），底色 `input-focused` 在 Zai Light 里**等于** `input`，即**不变色**
+- 悬停：描边 `border-hover`
+- 禁用：整体 `opacity-50`，不是换色
+- 非法：描边 `destructive` + 2px `destructive/20` 环
+
+### 4.2 下拉框 `select.tsx`（variant=input，size=lg）
+
+- 触发器：`h-8 rounded-lg border bg-input pl-3 pr-2 gap-1.5 text-ui-base/relaxed`；
+  悬停 `border-input-border-hover`；展开**不换底色**（input 变体没有 `aria-expanded` 底色规则）
+- 箭头：`ChevronDownIcon size-4`（16px），`text-foreground-subtle`
+- 面板：`rounded-lg border border-popover-border bg-menu p-1 shadow-md duration-100`
+  + 打开动画 `fade-in-0 zoom-in-95`（100ms）
+- 选项：`min-h-7 rounded-md px-2 py-1 text-ui-base/relaxed`；高亮 `bg-menu-hover`（#f0f0f0）；
+  禁用 `text-foreground-subtlest`；选中勾 `CheckIcon size-4 text-foreground-subtle` 右对齐
+- 选项之间 `gap-0.5`（2px）；面板与视口 `p-1`（4px）
+
+> **修正**：v1.5.2 把高亮做成"左右内缩 6px 的圆角块"，源码里选项本身是 `rounded-md` + `px-2`，
+> 内缩来自面板 `p-1`，不是额外 inset；v1.5.3 又把选中项做成白底——源码里选中项与普通项同底，
+> 只有右侧勾，`bg-menu-hover` 只用于悬停/高亮。当前实现已接近，内缩参数保留等价效果。
+
+### 4.3 按钮 `button.tsx`
+
+基础：`rounded-md border border-transparent text-ui-base/relaxed transition-colors
+disabled:pointer-events-none disabled:opacity-50`
+
+| size | 高 | 圆角 | 横向内边距 |
+|---|---|---|---|
+| xs | 20 | 4 | 8 |
+| sm | 24 | 6 | 8 |
+| default | 28 | 6 | 8 |
+| **lg** | **32** | **8** | **10** |
+
+变体（浅色）：
+- `default`（主）：`bg-primary(#000) text-white`，悬停 `bg-primary/80`（黑 80% → 视觉 `#333`）
+- `outline`：透明 + `border-border`，悬停 `border-hover` + `bg-input/50`
+- `secondary`：`bg-secondary(#e6e6e6)`，悬停 80%
+- `ghost`：透明，悬停 `bg-hover`
+- `destructive`：`bg-destructive`，悬停 90%
+
+### 4.4 开关 `switch.tsx`
+
+`h-[18px] w-[32px] rounded-full p-px transition-all`；开 `bg-primary`、关 `bg-primary/30`；
+滑块 `size-4`（16）圆，`bg-primary-foreground`，选中 `translate-x-[calc(100%-2px)]`；
+禁用 `opacity-50`；聚焦 2px 环 `input-border-focused/30`。
+
+### 4.5 复选 `checkbox.tsx`
+
+`size-4`（16）`rounded-sm`（4）`border border-input-border bg-input transition-colors`；
+选中 `bg-primary border-primary`，勾为白；禁用 `opacity-50`。
+
+### 4.6 徽章 `badge.tsx`
+
+**胶囊**：`h-5 rounded-full px-2 py-0.5 text-ui-xs(10px) font-medium`，
+`gap-1`、`border border-transparent`；变体 `default`（黑底白字）/`secondary`（#e6e6e6）/`destructive`（10% 红底红字）/`outline`（描边）。
+**没有圆点**。
+
+### 4.7 卡片 `card.tsx`
+
+`rounded-xl(12) border border-card-border bg-card py-4 gap-4 text-ui-base/relaxed`；
+标题 `text-ui-base font-medium`；描述 `text-ui-base/relaxed text-foreground-subtle`；内边距 `px-4`。
+
+### 4.8 Tooltip / Toast / Dialog
+
+- **Tooltip**：`rounded-lg border border-border bg-tooltip(#f0f0f0) px-3 py-1.5 text-ui-sm(12) text-tooltip-foreground(#0d0d0d)`，最大宽 320，动画 fade+zoom-95
+- **Toast**：`rounded-2xl(16) border bg-toast/60(#fff 60%) shadow-lg backdrop-blur-xl`，
+  文案 `text-ui-base font-medium`，进出 200ms `cubic-bezier(0.77,0,0.175,1)`
+- **Dialog**：`rounded-xl` + 1px 描边 + `shadow-lg`，遮罩为半透明黑；关闭按钮 32×32 悬停 `bg-surface-hover`
+
+### 4.9 滚动条
+
+宽 8px（内边距 2px → 实际 thumb 约 4px），`rounded-full`，thumb 默认 `border`，
+悬停 `foreground 30%`、拖动 `foreground 45%`；不滚动时淡出。
+
+## 5. 与旧版（v1.5.3 及以前）的差异清单
+
+| 项 | 旧版 | 源码事实 | 影响 |
+|---|---|---|---|
+| 前景色 | `#0d0d0d` | `#262626`（neutral-800） | 全局正文颜色变柔和 |
+| 输入框聚焦底色 | `#fafafa` | `#ffffff`（zai-light 覆盖为 input 本身） | 聚焦只加深描边 |
+| 聚焦描边 | 曾用 brand 蓝 | `border-hover`（#0d0d0d26） | 不出现蓝框 |
+| 控件高度（桌面） | 38 | **32**（`size=lg`，settings 主流） | 更紧凑、与 ZCode 一致 |
+| 控件圆角 | 6 | **8**（lg 档统一 rounded-lg） | 与输入/按钮/下拉一致 |
+| 输入框字号 | 14 | 14 ✓ | — |
+| 下拉项高 | 38 | **28**（min-h-7） | 面板更紧凑 |
+| 下拉面板圆角 | 6 | **8** | — |
+| 下拉项内缩 | 额外 inset 6 | 面板 p-1(4) + 项自身 px-2 | 视觉等效 |
+| 徽章 | 圆角矩形 + 圆点 | **胶囊、无圆点** | 形状与信息密度变化 |
+| Toast | 黑底白字 | **白底 60% + 毛玻璃 + 16 圆角** | 浮层更轻 |
+| Tooltip | 深色 | **浅灰 #f0f0f0 深字** | 反转 |
+| 卡片圆角 / 内边距 | 8 / 12 | **12 / 16** | 更松弛 |
+| 卡片标题字重 | 700 | 500（本项目映射 700） | 见 §2 说明 |
+| 分段槽底色 | surface(3%) | `bg-muted` = **#f0f0f0** | 更明显 |
+| 滚动条 | 6px 圆角 | **8px 轨道 / 4px thumb** | 更细 |
+
+## 6. 实施约束
+
+- 令牌仍以 `ui-contract/tokens.json` 为唯一来源，`scripts/gen-ui-tokens.py` 生成
+  Flutter `tokens.g.dart` 与 ArkTS `Theme.ets`；页面与组件不得写字面量。
+- 布局（侧栏宽度、页面结构、信息排布）**不在本次复刻范围**。
+- 触摸平台（Android / HarmonyOS）没有对应的 ZCode 规范：沿用桌面规格 + 触摸目标放大
+  （高度 48、字号 15），只在 `control.*Mobile` / `select.*Mobile` 里体现。
+
+## 7. 颜色写法约定（踩过的坑，务必遵守）
+
+ZCode 的样式表用 **CSS 8 位写法 `#RRGGBBAA`**（如 `--color-border:#0d0d0d1a` = 黑 10%），
+而 Dart 的 `Color(0xAARRGGBB)` 与 ArkUI 的 `#AARRGGBB` 都是 **alpha 在前**。
+
+v1.5.0–v1.5.3 的生成器直接把 CSS 串塞进 Dart，导致 `#26262699`（黑 60%）被读成
+"alpha 0x26、颜色 #2626 99"——15% 透明度的深蓝；`#0d0d0d1a` 的描边变成 alpha 0x0D。
+症状是整页文字发灰、描边几乎看不见（v1.5.4 首张实机截图才暴露）。
+
+现在约定：**`ui-contract/tokens.json` 里所有颜色一律 `#RRGGBB` 或 `#RRGGBBAA`（CSS 约定）**，
+由 `scripts/gen-ui-tokens.py` 的 `css_to_argb()` 统一转换成两端的 alpha 前置格式。
+新增/修改颜色时照此写，不要手写 `#AARRGGBB`。

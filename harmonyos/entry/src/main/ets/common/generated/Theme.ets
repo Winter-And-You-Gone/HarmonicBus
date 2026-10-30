@@ -5,45 +5,64 @@
 /** Colors: colours. */
 export class Colors {
   static readonly background: string = '#FFF8F8F8';
+  static readonly backgroundAlt: string = '#B3FAFAFA';
   static readonly sidebar: string = '#FFF0F0F0';
   static readonly header: string = '#FFFFFFFF';
   static readonly panel: string = '#FFFFFFFF';
   static readonly card: string = '#FFFFFFFF';
   static readonly input: string = '#FFFFFFFF';
-  static readonly inputFocused: string = '#FFFAFAFA';
-  static readonly surface: string = '#0D0D0D08';
-  static readonly border: string = '#0D0D0D1A';
-  static readonly borderHover: string = '#0D0D0D26';
-  static readonly foreground: string = '#FF0D0D0D';
-  static readonly textSecondary: string = '#FF5C5C5C';
-  static readonly textTertiary: string = '#FF8A8A8A';
+  static readonly inputFocused: string = '#FFFFFFFF';
+  static readonly popover: string = '#FFFFFFFF';
+  static readonly popoverHeader: string = '#FFF8F8F8';
+  static readonly menu: string = '#FFFFFFFF';
+  static readonly menuHover: string = '#FFF0F0F0';
+  static readonly toast: string = '#FFFFFFFF';
+  static readonly surface: string = '#080D0D0D';
+  static readonly surfaceHover: string = '#0D0D0D0D';
   static readonly hover: string = '#0D0D0D0D';
   static readonly selected: string = '#0D0D0D0D';
+  static readonly muted: string = '#FFF0F0F0';
+  static readonly border: string = '#1A0D0D0D';
+  static readonly borderHover: string = '#260D0D0D';
+  static readonly inputBorderFocused: string = '#260D0D0D';
+  static readonly foreground: string = '#FF262626';
+  static readonly foregroundSubtle: string = '#99262626';
+  static readonly foregroundSubtlest: string = '#66262626';
+  static readonly foregroundInverse: string = '#FFFFFFFF';
+  static readonly tooltip: string = '#FFF0F0F0';
+  static readonly tooltipForeground: string = '#FF0D0D0D';
+  static readonly tag: string = '#FFE6E6E6';
   static readonly accent: string = '#FFEBF4FF';
-  static readonly brand: string = '#FF0B7FFF';
-  static readonly selection: string = '#330B7FFF';
+  static readonly brand: string = '#FF000000';
   static readonly brandButton: string = '#FF000000';
-  static readonly foregroundHover: string = '#FF262626';
-  static readonly onBrand: string = '#FFFFFFFF';
+  static readonly primary: string = '#FF000000';
+  static readonly primaryForeground: string = '#FFFFFFFF';
+  static readonly primaryHover: string = '#FF333333';
+  static readonly secondary: string = '#FFE6E6E6';
+  static readonly info: string = '#FF0B7FFF';
+  static readonly link: string = '#FF0B7FFF';
+  static readonly selection: string = '#380B7FFF';
   static readonly destructive: string = '#FFE03131';
-  static readonly scrollbar: string = '#0D0D0D33';
+  static readonly success: string = '#FF1E8A3E';
+  static readonly warning: string = '#FFE07B00';
+  static readonly scrollbar: string = '#1A0D0D0D';
+  static readonly scrollbarHover: string = '#4D262626';
+  static readonly scrollbarActive: string = '#73262626';
   static readonly track: string = '#0D0D0D0D';
   static readonly grid: string = '#0D0D0D0D';
-  static readonly disabledFill: string = '#0D0D0D14';
-  static readonly disabledText: string = '#0D0D0D40';
-  static readonly okBg: string = '#FFE9F7EE';
+  static readonly disabledFill: string = '#140D0D0D';
+  static readonly disabledText: string = '#66262626';
+  static readonly okBg: string = '#FFEAF7EE';
   static readonly ok: string = '#FF1E8A3E';
-  static readonly warnBg: string = '#FFFFF4E5';
+  static readonly warnBg: string = '#FFFBF0E0';
   static readonly warn: string = '#FFE07B00';
-  static readonly badBg: string = '#FFFDECEC';
+  static readonly badBg: string = '#FFFCEAEA';
   static readonly bad: string = '#FFE03131';
   static readonly infoBg: string = '#FFEBF4FF';
-  static readonly info: string = '#FF0B7FFF';
   static readonly neutralBg: string = '#FFF0F0F0';
   static readonly neutral: string = '#FF5C5C5C';
   static readonly chartRtt: string = '#FF0B7FFF';
-  static readonly chartBuffer: string = '#FF7B5CE5';
-  static readonly menuHover: string = '#FFF0F0F0';
+  static readonly chartSecond: string = '#FF9E77ED';
 }
 
 /** DarkColors: colours (dark theme, unused today). */
@@ -54,19 +73,27 @@ export class DarkColors {
   static readonly panel: string = '#FF202020';
   static readonly card: string = '#FF2B2B2B';
   static readonly input: string = '#FF2B2B2B';
-  static readonly inputFocused: string = '#FF232323';
-  static readonly surface: string = '#FFFFFF08';
-  static readonly border: string = '#FFFFFF1A';
-  static readonly borderHover: string = '#FFFFFF26';
-  static readonly foreground: string = '#FFF8F8F8';
-  static readonly textSecondary: string = '#FFB4B4B4';
-  static readonly textTertiary: string = '#FF8A8A8A';
-  static readonly hover: string = '#FFFFFF0D';
-  static readonly selected: string = '#FFFFFF0D';
+  static readonly inputFocused: string = '#FF0A0A0A';
+  static readonly menu: string = '#FF0A0A0A';
+  static readonly menuHover: string = '#FF171717';
+  static readonly toast: string = '#FF171717';
+  static readonly surface: string = '#0DFFFFFF';
+  static readonly surfaceHover: string = '#1AFFFFFF';
+  static readonly muted: string = '#FF171717';
+  static readonly border: string = '#1AFFFFFF';
+  static readonly borderHover: string = '#26FFFFFF';
+  static readonly foreground: string = '#FFE5E5E5';
+  static readonly foregroundSubtle: string = '#99E5E5E5';
+  static readonly foregroundSubtlest: string = '#4DE5E5E5';
+  static readonly tooltip: string = '#FF171717';
+  static readonly tooltipForeground: string = '#FFF8F8F8';
   static readonly accent: string = '#FF001D3D';
-  static readonly brand: string = '#FF4099FF';
-  static readonly destructive: string = '#FFE03131';
-  static readonly menuHover: string = '#FF2E2E2E';
+  static readonly brand: string = '#FFFFFFFF';
+  static readonly primary: string = '#FFF8F8F8';
+  static readonly secondary: string = '#FF404040';
+  static readonly destructive: string = '#FFFF5C5C';
+  static readonly success: string = '#FF46BF72';
+  static readonly warning: string = '#FFFF8A30';
 }
 
 /** Dimens: spacing and radii. */
@@ -82,6 +109,8 @@ export class Dimens {
   static readonly radiusMd: number = 6;
   static readonly radiusLg: number = 8;
   static readonly radiusXl: number = 12;
+  static readonly radius2xl: number = 16;
+  static readonly radiusFull: number = 9999;
 }
 
 /** ControlSpec: control sizes. */
@@ -90,65 +119,116 @@ export class ControlSpec {
   static readonly sidebarWidth: number = 220;
   static readonly sidebarCollapsedWidth: number = 72;
   static readonly bottomNavHeight: number = 56;
-  static readonly buttonHeight: number = 34;
-  static readonly buttonHeightMobile: number = 46;
-  static readonly buttonPadX: number = 12;
-  static readonly fieldHeight: number = 38;
+  static readonly radius: number = 8;
+  static readonly buttonHeight: number = 32;
+  static readonly buttonHeightMobile: number = 48;
+  static readonly buttonPadX: number = 10;
+  static readonly buttonPadXMobile: number = 12;
+  static readonly fieldHeight: number = 32;
   static readonly fieldHeightMobile: number = 48;
-  static readonly fieldPadX: number = 10;
+  static readonly fieldPadX: number = 12;
   static readonly fieldPadXMobile: number = 12;
-  static readonly fieldPadY: number = 9;
+  static readonly fieldPadY: number = 6;
   static readonly fieldPadYMobile: number = 12;
   static readonly fieldFont: number = 14;
   static readonly fieldFontMobile: number = 15;
-  static readonly fieldLabelFont: number = 12;
+  static readonly fieldLabelFont: number = 13;
   static readonly fieldLabelFontMobile: number = 13;
   static readonly fieldHintFont: number = 14;
   static readonly fieldHintFontMobile: number = 15;
   static readonly iconSize: number = 16;
-  static readonly tapTargetMin: number = 44;
+  static readonly iconSizeCompact: number = 14;
+  static readonly tapTargetMin: number = 48;
 }
 
 /** SelectSpec: dropdown / select. */
 export class SelectSpec {
   static readonly menuPadY: number = 4;
+  static readonly menuPadX: number = 4;
   static readonly menuMaxHeight: number = 280;
-  static readonly menuRadius: number = 6;
-  static readonly itemHeight: number = 38;
-  static readonly itemHeightMobile: number = 48;
-  static readonly itemPadX: number = 14;
+  static readonly menuRadius: number = 8;
+  static readonly menuShadowBlur: number = 12;
+  static readonly menuShadowAlpha: number = 0.08;
+  static readonly viewportGap: number = 2;
+  static readonly itemHeight: number = 28;
+  static readonly itemHeightMobile: number = 44;
+  static readonly itemPadX: number = 8;
+  static readonly itemPadY: number = 4;
+  static readonly itemRadius: number = 6;
   static readonly itemFont: number = 14;
   static readonly itemFontMobile: number = 15;
   static readonly chevronSize: number = 16;
+  static readonly checkSize: number = 16;
   static readonly gap: number = 6;
-  static readonly itemRadius: number = 6;
-  static readonly itemInsetX: number = 6;
 }
 
-/** BadgeSpec: status badge. */
+/** BadgeSpec: status badge (pill). */
 export class BadgeSpec {
-  static readonly padX: number = 6;
+  static readonly height: number = 20;
+  static readonly padX: number = 8;
   static readonly padY: number = 2;
-  static readonly dotSize: number = 5;
-  static readonly dotGap: number = 4;
-  static readonly font: number = 11;
-  static readonly borderAlpha: number = 0.16;
+  static readonly font: number = 10;
+  static readonly gap: number = 4;
+  static readonly borderAlpha: number = 0.0;
 }
 
 /** NoticeSpec: inline notice strip. */
 export class NoticeSpec {
   static readonly padX: number = 8;
   static readonly padY: number = 8;
-  static readonly radius: number = 6;
+  static readonly radius: number = 8;
   static readonly iconSize: number = 16;
   static readonly iconGap: number = 6;
 }
 
 /** CardSpec: card surface. */
 export class CardSpec {
-  static readonly pad: number = 12;
-  static readonly radius: number = 8;
+  static readonly pad: number = 16;
+  static readonly padCompact: number = 12;
+  static readonly radius: number = 12;
   static readonly borderWidth: number = 1;
+  static readonly titleFont: number = 14;
+}
+
+/** TabsSpec: tabs / segmented control. */
+export class TabsSpec {
+  static readonly height: number = 32;
+  static readonly radius: number = 8;
+  static readonly pad: number = 3;
+  static readonly itemRadius: number = 6;
+}
+
+/** SwitchSpec: switch. */
+export class SwitchSpec {
+  static readonly width: number = 32;
+  static readonly height: number = 18;
+  static readonly thumbSize: number = 16;
+  static readonly trackOffAlpha: number = 0.3;
+  static readonly disabledOpacity: number = 0.5;
+}
+
+/** CheckboxSpec: checkbox. */
+export class CheckboxSpec {
+  static readonly size: number = 16;
+  static readonly radius: number = 4;
+}
+
+/** TooltipSpec: tooltip. */
+export class TooltipSpec {
+  static readonly radius: number = 8;
+  static readonly padX: number = 12;
+  static readonly padY: number = 6;
+  static readonly font: number = 12;
+  static readonly maxWidth: number = 320;
+}
+
+/** ToastSpec: toast. */
+export class ToastSpec {
+  static readonly radius: number = 16;
+  static readonly backgroundAlpha: number = 0.6;
+  static readonly shadowBlur: number = 24;
+  static readonly shadowAlpha: number = 0.12;
+  static readonly durationMs: number = 200;
 }
 
 /** NavSpec: navigation. */
@@ -157,7 +237,7 @@ export class NavSpec {
   static readonly itemHeightMobile: number = 56;
   static readonly iconSize: number = 18;
   static readonly iconSizeMobile: number = 22;
-  static readonly labelFont: number = 13;
+  static readonly labelFont: number = 14;
   static readonly labelFontMobile: number = 11;
   static readonly padX: number = 10;
   static readonly radius: number = 6;
@@ -165,28 +245,30 @@ export class NavSpec {
 
 /** TextSize: type scale. */
 export class TextSize {
-  static readonly displayLarge: number = 28;
-  static readonly displayMedium: number = 24;
-  static readonly displaySmall: number = 20;
+  static readonly displayLarge: number = 24;
+  static readonly displayMedium: number = 20;
+  static readonly displaySmall: number = 18;
   static readonly headlineLarge: number = 18;
-  static readonly headlineMedium: number = 17;
+  static readonly headlineMedium: number = 16;
   static readonly headlineSmall: number = 16;
   static readonly titleLarge: number = 16;
-  static readonly titleMedium: number = 15;
+  static readonly titleMedium: number = 14;
   static readonly titleSmall: number = 14;
   static readonly labelLarge: number = 14;
-  static readonly labelMedium: number = 12;
-  static readonly labelSmall: number = 11;
+  static readonly labelMedium: number = 13;
+  static readonly labelSmall: number = 12;
   static readonly bodyLarge: number = 14;
-  static readonly bodyMedium: number = 13;
+  static readonly bodyMedium: number = 14;
   static readonly bodySmall: number = 12;
+  static readonly caption: number = 13;
+  static readonly micro: number = 10;
 }
 
 /** MeterSpec: level meter. */
 export class MeterSpec {
   static readonly minDb: number = -60;
   static readonly maxDb: number = 0;
-  static readonly height: number = 10;
+  static readonly height: number = 8;
   static readonly attack: number = 0.55;
   static readonly release: number = 0.18;
   static readonly peakHoldTicks: number = 20;

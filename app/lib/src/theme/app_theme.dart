@@ -140,8 +140,9 @@ class AppTheme {
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
         ),
       ),
-      // 输入框：桌面 32 高，触摸平台 44 高（触摸目标）+ 字号放大一档。
-      // 安卓端"输入框太小"的根因就是这里只有一套桌面尺寸。
+      // 输入框：取 ZCode `input size=lg`（settings 类界面主流）——高 32、radius 8、
+      // 内边距 12/6、字号 14；触摸平台整体放大到 48/15。聚焦只加深描边，
+      // 底色 `input-focused` 在 Zai Light 里等于 `input`（源码事实：不变色）。
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
         filled: true,
@@ -221,59 +222,85 @@ class AppTheme {
         padding: EdgeInsets.symmetric(horizontal: 8),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? AppColor.onBrand
-              : AppColor.textTertiary,
-        ),
+        // ZCode switch：32×18 胶囊，开=primary、关=primary@30%，滑块 primary-foreground。
+        thumbColor: const WidgetStatePropertyAll(AppColor.onBrand),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? AppColor.foreground
-              : AppColor.surface,
+              ? AppColor.primary
+              : AppColor.primary.withValues(alpha: 0.3),
         ),
-        trackOutlineColor: const WidgetStatePropertyAll(AppColor.border),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        // ZCode checkbox：16×16、radius 4、选中黑底白勾。
+        side: const BorderSide(color: AppColor.border),
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? AppColor.primary
+              : Colors.transparent,
+        ),
+        checkColor: const WidgetStatePropertyAll(AppColor.onBrand),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(TokCheckbox.radius),
+        ),
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
       ),
       scrollbarTheme: ScrollbarThemeData(
-        thickness: const WidgetStatePropertyAll(6),
-        radius: const Radius.circular(3),
+        // ZCode 滚动条：8px 轨道 / 约 4px 圆角 thumb，悬停加深、拖动再深。
+        thickness: const WidgetStatePropertyAll(8),
+        radius: const Radius.circular(4),
         thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.hovered)
-              ? AppColor.borderHover
+          (states) => states.contains(WidgetState.dragged)
+              ? AppColor.scrollbarActive
+              : states.contains(WidgetState.hovered)
+              ? AppColor.scrollbarHover
               : AppColor.scrollbar,
         ),
+        crossAxisMargin: 2,
       ),
+      // ZCode tooltip：浅灰底（#f0f0f0）+ 深字 + radius 8 + px-3 py-1.5 + 12px。
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: AppColor.foreground,
-          borderRadius: BorderRadius.circular(Dimens.radiusSm),
+          color: AppColor.tooltip,
+          borderRadius: BorderRadius.circular(TokTooltip.radius),
+          border: Border.all(color: AppColor.border),
         ),
         textStyle: const TextStyle(
-          fontSize: 11,
-          color: AppColor.onBrand,
+          fontSize: TokTooltip.font,
+          color: AppColor.tooltipForeground,
           fontFamily: fontFamily,
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        padding: const EdgeInsets.symmetric(
+          horizontal: TokTooltip.padX,
+          vertical: TokTooltip.padY,
+        ),
         waitDuration: const Duration(milliseconds: 500),
       ),
+      // ZCode toast：白底（60% + 毛玻璃）+ 1px 描边 + radius 16 + 阴影。
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: AppColor.foreground,
+        backgroundColor: AppColor.toast.withValues(
+          alpha: TokToast.backgroundAlpha,
+        ),
         contentTextStyle: const TextStyle(
-          fontSize: 13,
-          color: AppColor.onBrand,
+          fontSize: 14,
+          fontWeight: weightRegular,
+          color: AppColor.foreground,
           fontFamily: fontFamily,
         ),
         behavior: SnackBarBehavior.floating,
-        elevation: 0,
+        elevation: 6,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          borderRadius: BorderRadius.circular(TokToast.radius),
+          side: const BorderSide(color: AppColor.border),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: AppColor.panel,
         surfaceTintColor: Colors.transparent,
-        elevation: 0,
+        elevation: 8,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Dimens.radiusLg),
+          borderRadius: BorderRadius.circular(Dimens.radiusXl),
           side: const BorderSide(color: AppColor.border),
         ),
         titleTextStyle: text.titleMedium,
@@ -322,7 +349,7 @@ class AppTheme {
   }
 
   static OutlineInputBorder _inputBorder(Color color) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(Dimens.radiusMd),
+    borderRadius: BorderRadius.circular(TokControl.radius),
     borderSide: BorderSide(color: color, width: 1),
     gapPadding: 0,
   );
@@ -337,13 +364,13 @@ class AppTheme {
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        borderRadius: BorderRadius.circular(TokControl.radius),
       ),
     ),
     elevation: const WidgetStatePropertyAll(0),
     textStyle: WidgetStatePropertyAll(
       TextStyle(
-        fontSize: touch ? TokControl.fieldFontMobile : 14,
+        fontSize: touch ? TokControl.fieldFontMobile : TokControl.fieldFont,
         fontWeight: weightRegular,
         height: 1.2,
       ),
@@ -376,21 +403,28 @@ class AppTheme {
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        borderRadius: BorderRadius.circular(TokControl.radius),
       ),
     ),
     elevation: const WidgetStatePropertyAll(0),
     textStyle: WidgetStatePropertyAll(
       TextStyle(
-        fontSize: touch ? TokControl.fieldFontMobile : 14,
+        fontSize: touch ? TokControl.fieldFontMobile : TokControl.fieldFont,
         fontWeight: weightRegular,
         height: 1.2,
       ),
     ),
-    side: const WidgetStatePropertyAll(BorderSide(color: AppColor.border)),
+    // ZCode outline：悬停时描边加深 + 底色 input/50。
+    side: WidgetStateProperty.resolveWith(
+      (states) => BorderSide(
+        color: states.contains(WidgetState.hovered)
+            ? AppColor.borderHover
+            : AppColor.border,
+      ),
+    ),
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.hovered)
-          ? AppColor.hover
+          ? AppColor.input.withValues(alpha: 0.5)
           : Colors.transparent,
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
@@ -406,11 +440,15 @@ class AppTheme {
     ),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        borderRadius: BorderRadius.circular(TokControl.radius),
       ),
     ),
     textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 13, fontWeight: weightRegular, height: 1.2),
+      TextStyle(
+        fontSize: TokControl.fieldFont,
+        fontWeight: weightRegular,
+        height: 1.2,
+      ),
     ),
     foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
     overlayColor: const WidgetStatePropertyAll(AppColor.hover),
@@ -418,8 +456,8 @@ class AppTheme {
   );
 
   static ButtonStyle _iconButtonStyle() => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(32, 32)),
-    maximumSize: const WidgetStatePropertyAll(Size(32, 32)),
+    minimumSize: const WidgetStatePropertyAll(Size(28, 28)),
+    maximumSize: const WidgetStatePropertyAll(Size(28, 28)),
     padding: const WidgetStatePropertyAll(EdgeInsets.zero),
     shape: WidgetStatePropertyAll(
       RoundedRectangleBorder(
@@ -479,7 +517,7 @@ class AppTheme {
         style: ButtonStyle(
           minimumSize: const WidgetStatePropertyAll(Size(0, 26)),
           padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 3),
+            EdgeInsets.symmetric(horizontal: TokTabs.pad),
           ),
           elevation: const WidgetStatePropertyAll(0),
           visualDensity: VisualDensity.compact,
@@ -651,20 +689,40 @@ class AppColor {
 
   // —— 文字 ——
   static const foreground = TokColor.foreground;
-  static const textSecondary = TokColor.textSecondary;
-  static const textTertiary = TokColor.textTertiary;
+
+  /// 次文字（ZCode `foreground-subtle` = 前景 60%）。
+  static const textSecondary = TokColor.foregroundSubtle;
+
+  /// 弱文字 / placeholder（ZCode `foreground-subtlest` = 前景 40%）。
+  static const textTertiary = TokColor.foregroundSubtlest;
 
   // —— 交互 ——
   static const hover = TokColor.hover;
+  static const surfaceHover = TokColor.surfaceHover;
   static const selected = TokColor.selected;
   static const accent = TokColor.accent;
   static const brand = TokColor.brand;
   static const selection = TokColor.selection;
   static const brandButton = TokColor.brandButton;
-  static const foregroundHover = TokColor.foregroundHover;
-  static const onBrand = TokColor.onBrand;
+
+  /// 主按钮悬停：ZCode `bg-primary/80`（黑 80% 叠白 = #333）。
+  static const foregroundHover = TokColor.primaryHover;
+  static const onBrand = TokColor.primaryForeground;
+  static const secondary = TokColor.secondary;
+  static const primary = TokColor.primary;
+  static const toast = TokColor.toast;
+  static const popover = TokColor.popover;
+  static const popoverHeader = TokColor.popoverHeader;
   static const destructive = TokColor.destructive;
+  static const success = TokColor.success;
+  static const warning = TokColor.warning;
+  static const link = TokColor.link;
+  static const muted = TokColor.muted;
+  static const tooltip = TokColor.tooltip;
+  static const tooltipForeground = TokColor.tooltipForeground;
   static const scrollbar = TokColor.scrollbar;
+  static const scrollbarHover = TokColor.scrollbarHover;
+  static const scrollbarActive = TokColor.scrollbarActive;
 
   /// 轨道 / 网格线：黑 5%（比 [border] 再淡一档）。
   static const track = TokColor.track;
@@ -688,7 +746,7 @@ class AppColor {
 
   // —— 图表 ——
   static const chartRtt = TokColor.chartRtt;
-  static const chartBuffer = TokColor.chartBuffer;
+  static const chartBuffer = TokColor.chartSecond;
 }
 
 /// 深色主题令牌（ZCode `theme-zai-dark`，本期不启用，仅供后续切换）。
@@ -705,10 +763,10 @@ class AppColorDark {
   static const border = TokColorDark.border;
   static const borderHover = TokColorDark.borderHover;
   static const foreground = TokColorDark.foreground;
-  static const textSecondary = TokColorDark.textSecondary;
-  static const textTertiary = TokColorDark.textTertiary;
-  static const hover = TokColorDark.hover;
-  static const selected = TokColorDark.selected;
+  static const textSecondary = TokColorDark.foregroundSubtle;
+  static const textTertiary = TokColorDark.foregroundSubtlest;
+  static const hover = TokColorDark.surfaceHover;
+  static const selected = TokColorDark.surfaceHover;
   static const accent = TokColorDark.accent;
   static const brand = TokColorDark.brand;
   static const destructive = TokColorDark.destructive;
@@ -750,6 +808,8 @@ class Dimens {
   static const double radiusMd = TokDimens.radiusMd;
   static const double radiusLg = TokDimens.radiusLg;
   static const double radiusXl = TokDimens.radiusXl;
+  static const double radius2xl = TokDimens.radius2xl;
+  static const double radiusFull = TokDimens.radiusFull;
 
   /// 桌面控件标准高度：按钮、输入框、导航项、标题栏按钮的基底。
   /// 触摸平台的控件高度由 [HbMetrics] 提供（44），不要用这个常量铺到手机上。

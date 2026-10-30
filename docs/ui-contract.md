@@ -58,7 +58,7 @@ python scripts/export-ui-contract.py && python scripts/gen-ui-tokens.py --check
 
 `scripts/build-ohos.ps1` 已内置这一步；Flutter 侧另有一组令牌回归断言
 （`app/test/style_tokens_test.dart`）：抽查生成值与 JSON 一致、`AppColor`/`Dimens`
-是令牌别名、以及"桌面 32 / 触摸 44"的控件高度档位。谁绕过令牌写死尺寸，
+是令牌别名、以及"桌面 32 / 触摸 48"的控件高度档位。谁绕过令牌写死尺寸，
 这些断言会先挂。
 
 全部门禁可用一条命令跑完（Rust fmt/clippy/test + 契约导出与生成校验 +
@@ -88,9 +88,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gate.ps1
 
 | 项 | 桌面（Windows） | 触摸（Android / HarmonyOS） |
 |---|---|---|
-| 输入框 / 按钮高度 | 32 | **44**（Android 最小触摸目标） |
-| 输入框字号 | 13 | 15 |
-| 下拉框项高 | 32 | 44 |
+| 输入框 / 按钮高度 | 32 | **48**（Android 触摸目标） |
+| 输入框字号 | 14 | 15 |
+| 下拉框项高 | 28 | 44 |
 | 底部导航 | — | 56 + 安全区 |
 
 Flutter 侧判据是 `ThemeData.platform`（不看窗口宽度：桌面窄窗仍是鼠标，
@@ -103,9 +103,10 @@ Flutter 侧判据是 `ThemeData.platform`（不看窗口宽度：桌面窄窗仍
 （`HbDropdown` / `AudioDeviceDropdown`）。它复刻 ZCode 的 select：
 
 - **闭合态**直接用 `InputDecorator` + 主题的 `InputDecorationTheme`，所以和
-  文本输入框**同高、同圆角、同描边、同浮动标签**——两者不可能长得不一样；
+  文本输入框**同高（32）、同圆角（8）、同描边**——两者不可能长得不一样；
 - **展开面板**取自主题 `menuTheme` / `menuButtonTheme`：白底、1px 描边、
-  radius 6、无阴影、项高 32（触摸 44）、悬停浅灰、选中项浅蓝底 + 勾；
+  radius 8、`shadow-md`（面板有轻投影，闭合态没有）、面板内边距 4px、
+  项高 28、悬停 `menu-hover`(#f0f0f0)、选中项**无底色**只在右侧显示勾；
 - 禁用时不可展开；持久化的设备名已被拔掉时回落到「默认设备」，不显示幽灵项。
 
 HarmonyOS 端目前没有设备选择（音频走系统输出），但同一套 select 规格已写进
@@ -136,7 +137,7 @@ HarmonyOS 端目前没有设备选择（音频走系统输出），但同一套 
 （从 ZCode 真实样式表提取，不是凭印象配色）。要点：
 
 - **中性灰阶 + 1px 描边分层**，不用投影和渐变。底色 `#f8f8f8`、侧栏 `#f0f0f0`、标题栏/面板/卡片 `#ffffff`、描边 `#0d0d0d1a`、主文字 `#0d0d0d`。
-- **主按钮黑底白字**（`#000`），高 32（触摸 44）、radius 6；品牌蓝 `#0b7fff` 只用于强调与信息态，危险红 `#e03131`。
+- **主按钮黑底白字**（`#000`），高 32（触摸 48）、radius 8，悬停 black@80%；品牌色在 Zai Light 里就是**黑色**，`#0b7fff` 只用于信息/链接与图表，危险红 `#e03131`。
 - **圆角尺度固定 2/4/6/8/12**，禁止 Material 默认的胶囊（StadiumBorder）与 16+ 大圆角。
 - **输入框白底 + 1px 描边**，聚焦只加深描边，没有 Material 的蓝色光晕。
 - **窗口**：Windows 去系统边框（`window_manager.setAsFrameless`），顶部 38 px 自绘标题栏（品牌 + 页面标题 + 最小化/最大化/关闭），空白处可拖动、双击最大化；关闭按钮悬停变红并仍走"隐藏到托盘"（`setPreventClose` 逻辑不变）。非最大化时整窗 radius 12 + 1px 描边，原生窗口用 Win32 region 按 DPI 裁出同一半径（见 `windows/runner/win32_window.cpp`）。

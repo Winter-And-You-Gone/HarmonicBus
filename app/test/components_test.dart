@@ -148,17 +148,17 @@ void main() {
       expect(theme.colorScheme.primary, isNot(AppColor.brand));
       expect(AppColor.background, const Color(0xFFF8F8F8));
       expect(AppColor.sidebar, const Color(0xFFF0F0F0));
-      expect(AppColor.foreground, const Color(0xFF0D0D0D));
+      expect(AppColor.foreground, const Color(0xFF262626));
       // 圆角尺度必须是 2/4/6/8/12，不能回到 Material 的 20+ 胶囊。
       expect(Dimens.radiusXl, 12);
       expect(Dimens.radiusMd, 6);
     });
 
     test('组件尺寸：按 ZCode 实测——按钮 34 高、输入框 38 高、标题栏 38 高', () {
-      expect(Dimens.controlHeight, 34);
+      expect(Dimens.controlHeight, 32);
       expect(Dimens.titleBarHeight, 38);
-      expect(TokControl.fieldHeight, 38);
-      expect(TokSelect.itemHeight, 38);
+      expect(TokControl.fieldHeight, 32);
+      expect(TokSelect.itemHeight, 28);
     });
 
     test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌蓝', () {

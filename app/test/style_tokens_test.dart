@@ -14,16 +14,16 @@ void main() {
       // 抽查跨端最关键的一组数字：改 tokens.json 后忘了重新生成，这里会挂。
       expect(TokColor.background, const Color(0xFFF8F8F8));
       expect(TokColor.sidebar, const Color(0xFFF0F0F0));
-      expect(TokColor.foreground, const Color(0xFF0D0D0D));
+      expect(TokColor.foreground, const Color(0xFF262626));
       expect(TokColor.brandButton, const Color(0xFF000000));
       expect(TokColor.accent, const Color(0xFFEBF4FF));
       expect(TokDimens.radiusMd, 6);
       expect(TokDimens.radiusLg, 8);
-      expect(TokControl.fieldHeight, 38);
+      expect(TokControl.fieldHeight, 32);
       expect(TokControl.fieldHeightMobile, 48);
-      expect(TokControl.tapTargetMin, 44);
-      expect(TokSelect.menuRadius, 6);
-      expect(TokText.bodyMedium, 13);
+      expect(TokControl.tapTargetMin, 48);
+      expect(TokSelect.menuRadius, 8);
+      expect(TokText.bodyMedium, 14);
       expect(TokWeight.regular, 400);
       expect(TokWeight.strong, 700);
     });
@@ -39,11 +39,11 @@ void main() {
   });
 
   group('输入框随平台放大（安卓端偏小的根治）', () {
-    test('触摸平台 48 高 + 字号 15；桌面 38 高 + 字号 14', () {
+    test('触摸平台 48 高 + 字号 15；桌面 32 高 + 字号 14', () {
       final desktop = AppTheme.light(platform: TargetPlatform.windows);
       final mobile = AppTheme.light(platform: TargetPlatform.android);
 
-      expect(desktop.inputDecorationTheme.constraints?.minHeight, 38);
+      expect(desktop.inputDecorationTheme.constraints?.minHeight, 32);
       expect(mobile.inputDecorationTheme.constraints?.minHeight, 48);
       expect(mobile.inputDecorationTheme.contentPadding, isNotNull);
       expect(
@@ -51,14 +51,14 @@ void main() {
             (desktop.inputDecorationTheme.hintStyle?.fontSize ?? 0),
         isTrue,
       );
-      // 按钮同一套档位：桌面 34，触摸平台 46（触摸目标）。
+      // 按钮同一套档位：桌面 32（size=lg），触摸平台 48（触摸目标）。
       expect(
         desktop.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
-        34,
+        32,
       );
       expect(
         mobile.filledButtonTheme.style?.minimumSize?.resolve({})?.height,
-        46,
+        48,
       );
     });
 
@@ -82,7 +82,7 @@ void main() {
 
       final desktop = await heightFor(TargetPlatform.windows);
       final mobile = await heightFor(TargetPlatform.android);
-      expect(desktop, closeTo(38, 2), reason: '桌面输入框应约 38 高，实际 $desktop');
+      expect(desktop, closeTo(32, 2), reason: '桌面输入框应约 32 高，实际 $desktop');
       expect(mobile, closeTo(48, 2), reason: '安卓输入框应约 48 高，实际 $mobile');
       expect(mobile - desktop, greaterThanOrEqualTo(8));
     });
@@ -125,7 +125,7 @@ void main() {
       final desktop = await pumpBoth(TargetPlatform.windows);
       expect(
         desktop.height,
-        closeTo(38, 2),
+        closeTo(32, 2),
         reason: '下拉框应与桌面输入框同高，实际 ${desktop.height}',
       );
 

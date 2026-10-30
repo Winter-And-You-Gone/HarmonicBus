@@ -38,9 +38,14 @@ SECTIONS = [
     ("dimens", "TokDimens", "Dimens", "spacing and radii"),
     ("control", "TokControl", "ControlSpec", "control sizes"),
     ("select", "TokSelect", "SelectSpec", "dropdown / select"),
-    ("badge", "TokBadge", "BadgeSpec", "status badge"),
+    ("badge", "TokBadge", "BadgeSpec", "status badge (pill)"),
     ("notice", "TokNotice", "NoticeSpec", "inline notice strip"),
     ("card", "TokCard", "CardSpec", "card surface"),
+    ("tabs", "TokTabs", "TabsSpec", "tabs / segmented control"),
+    ("switchSpec", "TokSwitch", "SwitchSpec", "switch"),
+    ("checkbox", "TokCheckbox", "CheckboxSpec", "checkbox"),
+    ("tooltip", "TokTooltip", "TooltipSpec", "tooltip"),
+    ("toast", "TokToast", "ToastSpec", "toast"),
     ("nav", "TokNav", "NavSpec", "navigation"),
     ("text", "TokText", "TextSize", "type scale"),
     ("meter", "TokMeter", "MeterSpec", "level meter"),
@@ -66,6 +71,21 @@ def load(name):
 def members(section):
     """Non-comment members of one section, in file order."""
     return [(k, v) for k, v in section.items() if not k.startswith("_")]
+
+
+def css_to_argb(value: str) -> tuple:
+    """`#RRGGBB` 或 `#RRGGBBAA`（CSS 约定）→ (a, r, g, b) 各两位十六进制。
+
+    ZCode 的样式表用的是 CSS 8 位写法（RRGGBBAA），而 Dart 的 Color 要
+    AARRGGBB、ArkUI 也要 #AARRGGBB。直接透传会把 `#26262699`（黑 60%）
+    读成"15% 透明度的深蓝"，整页发灰——这里统一转换，端点只认一种约定。
+    """
+    h = value.lstrip("#").upper()
+    if len(h) == 6:
+        return ("FF", h[0:2], h[2:4], h[4:6])
+    if len(h) == 8:
+        return (h[6:8], h[0:2], h[2:4], h[4:6])
+    raise SystemExit(f"unsupported colour literal: {value}")
 
 
 def ts_string(value: str) -> str:
@@ -134,9 +154,11 @@ def gen_theme_arkts() -> str:
         lines.append(f"export class {arkts} {{")
         for name, value in members(section):
             if key in ("color", "dark"):
-                # ArkUI accepts #AARRGGBB, so translucency survives the trip.
-                rendered = f"'{value}'"
-                lines.append(f"  static readonly {name}: string = {rendered};")
+                # ArkUI 只认 #AARRGGBB。
+                a, r, g, b = css_to_argb(value)
+                lines.append(
+                    f"  static readonly {name}: string = '#{a}{r}{g}{b}';"
+                )
             else:
                 lines.append(f"  static readonly {name}: number = {value};")
         lines.append("}")
@@ -178,8 +200,10 @@ def gen_theme_dart() -> str:
         lines.append("")
         for name, value in members(section):
             if key in ("color", "dark"):
-                argb = value.lstrip("#")
-                lines.append(f"  static const Color {name} = Color(0x{argb});")
+                a, r, g, b = css_to_argb(value)
+                lines.append(
+                    f"  static const Color {name} = Color(0x{a}{r}{g}{b});"
+                )
             elif (key, name) in INT_KEYS:
                 lines.append(f"  static const int {name} = {int(value)};")
             else:

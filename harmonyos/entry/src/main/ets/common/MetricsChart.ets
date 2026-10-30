@@ -17,8 +17,8 @@ import { ChartSpec, Colors } from './generated/Theme';
 
 /** Colours for the two series come from the shared palette (same as Flutter). */
 const RTT_COLOUR = Colors.chartRtt;
-const BUFFER_COLOUR = Colors.chartBuffer;
-const TARGET_COLOUR = Colors.textTertiary;
+const BUFFER_COLOUR = Colors.chartSecond;
+const TARGET_COLOUR = Colors.foregroundSubtlest;
 
 const PADDING_LEFT = 2;
 const PADDING_RIGHT = 2;

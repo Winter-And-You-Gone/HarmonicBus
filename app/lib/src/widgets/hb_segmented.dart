@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 
-/// 分段控件的底槽：`#0d0d0d08` 底 + radius 6 + 2px 内边距。
+/// 分段控件的底槽：ZCode `tabs` 槽——muted(#f0f0f0) 底 + radius 8 + 3px 内边距。
 ///
 /// 只包住 Material [SegmentedButton]，不改其类型（页面与测试仍按
 /// SegmentedButton 定位/取状态）；槽内的选中项外观由 [HbSegmentChip] 提供。
@@ -14,10 +15,10 @@ class HbSegmentedGroove extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(2),
+      padding: const EdgeInsets.all(TokTabs.pad),
       decoration: BoxDecoration(
-        color: AppColor.surface,
-        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        color: AppColor.muted,
+        borderRadius: BorderRadius.circular(TokTabs.radius),
       ),
       child: child,
     );
@@ -37,12 +38,12 @@ class HbSegmentChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 22,
+      height: TokTabs.height - TokTabs.pad * 2,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: selected ? AppColor.panel : Colors.transparent,
-        borderRadius: BorderRadius.circular(Dimens.radiusSm),
+        borderRadius: BorderRadius.circular(TokTabs.itemRadius),
         border: Border.all(
           color: selected ? AppColor.border : Colors.transparent,
         ),
@@ -52,7 +53,7 @@ class HbSegmentChip extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-          fontSize: 12,
+          fontSize: TokText.labelSmall,
           height: 1.2,
           color: selected ? AppColor.foreground : AppColor.textSecondary,
         ),

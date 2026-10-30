@@ -10,45 +10,64 @@ class TokColor {
   TokColor._();
 
   static const Color background = Color(0xFFF8F8F8);
+  static const Color backgroundAlt = Color(0xB3FAFAFA);
   static const Color sidebar = Color(0xFFF0F0F0);
   static const Color header = Color(0xFFFFFFFF);
   static const Color panel = Color(0xFFFFFFFF);
   static const Color card = Color(0xFFFFFFFF);
   static const Color input = Color(0xFFFFFFFF);
-  static const Color inputFocused = Color(0xFFFAFAFA);
-  static const Color surface = Color(0x0D0D0D08);
-  static const Color border = Color(0x0D0D0D1A);
-  static const Color borderHover = Color(0x0D0D0D26);
-  static const Color foreground = Color(0xFF0D0D0D);
-  static const Color textSecondary = Color(0xFF5C5C5C);
-  static const Color textTertiary = Color(0xFF8A8A8A);
+  static const Color inputFocused = Color(0xFFFFFFFF);
+  static const Color popover = Color(0xFFFFFFFF);
+  static const Color popoverHeader = Color(0xFFF8F8F8);
+  static const Color menu = Color(0xFFFFFFFF);
+  static const Color menuHover = Color(0xFFF0F0F0);
+  static const Color toast = Color(0xFFFFFFFF);
+  static const Color surface = Color(0x080D0D0D);
+  static const Color surfaceHover = Color(0x0D0D0D0D);
   static const Color hover = Color(0x0D0D0D0D);
   static const Color selected = Color(0x0D0D0D0D);
+  static const Color muted = Color(0xFFF0F0F0);
+  static const Color border = Color(0x1A0D0D0D);
+  static const Color borderHover = Color(0x260D0D0D);
+  static const Color inputBorderFocused = Color(0x260D0D0D);
+  static const Color foreground = Color(0xFF262626);
+  static const Color foregroundSubtle = Color(0x99262626);
+  static const Color foregroundSubtlest = Color(0x66262626);
+  static const Color foregroundInverse = Color(0xFFFFFFFF);
+  static const Color tooltip = Color(0xFFF0F0F0);
+  static const Color tooltipForeground = Color(0xFF0D0D0D);
+  static const Color tag = Color(0xFFE6E6E6);
   static const Color accent = Color(0xFFEBF4FF);
-  static const Color brand = Color(0xFF0B7FFF);
-  static const Color selection = Color(0x330B7FFF);
+  static const Color brand = Color(0xFF000000);
   static const Color brandButton = Color(0xFF000000);
-  static const Color foregroundHover = Color(0xFF262626);
-  static const Color onBrand = Color(0xFFFFFFFF);
+  static const Color primary = Color(0xFF000000);
+  static const Color primaryForeground = Color(0xFFFFFFFF);
+  static const Color primaryHover = Color(0xFF333333);
+  static const Color secondary = Color(0xFFE6E6E6);
+  static const Color info = Color(0xFF0B7FFF);
+  static const Color link = Color(0xFF0B7FFF);
+  static const Color selection = Color(0x380B7FFF);
   static const Color destructive = Color(0xFFE03131);
-  static const Color scrollbar = Color(0x0D0D0D33);
+  static const Color success = Color(0xFF1E8A3E);
+  static const Color warning = Color(0xFFE07B00);
+  static const Color scrollbar = Color(0x1A0D0D0D);
+  static const Color scrollbarHover = Color(0x4D262626);
+  static const Color scrollbarActive = Color(0x73262626);
   static const Color track = Color(0x0D0D0D0D);
   static const Color grid = Color(0x0D0D0D0D);
-  static const Color disabledFill = Color(0x0D0D0D14);
-  static const Color disabledText = Color(0x0D0D0D40);
-  static const Color okBg = Color(0xFFE9F7EE);
+  static const Color disabledFill = Color(0x140D0D0D);
+  static const Color disabledText = Color(0x66262626);
+  static const Color okBg = Color(0xFFEAF7EE);
   static const Color ok = Color(0xFF1E8A3E);
-  static const Color warnBg = Color(0xFFFFF4E5);
+  static const Color warnBg = Color(0xFFFBF0E0);
   static const Color warn = Color(0xFFE07B00);
-  static const Color badBg = Color(0xFFFDECEC);
+  static const Color badBg = Color(0xFFFCEAEA);
   static const Color bad = Color(0xFFE03131);
   static const Color infoBg = Color(0xFFEBF4FF);
-  static const Color info = Color(0xFF0B7FFF);
   static const Color neutralBg = Color(0xFFF0F0F0);
   static const Color neutral = Color(0xFF5C5C5C);
   static const Color chartRtt = Color(0xFF0B7FFF);
-  static const Color chartBuffer = Color(0xFF7B5CE5);
-  static const Color menuHover = Color(0xFFF0F0F0);
+  static const Color chartSecond = Color(0xFF9E77ED);
 }
 
 /// TokColorDark: colours (dark theme, unused today).
@@ -61,19 +80,27 @@ class TokColorDark {
   static const Color panel = Color(0xFF202020);
   static const Color card = Color(0xFF2B2B2B);
   static const Color input = Color(0xFF2B2B2B);
-  static const Color inputFocused = Color(0xFF232323);
-  static const Color surface = Color(0xFFFFFF08);
-  static const Color border = Color(0xFFFFFF1A);
-  static const Color borderHover = Color(0xFFFFFF26);
-  static const Color foreground = Color(0xFFF8F8F8);
-  static const Color textSecondary = Color(0xFFB4B4B4);
-  static const Color textTertiary = Color(0xFF8A8A8A);
-  static const Color hover = Color(0xFFFFFF0D);
-  static const Color selected = Color(0xFFFFFF0D);
+  static const Color inputFocused = Color(0xFF0A0A0A);
+  static const Color menu = Color(0xFF0A0A0A);
+  static const Color menuHover = Color(0xFF171717);
+  static const Color toast = Color(0xFF171717);
+  static const Color surface = Color(0x0DFFFFFF);
+  static const Color surfaceHover = Color(0x1AFFFFFF);
+  static const Color muted = Color(0xFF171717);
+  static const Color border = Color(0x1AFFFFFF);
+  static const Color borderHover = Color(0x26FFFFFF);
+  static const Color foreground = Color(0xFFE5E5E5);
+  static const Color foregroundSubtle = Color(0x99E5E5E5);
+  static const Color foregroundSubtlest = Color(0x4DE5E5E5);
+  static const Color tooltip = Color(0xFF171717);
+  static const Color tooltipForeground = Color(0xFFF8F8F8);
   static const Color accent = Color(0xFF001D3D);
-  static const Color brand = Color(0xFF4099FF);
-  static const Color destructive = Color(0xFFE03131);
-  static const Color menuHover = Color(0xFF2E2E2E);
+  static const Color brand = Color(0xFFFFFFFF);
+  static const Color primary = Color(0xFFF8F8F8);
+  static const Color secondary = Color(0xFF404040);
+  static const Color destructive = Color(0xFFFF5C5C);
+  static const Color success = Color(0xFF46BF72);
+  static const Color warning = Color(0xFFFF8A30);
 }
 
 /// TokDimens: spacing and radii.
@@ -91,6 +118,8 @@ class TokDimens {
   static const double radiusMd = 6.0;
   static const double radiusLg = 8.0;
   static const double radiusXl = 12.0;
+  static const double radius2xl = 16.0;
+  static const double radiusFull = 9999.0;
 }
 
 /// TokControl: control sizes.
@@ -101,23 +130,26 @@ class TokControl {
   static const double sidebarWidth = 220.0;
   static const double sidebarCollapsedWidth = 72.0;
   static const double bottomNavHeight = 56.0;
-  static const double buttonHeight = 34.0;
-  static const double buttonHeightMobile = 46.0;
-  static const double buttonPadX = 12.0;
-  static const double fieldHeight = 38.0;
+  static const double radius = 8.0;
+  static const double buttonHeight = 32.0;
+  static const double buttonHeightMobile = 48.0;
+  static const double buttonPadX = 10.0;
+  static const double buttonPadXMobile = 12.0;
+  static const double fieldHeight = 32.0;
   static const double fieldHeightMobile = 48.0;
-  static const double fieldPadX = 10.0;
+  static const double fieldPadX = 12.0;
   static const double fieldPadXMobile = 12.0;
-  static const double fieldPadY = 9.0;
+  static const double fieldPadY = 6.0;
   static const double fieldPadYMobile = 12.0;
   static const double fieldFont = 14.0;
   static const double fieldFontMobile = 15.0;
-  static const double fieldLabelFont = 12.0;
+  static const double fieldLabelFont = 13.0;
   static const double fieldLabelFontMobile = 13.0;
   static const double fieldHintFont = 14.0;
   static const double fieldHintFontMobile = 15.0;
   static const double iconSize = 16.0;
-  static const double tapTargetMin = 44.0;
+  static const double iconSizeCompact = 14.0;
+  static const double tapTargetMin = 48.0;
 }
 
 /// TokSelect: dropdown / select.
@@ -125,29 +157,34 @@ class TokSelect {
   TokSelect._();
 
   static const double menuPadY = 4.0;
+  static const double menuPadX = 4.0;
   static const double menuMaxHeight = 280.0;
-  static const double menuRadius = 6.0;
-  static const double itemHeight = 38.0;
-  static const double itemHeightMobile = 48.0;
-  static const double itemPadX = 14.0;
+  static const double menuRadius = 8.0;
+  static const double menuShadowBlur = 12.0;
+  static const double menuShadowAlpha = 0.08;
+  static const double viewportGap = 2.0;
+  static const double itemHeight = 28.0;
+  static const double itemHeightMobile = 44.0;
+  static const double itemPadX = 8.0;
+  static const double itemPadY = 4.0;
+  static const double itemRadius = 6.0;
   static const double itemFont = 14.0;
   static const double itemFontMobile = 15.0;
   static const double chevronSize = 16.0;
+  static const double checkSize = 16.0;
   static const double gap = 6.0;
-  static const double itemRadius = 6.0;
-  static const double itemInsetX = 6.0;
 }
 
-/// TokBadge: status badge.
+/// TokBadge: status badge (pill).
 class TokBadge {
   TokBadge._();
 
-  static const double padX = 6.0;
+  static const double height = 20.0;
+  static const double padX = 8.0;
   static const double padY = 2.0;
-  static const double dotSize = 5.0;
-  static const double dotGap = 4.0;
-  static const double font = 11.0;
-  static const double borderAlpha = 0.16;
+  static const double font = 10.0;
+  static const double gap = 4.0;
+  static const double borderAlpha = 0.0;
 }
 
 /// TokNotice: inline notice strip.
@@ -156,7 +193,7 @@ class TokNotice {
 
   static const double padX = 8.0;
   static const double padY = 8.0;
-  static const double radius = 6.0;
+  static const double radius = 8.0;
   static const double iconSize = 16.0;
   static const double iconGap = 6.0;
 }
@@ -165,9 +202,62 @@ class TokNotice {
 class TokCard {
   TokCard._();
 
-  static const double pad = 12.0;
-  static const double radius = 8.0;
+  static const double pad = 16.0;
+  static const double padCompact = 12.0;
+  static const double radius = 12.0;
   static const double borderWidth = 1.0;
+  static const double titleFont = 14.0;
+}
+
+/// TokTabs: tabs / segmented control.
+class TokTabs {
+  TokTabs._();
+
+  static const double height = 32.0;
+  static const double radius = 8.0;
+  static const double pad = 3.0;
+  static const double itemRadius = 6.0;
+}
+
+/// TokSwitch: switch.
+class TokSwitch {
+  TokSwitch._();
+
+  static const double width = 32.0;
+  static const double height = 18.0;
+  static const double thumbSize = 16.0;
+  static const double trackOffAlpha = 0.3;
+  static const double disabledOpacity = 0.5;
+}
+
+/// TokCheckbox: checkbox.
+class TokCheckbox {
+  TokCheckbox._();
+
+  static const double size = 16.0;
+  static const double radius = 4.0;
+}
+
+/// TokTooltip: tooltip.
+class TokTooltip {
+  TokTooltip._();
+
+  static const double radius = 8.0;
+  static const double padX = 12.0;
+  static const double padY = 6.0;
+  static const double font = 12.0;
+  static const double maxWidth = 320.0;
+}
+
+/// TokToast: toast.
+class TokToast {
+  TokToast._();
+
+  static const double radius = 16.0;
+  static const double backgroundAlpha = 0.6;
+  static const double shadowBlur = 24.0;
+  static const double shadowAlpha = 0.12;
+  static const double durationMs = 200.0;
 }
 
 /// TokNav: navigation.
@@ -178,7 +268,7 @@ class TokNav {
   static const double itemHeightMobile = 56.0;
   static const double iconSize = 18.0;
   static const double iconSizeMobile = 22.0;
-  static const double labelFont = 13.0;
+  static const double labelFont = 14.0;
   static const double labelFontMobile = 11.0;
   static const double padX = 10.0;
   static const double radius = 6.0;
@@ -188,21 +278,23 @@ class TokNav {
 class TokText {
   TokText._();
 
-  static const double displayLarge = 28.0;
-  static const double displayMedium = 24.0;
-  static const double displaySmall = 20.0;
+  static const double displayLarge = 24.0;
+  static const double displayMedium = 20.0;
+  static const double displaySmall = 18.0;
   static const double headlineLarge = 18.0;
-  static const double headlineMedium = 17.0;
+  static const double headlineMedium = 16.0;
   static const double headlineSmall = 16.0;
   static const double titleLarge = 16.0;
-  static const double titleMedium = 15.0;
+  static const double titleMedium = 14.0;
   static const double titleSmall = 14.0;
   static const double labelLarge = 14.0;
-  static const double labelMedium = 12.0;
-  static const double labelSmall = 11.0;
+  static const double labelMedium = 13.0;
+  static const double labelSmall = 12.0;
   static const double bodyLarge = 14.0;
-  static const double bodyMedium = 13.0;
+  static const double bodyMedium = 14.0;
   static const double bodySmall = 12.0;
+  static const double caption = 13.0;
+  static const double micro = 10.0;
 }
 
 /// TokMeter: level meter.
@@ -211,7 +303,7 @@ class TokMeter {
 
   static const double minDb = -60.0;
   static const double maxDb = 0.0;
-  static const double height = 10.0;
+  static const double height = 8.0;
   static const double attack = 0.55;
   static const double release = 0.18;
   static const int peakHoldTicks = 20;
