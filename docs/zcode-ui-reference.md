@@ -119,24 +119,27 @@ disabled:opacity-50 aria-invalid:border-destructive`
 
 - 触发器：`h-8 rounded-lg border bg-input pl-3 pr-2 gap-1.5 text-ui-base/relaxed`；
   悬停 `border-input-border-hover`；展开**不换底色**（input 变体没有 `aria-expanded` 底色规则）
-- 箭头：`ChevronDownIcon size-4`（16px），`text-foreground-subtle`
+- 箭头：`ChevronDownIcon size-4`（16px），`text-foreground-subtle`，**不旋转**
 - 面板：`rounded-lg border border-popover-border bg-menu p-1 shadow-md duration-100`
   + 打开动画 `fade-in-0 zoom-in-95`（100ms）
 - 选项：`min-h-7 rounded-md px-2 py-1 text-ui-base/relaxed`；高亮 `bg-menu-hover`（#f0f0f0）；
   禁用 `text-foreground-subtlest`；选中勾 `CheckIcon size-4 text-foreground-subtle` 右对齐
 - 选项之间 `gap-0.5`（2px）；面板与视口 `p-1`（4px）
 
-> **2026-10-30 续修（v1.5.5，按"参考截图 vs 实机"并排比对）**：ZCode 那张菜单截图的
-> `--ui-font-size` 约为 18px（默认 14），所以同一套类名在我们 14px 下显得更挤。
-> 为在**默认字号**下得到参考图的观感，本项目把面板内边距从 4 提到 **8**、菜单项高从
-> 28 提到 **34**（行高仍按 `text-ui-base/relaxed` 1.625）、面板圆角 8→**10**、
-> 投影从 elevation 3 提到 **6**（更接近 `shadow-md` 的柔和度）、勾 16px 靠右留 10。
-> 这几项是**观感对齐**而非源码数值，已记录在此以便回溯；想回到严格源码值只需改
-> `tokens.json` 的 `select.*`（一行一个数）。
+> **2026-10-31 重写（v1.6.0）**：v1.5.1–v1.5.5 一直在 `MenuAnchor` +
+> `MenuItemButton` + `InputDecorator` 上调参，但面板内边距被叠加成 16、触发器被
+> `InputDecorator` 二次分配内边距、阴影是 Material `elevation` 而非 CSS 两层
+> `shadow-md`、高亮还混着 focus/splash —— 这些是渲染管线决定的，改令牌改不掉。
+> 现已整体重写为自绘组件 `HbSelect`（`OverlayEntry` +
+> `CompositedTransformFollower`），**回到严格源码值**：面板 `p-1`(4)、选项
+> `min-h-7`(28，实际由 14×1.625+8 撑到约 30.75)、面板圆角 8、`shadow-md` 用两个
+> `BoxShadow` 还原、箭头不旋转。v1.5.5 那批"观感对齐"数值（8/34/10/elevation 6）
+> 已全部作废。详见 `docs/select-replication.md`。
 
-> **修正**：v1.5.2 把高亮做成"左右内缩 6px 的圆角块"，源码里选项本身是 `rounded-md` + `px-2`，
-> 内缩来自面板 `p-1`，不是额外 inset；v1.5.3 又把选中项做成白底——源码里选中项与普通项同底，
-> 只有右侧勾，`bg-menu-hover` 只用于悬停/高亮。当前实现已接近，内缩参数保留等价效果。
+> **选中态口径澄清**：源码里选中项与普通项同底，只有右侧勾；截图里那行浅灰块是
+> `data-[highlighted]` —— radix 打开面板时会把高亮放到当前选中项上。所以正确行为是
+> "打开即高亮已选项，选中本身无底色"，而不是给选中项加底色（v1.5.3）也不是
+> "打开时一片白"（v1.5.5）。
 
 ### 4.3 按钮 `button.tsx`
 

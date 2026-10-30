@@ -154,11 +154,11 @@ void main() {
       expect(Dimens.radiusMd, 6);
     });
 
-    test('组件尺寸：按 ZCode 实测——按钮 34 高、输入框 38 高、标题栏 38 高', () {
+    test('组件尺寸：按 ZCode 源码——控件 32 高、下拉项 min-h 28、标题栏 38 高', () {
       expect(Dimens.controlHeight, 32);
       expect(Dimens.titleBarHeight, 38);
       expect(TokControl.fieldHeight, 32);
-      expect(TokSelect.itemHeight, 34);
+      expect(TokSelect.itemMinHeight, 28);
     });
 
     test('语义色：成功绿/警告橙/失败红互不相同且不等于品牌蓝', () {

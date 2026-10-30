@@ -1,0 +1,862 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
+import '../theme/metrics.dart';
+
+/// 一个可选项。[enabled] 为 false 时不可点、键盘导航会跳过。
+class HbSelectOption<T> {
+  const HbSelectOption({
+    required this.value,
+    required this.label,
+    this.enabled = true,
+  });
+
+  final T value;
+  final String label;
+  final bool enabled;
+}
+
+/// ZCode 风格下拉框（像素级复刻）。
+///
+/// 为什么不用 Material 的 DropdownButton / DropdownMenu / MenuAnchor：
+/// 这三者都把"长什么样"写死在渲染管线里，令牌只能改其中一部分——
+///
+/// * [DropdownButton] 的菜单是 `_DropdownRoute`，宽高、圆角、阴影、行高都由
+///   路由自己算，连 hover 都没有；桌面端的语义与 ZCode 完全不同。
+/// * [MenuAnchor] 的弹层是一块带 elevation 的 `Material` + `MenuItemButton`，
+///   自带最小尺寸、水平内边距、墨水扩散（InkSparkle）、`focusColor` 焦点环、
+///   200ms 淡入；ZCode 的 `shadow-md` 是 CSS 两层投影、项高由行高撑开、
+///   悬停只有一层 `bg-menu-hover` 平涂、动画是 100ms `zoom-in-95`。
+/// * 二者都要求触发器复用 `InputDecorator` 才能"看起来像输入框"，而
+///   `InputDecorator` 的 `contentPadding`、suffix 约束、`isDense` 会二次
+///   分配内边距，导致 `pl-3 / pr-2` 永远对不上。
+///
+/// 所以这里改成完全自绘：触发器是普通 `Container`，弹层是 `OverlayEntry` +
+/// [CompositedTransformFollower]（跟随触发器移动/滚动，不参与布局），选项
+/// 是普通 `Row`，所有数值来自 `ui-contract/tokens.json` 的 `select.*`。
+class HbSelect<T> extends StatefulWidget {
+  const HbSelect({
+    super.key,
+    this.fieldKey,
+    this.label = '',
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.enabled = true,
+    this.placeholder = '',
+  });
+
+  /// 挂在触发器上（测试用它定位与点击）。
+  final Key? fieldKey;
+
+  /// 字段标签。非空时显示在框外上方一行。
+  final String label;
+
+  final List<HbSelectOption<T>> options;
+  final T? value;
+  final ValueChanged<T> onChanged;
+  final bool enabled;
+
+  /// 没有匹配项时触发器显示的文字。
+  final String placeholder;
+
+  @override
+  State<HbSelect<T>> createState() => _HbSelectState<T>();
+}
+
+class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
+  /// 触发器与弹层共用的锚点。弹层通过它跟随触发器（滚动/移动都不飘）。
+  final LayerLink _link = LayerLink();
+
+  /// 触发器自身的 RenderBox，用来量宽度和判断上/下方向。
+  final GlobalKey _triggerKey = GlobalKey();
+
+  /// 触发器持有键盘焦点：所有键都从它进来，弹层本身不可聚焦。
+  final FocusNode _focusNode = FocusNode(debugLabel: 'HbSelect');
+
+  final ScrollController _scroll = ScrollController();
+
+  /// 触发器与弹层同属一个 TapRegion 组：点它们之外的地方就关闭。
+  final Object _tapGroup = Object();
+
+  OverlayEntry? _entry;
+  bool _open = false;
+  bool _hovered = false;
+  bool _buttonFocused = false;
+
+  /// 高亮项（ZCode 的 `data-highlighted`）：鼠标悬停与键盘选择共用同一个
+  /// 状态，所以任何时刻最多只有一行灰底。打开时默认落在当前选中项上——
+  /// 这就是"一展开就看到选中行是浅灰块"的来源（选中 ≠ 灰底，灰底是
+  /// highlighted，而 radix 打开时会把焦点放到已选项）。
+  int _highlight = 0;
+
+  /// 弹层显示在触发器上方还是下方。
+  bool _above = false;
+  double _panelMaxHeight = TokSelect.panelMaxHeight;
+  double _triggerWidth = 0;
+
+  /// 首字母跳转（ZCode/radix 的 typeahead）：连续输入的字符在 500ms 内累积。
+  String _typeBuffer = '';
+  Timer? _typeTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _focusNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _focusNode.removeListener(_onFocusChanged);
+    _focusNode.dispose();
+    _removeEntry();
+    _scroll.dispose();
+    _typeTimer?.cancel();
+    super.dispose();
+  }
+
+  /// 窗口尺寸/DPI 变化时弹层不会自动重排（Overlay 位置是插入时算的），
+  /// 直接关掉比让它停在错误位置更符合桌面软件的直觉。
+  @override
+  void didChangeMetrics() {
+    if (_open) _close(restoreFocus: false);
+  }
+
+  void _onFocusChanged() {
+    if (_buttonFocused != _focusNode.hasFocus) {
+      setState(() => _buttonFocused = _focusNode.hasFocus);
+    }
+  }
+
+  // ---------------------------------------------------------------- 数据
+
+  int get _selectedIndex =>
+      widget.options.indexWhere((option) => option.value == widget.value);
+
+  HbSelectOption<T>? get _current {
+    final index = _selectedIndex;
+    return index < 0 ? null : widget.options[index];
+  }
+
+  double _itemHeight(HbMetrics metrics) {
+    // ZCode 的选项是 min-h-7(28) + py-1(4×2) + text-ui-base/relaxed(14×1.625)，
+    // 真正撑开高度的是行高，不是 min-height；这里按同一公式算，别写死 28。
+    final text = metrics.selectItemFont * TokSelect.itemLineHeight;
+    return math.max(metrics.selectItemMinHeight, text + TokSelect.itemPadY * 2);
+  }
+
+  double _itemExtent(HbMetrics metrics) =>
+      _itemHeight(metrics) + TokSelect.itemGap;
+
+  double _contentHeight(HbMetrics metrics) {
+    final count = widget.options.length;
+    if (count == 0) return 0;
+    return count * _itemExtent(metrics) -
+        TokSelect.itemGap +
+        TokSelect.panelPad * 2;
+  }
+
+  // ---------------------------------------------------------------- 展开/收起
+
+  void _toggle() {
+    if (_open) {
+      _close();
+    } else {
+      _openPanel();
+    }
+  }
+
+  void _openPanel() {
+    if (_open || !widget.enabled || widget.options.isEmpty) return;
+
+    final box = _triggerKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final metrics = HbMetrics.of(context);
+    final screen = MediaQuery.sizeOf(context);
+    final origin = box.localToGlobal(Offset.zero);
+
+    final below =
+        screen.height -
+        (origin.dy + box.size.height) -
+        TokSelect.panelGap -
+        TokSelect.panelEdgeMargin;
+    final above = origin.dy - TokSelect.panelGap - TokSelect.panelEdgeMargin;
+    final needed = math.min(_contentHeight(metrics), TokSelect.panelMaxHeight);
+
+    // 下方放得下就放下方；放不下时只有上方更宽裕才翻上去，否则仍放下方并滚动。
+    _above = below < needed && above > below;
+    _panelMaxHeight = math.max(
+      96,
+      math.min(TokSelect.panelMaxHeight, _above ? above : below),
+    );
+    _triggerWidth = box.size.width;
+
+    final selected = _selectedIndex;
+    _highlight = selected >= 0
+        ? selected
+        : widget.options.indexWhere((option) => option.enabled);
+
+    _entry = OverlayEntry(builder: _buildOverlay);
+    overlay.insert(_entry!);
+    setState(() => _open = true);
+    _focusNode.requestFocus();
+
+    // 打开后把选中项滚进可视区（长列表里选中的项可能在下面）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_open) return;
+      _jumpToHighlight();
+    });
+  }
+
+  void _close({bool restoreFocus = true}) {
+    if (!_open) return;
+    _removeEntry();
+    _typeBuffer = '';
+    _typeTimer?.cancel();
+    if (mounted) setState(() => _open = false);
+    if (restoreFocus && widget.enabled) _focusNode.requestFocus();
+  }
+
+  void _removeEntry() {
+    _entry?.remove();
+    _entry = null;
+  }
+
+  void _commit(HbSelectOption<T> option) {
+    if (!option.enabled) return;
+    _close();
+    if (option.value != widget.value) widget.onChanged(option.value);
+  }
+
+  // ---------------------------------------------------------------- 键盘
+
+  /// 高亮变化。弹层是独立的 OverlayEntry 元素树，`setState` 只会重建触发器
+  /// 那一棵；不 `markNeedsBuild` 的话，鼠标划过 / 方向键移动都不会重绘面板。
+  void _setHighlight(int index) {
+    if (_highlight == index) return;
+    setState(() => _highlight = index);
+    _entry?.markNeedsBuild();
+  }
+
+  void _moveHighlight(int delta) {
+    final count = widget.options.length;
+    if (count == 0) return;
+    var index = _highlight;
+    for (var step = 0; step < count; step++) {
+      index += delta;
+      if (index < 0) index = count - 1;
+      if (index >= count) index = 0;
+      if (widget.options[index].enabled) break;
+    }
+    _setHighlight(index);
+    _ensureVisible(index);
+  }
+
+  void _moveToEdge({required bool first}) {
+    final count = widget.options.length;
+    if (count == 0) return;
+    var index = first ? 0 : count - 1;
+    while (index >= 0 && index < count && !widget.options[index].enabled) {
+      index += first ? 1 : -1;
+    }
+    if (index < 0 || index >= count) return;
+    _setHighlight(index);
+    _ensureVisible(index);
+  }
+
+  /// 按下可打印字符时按标签前缀找项（radix 的 typeahead）。
+  void _typeAhead(String character) {
+    if (character.trim().isEmpty) return;
+    _typeTimer?.cancel();
+    _typeBuffer += character.toLowerCase();
+    _typeTimer = Timer(const Duration(milliseconds: 500), () {
+      _typeBuffer = '';
+    });
+    final match = widget.options.indexWhere(
+      (option) =>
+          option.enabled && option.label.toLowerCase().startsWith(_typeBuffer),
+    );
+    if (match >= 0) {
+      _setHighlight(match);
+      _ensureVisible(match);
+    }
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+
+    if (!_open) {
+      // 闭合态：方向键/回车/空格都能把面板拉起来，和 ZCode 一致。
+      if (key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.space ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        _openPanel();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.escape) {
+      _close();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _moveHighlight(1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _moveHighlight(-1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.home) {
+      _moveToEdge(first: true);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.end) {
+      _moveToEdge(first: false);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.pageDown) {
+      for (var i = 0; i < 5; i++) {
+        _moveHighlight(1);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.pageUp) {
+      for (var i = 0; i < 5; i++) {
+        _moveHighlight(-1);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space) {
+      if (_highlight >= 0 && _highlight < widget.options.length) {
+        _commit(widget.options[_highlight]);
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.tab) {
+      // 让焦点照常移走，但面板要收起来。
+      _close(restoreFocus: false);
+      return KeyEventResult.ignored;
+    }
+    if (event.character != null && event.character!.isNotEmpty) {
+      _typeAhead(event.character!);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  // ---------------------------------------------------------------- 滚动
+
+  void _jumpToHighlight() {
+    if (!_scroll.hasClients) return;
+    final metrics = HbMetrics.of(context);
+    final target = _highlight * _itemExtent(metrics);
+    if (target > _scroll.position.maxScrollExtent) {
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    } else if (target > 0) {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  void _ensureVisible(int index) {
+    if (!_scroll.hasClients) return;
+    final metrics = HbMetrics.of(context);
+    final extent = _itemExtent(metrics);
+    final viewport = _scroll.position.viewportDimension;
+    final top = index * extent;
+    final bottom = top + extent;
+    final current = _scroll.offset;
+    double? target;
+    if (top < current) {
+      target = top;
+    } else if (bottom > current + viewport) {
+      target = bottom - viewport;
+    }
+    if (target == null) return;
+    _scroll.jumpTo(target.clamp(0.0, _scroll.position.maxScrollExtent));
+  }
+
+  // ---------------------------------------------------------------- 构建
+
+  @override
+  Widget build(BuildContext context) {
+    final metrics = HbMetrics.of(context);
+    final label = widget.label;
+    final trigger = _buildTrigger(metrics);
+    if (label.isEmpty) return trigger;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 2, bottom: 4),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: metrics.fieldLabelFont,
+              color: AppColor.textSecondary,
+              height: 1.2,
+            ),
+          ),
+        ),
+        trigger,
+      ],
+    );
+  }
+
+  Widget _buildTrigger(HbMetrics metrics) {
+    final current = _current;
+    // 描边状态机完全照 ZCode：默认 border、悬停 border-hover、聚焦/展开
+    // border-hover（源码 input 变体的 focus-visible:border-input-border-focused
+    // 在 zai-light 里就等于 border-hover，不是品牌蓝）。底色恒为 input。
+    final Color borderColor;
+    if (!widget.enabled) {
+      borderColor = AppColor.border;
+    } else if (_open || _hovered || _buttonFocused) {
+      borderColor = AppColor.borderHover;
+    } else {
+      borderColor = AppColor.border;
+    }
+
+    final trigger = Semantics(
+      button: true,
+      enabled: widget.enabled,
+      expanded: _open,
+      label: widget.label.isEmpty ? null : widget.label,
+      value: current?.label,
+      child: Focus(
+        focusNode: _focusNode,
+        canRequestFocus: widget.enabled,
+        onKeyEvent: _onKey,
+        child: TapRegion(
+          groupId: _tapGroup,
+          onTapOutside: (_) => _close(restoreFocus: false),
+          child: MouseRegion(
+            cursor: widget.enabled
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            onEnter: (_) {
+              if (widget.enabled) setState(() => _hovered = true);
+            },
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              // 滚动/移动时 LayerLink 会把弹层一起带走，不需要额外监听。
+              key: _triggerKey,
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.enabled ? _toggle : null,
+              child: CompositedTransformTarget(
+                link: _link,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 100),
+                  curve: Curves.easeOut,
+                  height: metrics.fieldHeight,
+                  padding: const EdgeInsets.only(
+                    left: TokSelect.triggerPadLeft,
+                    right: TokSelect.triggerPadRight,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColor.input,
+                    borderRadius: BorderRadius.circular(
+                      TokSelect.triggerRadius,
+                    ),
+                    border: Border.all(color: borderColor, width: 1),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          current?.label ?? widget.placeholder,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: metrics.fieldFont,
+                            fontWeight: AppTheme.weightRegular,
+                            // ZCode 的触发器是 text-ui-base（非 relaxed），
+                            // 但中文上下要留一点余量，1.2 与输入框一致。
+                            height: 1.2,
+                            color: current == null
+                                ? AppColor.textTertiary
+                                : AppColor.foreground,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: TokSelect.triggerGap),
+                      HbChevron(size: TokSelect.chevronSize),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final keyed = widget.fieldKey == null
+        ? trigger
+        : KeyedSubtree(key: widget.fieldKey, child: trigger);
+
+    // ZCode 禁用态是整体 opacity-50，不是换一套颜色。
+    return widget.enabled
+        ? keyed
+        : Opacity(
+            opacity: TokSwitch.disabledOpacity,
+            child: IgnorePointer(child: keyed),
+          );
+  }
+
+  // ---------------------------------------------------------------- 弹层
+
+  Widget _buildOverlay(BuildContext context) {
+    final metrics = HbMetrics.of(context);
+    return Stack(
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          child: CompositedTransformFollower(
+            link: _link,
+            showWhenUnlinked: false,
+            // 下方：触发器左下角 ↔ 面板左上角；上方：左下角 ↔ 面板左下角。
+            targetAnchor: _above ? Alignment.topLeft : Alignment.bottomLeft,
+            followerAnchor: _above ? Alignment.bottomLeft : Alignment.topLeft,
+            offset: Offset(
+              0,
+              _above ? -TokSelect.panelGap : TokSelect.panelGap,
+            ),
+            child: _HbSelectPanel(
+              width: _triggerWidth,
+              maxHeight: _panelMaxHeight,
+              above: _above,
+              child: _buildList(metrics),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildList(HbMetrics metrics) {
+    final count = widget.options.length;
+    final extent = _itemExtent(metrics);
+    final contentHeight = _contentHeight(metrics) - TokSelect.panelPad * 2;
+    final visible = math.min(
+      contentHeight,
+      _panelMaxHeight - TokSelect.panelPad * 2,
+    );
+
+    // 桌面平台的 MaterialScrollBehavior 会给每个可滚动区域自动套一个
+    // Scrollbar（内容放得下时也会画出占满全高的 thumb，看起来像一条灰边）。
+    // ZCode 的菜单只有在真的溢出、真的在滚的时候才出现滚动条，所以这里按
+    // "是否真的需要滚动"决定要不要装滚动条。
+    final scrollable = contentHeight > visible + 0.5;
+
+    return SizedBox(
+      height: visible,
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context)
+            .copyWith(scrollbars: scrollable),
+        child: ListView.builder(
+          controller: _scroll,
+          padding: EdgeInsets.zero,
+          itemExtent: extent,
+          itemCount: count,
+          itemBuilder: (context, index) {
+            final option = widget.options[index];
+            final selected = index == _selectedIndex;
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: index == count - 1 ? 0 : TokSelect.itemGap,
+              ),
+              child: HbSelectItemTile(
+                label: option.label,
+                height: _itemHeight(metrics),
+                fontSize: metrics.selectItemFont,
+                selected: selected,
+                highlighted: index == _highlight,
+                enabled: option.enabled,
+                onHover: option.enabled ? () => _setHighlight(index) : null,
+                onTap: option.enabled ? () => _commit(option) : null,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// 下拉项（公开出来是为了让测试能按类型定位，不依赖私有 widget）。
+///
+/// 版式照 ZCode `SelectItem`：min-h-7 + px-2 + py-1 + rounded-md，
+/// 高亮是整块 `bg-menu-hover`(#f0f0f0) 圆角平涂（无渐变、无描边、无图标底），
+/// 选中只是右侧多一个 16px 细勾（`text-foreground-subtle`）。
+class HbSelectItemTile extends StatelessWidget {
+  const HbSelectItemTile({
+    super.key,
+    required this.label,
+    required this.height,
+    required this.selected,
+    required this.highlighted,
+    required this.enabled,
+    this.fontSize = TokSelect.itemFont,
+    this.onTap,
+    this.onHover,
+  });
+
+  final String label;
+  final double height;
+  final bool selected;
+  final bool highlighted;
+  final bool enabled;
+
+  /// 触摸平台放大到 15（桌面 14），由调用方从 [HbMetrics] 取。
+  final double fontSize;
+
+  final VoidCallback? onTap;
+  final VoidCallback? onHover;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onEnter: (_) => onHover?.call(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 80),
+          height: height,
+          padding: const EdgeInsets.symmetric(
+            horizontal: TokSelect.itemPadX,
+            vertical: TokSelect.itemPadY,
+          ),
+          decoration: BoxDecoration(
+            // 高亮（悬停 / 键盘）才有灰底；选中项本身不带底色。
+            color: highlighted && enabled
+                ? AppColor.menuHover
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(TokSelect.itemRadius),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    fontWeight: AppTheme.weightRegular,
+                    height: TokSelect.itemLineHeight,
+                    color: enabled
+                        ? AppColor.foreground
+                        : AppColor.textTertiary,
+                  ),
+                ),
+              ),
+              if (selected) ...[
+                const SizedBox(width: TokSelect.itemGap),
+                HbCheckIcon(
+                  size: TokSelect.checkSize,
+                  color: AppColor.textSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 弹层面板外壳：白底 + 1px 描边 + rounded-lg + CSS `shadow-md` 两层投影。
+///
+/// 阴影必须自己画：Material 的 elevation 是"半透明黑 + 大模糊"的单层，
+/// 和 Tailwind `shadow-md`
+/// (`0 4px 6px -1px rgb(0 0 0/.1), 0 2px 4px -2px rgb(0 0 0/.1)`) 的
+/// 双层收边效果差得很远——这正是之前"面板看着发灰、边缘糊"的原因。
+class _HbSelectPanel extends StatefulWidget {
+  const _HbSelectPanel({
+    required this.width,
+    required this.maxHeight,
+    required this.above,
+    required this.child,
+  });
+
+  final double width;
+  final double maxHeight;
+  final bool above;
+  final Widget child;
+
+  @override
+  State<_HbSelectPanel> createState() => _HbSelectPanelState();
+}
+
+class _HbSelectPanelState extends State<_HbSelectPanel>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    // ZCode: `duration-100` + `fade-in-0` + `zoom-in-95`.
+    duration: Duration(milliseconds: TokSelect.animationMs.round()),
+  )..forward();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final curved = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+    return FadeTransition(
+      opacity: curved,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.95, end: 1).animate(curved),
+        alignment: widget.above ? Alignment.bottomCenter : Alignment.topCenter,
+        child: Container(
+          width: widget.width,
+          constraints: BoxConstraints(maxHeight: widget.maxHeight),
+          clipBehavior: Clip.antiAlias,
+          padding: const EdgeInsets.all(TokSelect.panelPad),
+          decoration: BoxDecoration(
+            color: TokColor.menu,
+            borderRadius: BorderRadius.circular(TokSelect.panelRadius),
+            border: Border.all(color: AppColor.border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: TokSelect.shadowAlpha),
+                offset: Offset(0, TokSelect.shadowOffsetY),
+                blurRadius: TokSelect.shadowBlur,
+                spreadRadius: TokSelect.shadowSpread,
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: TokSelect.shadow2Alpha),
+                offset: Offset(0, TokSelect.shadow2OffsetY),
+                blurRadius: TokSelect.shadow2Blur,
+                spreadRadius: TokSelect.shadow2Spread,
+              ),
+            ],
+          ),
+          // 弹层在 Overlay 里，没有 Scaffold/Material 祖先。不补一个透明的
+          // Material，Text 会退回根部的 DefaultTextStyle（测试里是 Ahem、
+          // 实机上是不带 fontFamily 的系统默认），字号字重对但字体族会变。
+          // 透明 Material 的 elevation 恒为 0，不会引入阴影。
+          child: Material(type: MaterialType.transparency, child: widget.child),
+        ),
+      ),
+    );
+  }
+}
+
+/// ZCode 的箭头：lucide `ChevronDown`（24 视口 `m6 9 6 6 6-6`，圆头圆角，
+/// 2/24 描边 → 16px 下 1.33px）。展开时**不旋转**，这是源码行为。
+class HbChevron extends StatelessWidget {
+  const HbChevron({super.key, required this.size, this.color});
+
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _ChevronPainter(color: color ?? AppColor.textSecondary),
+      ),
+    );
+  }
+}
+
+class _ChevronPainter extends CustomPainter {
+  const _ChevronPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24.0;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = TokSelect.chevronStrokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(6 * scale, 9 * scale)
+        ..lineTo(12 * scale, 15 * scale)
+        ..lineTo(18 * scale, 9 * scale),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ChevronPainter old) => old.color != color;
+}
+
+/// ZCode 的勾：lucide `Check`（24 视口 `M20 6 9 17l-5-5`，圆头），
+/// 16px 下描边 1.33px，颜色 `foreground-subtle`。
+class HbCheckIcon extends StatelessWidget {
+  const HbCheckIcon({super.key, required this.size, this.color});
+
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(
+        painter: _CheckPainter(color: color ?? AppColor.textSecondary),
+      ),
+    );
+  }
+}
+
+class _CheckPainter extends CustomPainter {
+  const _CheckPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24.0;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = TokSelect.checkStrokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(
+      Path()
+        ..moveTo(20 * scale, 6 * scale)
+        ..lineTo(9 * scale, 17 * scale)
+        ..lineTo(4 * scale, 12 * scale),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CheckPainter old) => old.color != color;
+}

@@ -306,39 +306,20 @@ class AppTheme {
         titleTextStyle: text.titleMedium,
         contentTextStyle: text.bodyMedium,
       ),
-      // 下拉面板与菜单：白底 + 1px 描边 + radius 6 + 无阴影，与卡片/输入框
-      // 同一套分层语言（HbDropdown 直接吃这里的样式）。
+      // 下拉面板由 HbSelect 自绘（见 widgets/hb_select.dart），不再走 Material
+      // 的 menuTheme / menuButtonTheme：那两套主题的最小尺寸、墨水扩散、
+      // 焦点环和 elevation 会覆盖掉 ZCode 的规格，v1.5.1–v1.5.5 反复调参仍
+      // 对不上的根因就在这儿。这里只留 popupMenuTheme 给通用右键菜单用。
       popupMenuTheme: PopupMenuThemeData(
         color: AppColor.panel,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         textStyle: text.bodyMedium,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(TokSelect.menuRadius),
+          borderRadius: BorderRadius.circular(TokSelect.panelRadius),
           side: const BorderSide(color: AppColor.border),
         ),
       ),
-      menuTheme: MenuThemeData(
-        style: MenuStyle(
-          backgroundColor: const WidgetStatePropertyAll(AppColor.panel),
-          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-          // ZCode 的下拉面板是"白底 + 1px 描边"分层，没有投影。Material 的
-          // MenuAnchor 默认会给面板加 elevation（悬停/滚动时看得到一圈阴影），
-          // 这里把 elevation 与 shadowColor 都显式清零。
-          elevation: const WidgetStatePropertyAll(0),
-          shadowColor: const WidgetStatePropertyAll(Colors.transparent),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: TokSelect.menuPadY),
-          ),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(TokSelect.menuRadius),
-              side: const BorderSide(color: AppColor.border),
-            ),
-          ),
-        ),
-      ),
-      menuButtonTheme: MenuButtonThemeData(style: _menuItemStyle(touch: touch)),
       progressIndicatorTheme: const ProgressIndicatorThemeData(
         color: AppColor.foreground,
         linearTrackColor: AppColor.surface,
@@ -467,48 +448,6 @@ class AppTheme {
     foregroundColor: const WidgetStatePropertyAll(AppColor.textSecondary),
     overlayColor: const WidgetStatePropertyAll(AppColor.hover),
     iconSize: const WidgetStatePropertyAll(18),
-  );
-
-  /// 下拉菜单项：与输入框同一套字号/内边距/圆角，悬停浅灰，选中浅蓝。
-  static ButtonStyle _menuItemStyle({required bool touch}) => ButtonStyle(
-    minimumSize: WidgetStatePropertyAll(
-      Size(0, touch ? TokSelect.itemHeightMobile : TokSelect.itemHeight),
-    ),
-    padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(
-        horizontal: TokSelect.itemPadX,
-        vertical: TokSelect.itemPadY,
-      ),
-    ),
-    // ZCode 的高亮块左右各缩进（itemInsetX）、自带 itemRadius 圆角，不贯穿
-    // 到面板边缘；项本身用 padding 而不是整行底色来实现这个内缩。
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(TokSelect.itemRadius),
-      ),
-    ),
-    elevation: const WidgetStatePropertyAll(0),
-    textStyle: WidgetStatePropertyAll(
-      TextStyle(
-        fontSize: touch ? TokSelect.itemFontMobile : TokSelect.itemFont,
-        fontWeight: weightRegular,
-        // ZCode 菜单项用 `text-ui-base/relaxed`（1.625），行间才有呼吸感。
-        height: 1.625,
-      ),
-    ),
-    foregroundColor: const WidgetStatePropertyAll(AppColor.foreground),
-    overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-    // ZCode 菜单 hover 用 --color-menu-hover = neutral-100（≈#f0f0f0 实测），
-    // 不是浅蓝（浅蓝 accent 留给"已选中"）。
-    backgroundColor: WidgetStateProperty.resolveWith(
-      (states) =>
-          states.contains(WidgetState.hovered) ||
-              states.contains(WidgetState.pressed) ||
-              states.contains(WidgetState.focused)
-          ? AppColor.menuHover
-          : Colors.transparent,
-    ),
-    iconSize: const WidgetStatePropertyAll(TokSelect.chevronSize),
   );
 
   /// 分段控件：浅灰底槽 + 白底选中项。Material 的默认胶囊形状必须去掉。

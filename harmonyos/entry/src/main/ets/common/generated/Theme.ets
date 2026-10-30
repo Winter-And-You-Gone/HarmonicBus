@@ -143,23 +143,38 @@ export class ControlSpec {
 
 /** SelectSpec: dropdown / select. */
 export class SelectSpec {
-  static readonly menuPadY: number = 8;
-  static readonly menuPadX: number = 8;
-  static readonly menuMaxHeight: number = 280;
-  static readonly menuRadius: number = 10;
-  static readonly menuShadowBlur: number = 16;
-  static readonly menuShadowAlpha: number = 0.12;
-  static readonly viewportGap: number = 2;
-  static readonly itemHeight: number = 34;
-  static readonly itemHeightMobile: number = 46;
-  static readonly itemPadX: number = 10;
-  static readonly itemPadY: number = 6;
+  static readonly triggerPadLeft: number = 12;
+  static readonly triggerPadRight: number = 8;
+  static readonly triggerGap: number = 6;
+  static readonly triggerRadius: number = 8;
+  static readonly chevronSize: number = 16;
+  static readonly chevronStrokeWidth: number = 1.33;
+  static readonly panelPad: number = 4;
+  static readonly panelRadius: number = 8;
+  static readonly panelGap: number = 4;
+  static readonly panelMaxHeight: number = 280;
+  static readonly panelEdgeMargin: number = 8;
+  static readonly shadowOffsetY: number = 4;
+  static readonly shadowBlur: number = 6;
+  static readonly shadowSpread: number = -1;
+  static readonly shadowAlpha: number = 0.1;
+  static readonly shadow2OffsetY: number = 2;
+  static readonly shadow2Blur: number = 4;
+  static readonly shadow2Spread: number = -2;
+  static readonly shadow2Alpha: number = 0.1;
+  static readonly itemGap: number = 2;
+  static readonly itemMinHeight: number = 28;
+  static readonly itemMinHeightMobile: number = 44;
+  static readonly itemPadX: number = 8;
+  static readonly itemPadY: number = 4;
   static readonly itemRadius: number = 6;
   static readonly itemFont: number = 14;
   static readonly itemFontMobile: number = 15;
-  static readonly chevronSize: number = 16;
+  static readonly itemLineHeight: number = 1.625;
   static readonly checkSize: number = 16;
-  static readonly gap: number = 6;
+  static readonly checkStrokeWidth: number = 1.33;
+  static readonly checkInsetRight: number = 8;
+  static readonly animationMs: number = 100;
 }
 
 /** BadgeSpec: status badge (pill). */

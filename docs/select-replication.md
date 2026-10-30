@@ -1,0 +1,205 @@
+# 下拉框（HbSelect）：ZCode 像素级复刻的实现说明
+
+本文是 `app/lib/src/widgets/hb_select.dart` 的设计依据。上游事实来源是
+`X:\tmp\ZCode\packages\ui\src\components\ui\select.tsx`（ZCode 3.17.1），
+数值全部落在 `ui-contract/tokens.json` 的 `select.*`。
+
+## 1. 为什么必须重写，而不是继续调参
+
+v1.5.1–v1.5.5 一直在"调 Material 的参数"，但三个默认组件都把外观写死在渲染
+管线里，令牌只能改到一部分：
+
+| 组件 | 改不动的地方 |
+|---|---|
+| `DropdownButton` | 菜单是 `_DropdownRoute`：宽高、圆角、阴影、行高由路由自算；没有 hover；桌面语义与 ZCode 完全不同 |
+| `DropdownMenu` | 内部固定 `TextField` + `MenuAnchor`，图标与内边距再包一层 |
+| `MenuAnchor` + `MenuItemButton` | 弹层是带 `elevation` 的 `Material`；`MenuItemButton` 自带最小尺寸、水平内边距、`InkSparkle` 墨水扩散、`focusColor` 焦点环、200ms 淡入；`trailingIcon` 参与 Row 布局而不是绝对定位 |
+
+具体到这个项目，`MenuAnchor` 方案里有五个**结构性问题**，无论怎么改 token 都
+消不掉：
+
+1. **内边距叠加**：`MenuStyle.padding` 与内层 `Padding` 各给一次
+   `menuPadY`，面板上下实际是 16px，而 ZCode 是 `p-1` = 4px。
+2. **触发器二次分配**：闭合态复用 `InputDecorator`，它的 `contentPadding`、
+   `isDense`、suffix 约束会再分配一次内边距，`pl-3 / pr-2`（12/8）永远对不上。
+3. **阴影不是 CSS `shadow-md`**：Material 的 `elevation` 是单层大模糊，ZCode
+   是 `0 4px 6px -1px` + `0 2px 4px -2px` 两层收边，视觉上 Material 发灰发散。
+4. **高亮状态重复**：`MenuItemButton` 同时画 hover、focus、splash 三种覆盖层，
+   ZCode 只有一种 `data-[highlighted]` 平涂。
+5. **打开时没有"高亮已选项"**：radix 打开面板会把焦点放到当前选中项，所以
+   截图里那行浅灰块其实是 `highlighted`，不是"选中项自带底色"。Material
+   没有这个行为，于是要么没有灰块、要么给选中项加底色——两种都错。
+
+结论：**这是组件架构问题，不是参数问题。** 参数只负责最后 5%，前 95% 是渲染管线。
+
+## 2. 组件分层
+
+```
+ui-contract/tokens.json        select.*  ← 唯一数值来源
+        │  scripts/gen-ui-tokens.py
+        ▼
+theme/generated/tokens.g.dart  TokSelect
+        │
+        ▼
+widgets/hb_select.dart
+  ├─ HbSelect<T>               状态机：值 / 展开 / 高亮 / 键盘 / Overlay 生命周期
+  │   ├─ _buildTrigger()       自绘触发器：Container + Border + Row
+  │   ├─ _buildOverlay()       OverlayEntry → Stack → CompositedTransformFollower
+  │   ├─ _HbSelectPanel        面板外壳：白底 / 1px 描边 / rounded-lg / CSS shadow-md / 100ms zoom+fade
+  │   └─ _buildList()          定高 ListView（itemExtent，永远只渲染可视项）
+  ├─ HbSelectItemTile          选项：hover/selected/disabled 三态 + 右侧细勾
+  ├─ HbChevron / HbCheckIcon   自绘 lucide 图标（1.33px 描边，圆头）
+  └─ HbSelectOption<T>         数据
+        │
+        ▼
+widgets/hb_dropdown.dart       HbDropdown<T> / AudioDeviceDropdown —— 只做业务类型翻译
+```
+
+`HbSelect` 不依赖 `InputDecorator`、`MenuAnchor`、`PopupMenuButton`、`InkWell`，
+所以它身上不会再出现任何"Material 默认值"。
+
+## 3. 状态与生命周期
+
+| 状态 | 类型 | 说明 |
+|---|---|---|
+| `value` | `T?`（外部传入） | 当前值；找不到对应项时触发器显示 `placeholder` |
+| `_open` | `bool` | 面板是否展开 |
+| `_highlight` | `int` | ZCode 的 `data-highlighted`：**鼠标悬停与键盘选择共用一个**，所以永远只有一行灰底 |
+| `_above` | `bool` | 下方空间不足且上方更宽裕时向上翻 |
+| `_hovered` / `_buttonFocused` | `bool` | 触发器描边状态机（默认 / hover / focus 都走 `border-hover`） |
+| `_typeBuffer` + `_typeTimer` | `String` / `Timer` | 首字母跳转，500ms 内累积 |
+
+展开流程：
+
+```
+onTap / Enter / ArrowDown
+  → _openPanel()
+      ├─ 量触发器 RenderBox（宽度、上下可用空间）
+      ├─ 决定 _above 与 _panelMaxHeight
+      ├─ _highlight = 当前选中项（没有则第一个可用项）
+      ├─ Overlay.insert(OverlayEntry(builder: _buildOverlay))
+      ├─ setState(_open = true) + _focusNode.requestFocus()
+      └─ 下一帧把 _highlight 滚进可视区
+```
+
+收回：`_close()` → `_entry.remove()` → `setState(_open = false)` → 可选回焦。
+
+> **踩过的坑**：弹层是独立的 `OverlayEntry` 元素树，`setState` 只重建触发器。
+> 高亮变化必须 `_entry.markNeedsBuild()`，否则鼠标划过 / 方向键移动都不会重绘
+> 面板（`_setHighlight` 就是干这个的）。
+
+## 4. Overlay 与定位
+
+```dart
+CompositedTransformTarget(link: _link, child: trigger)   // 触发器
+...
+Positioned(left: 0, top: 0,
+  child: CompositedTransformFollower(
+    link: _link,
+    showWhenUnlinked: false,
+    targetAnchor: _above ? Alignment.topLeft : Alignment.bottomLeft,
+    followerAnchor: _above ? Alignment.bottomLeft : Alignment.topLeft,
+    offset: Offset(0, _above ? -panelGap : panelGap),
+    child: panel,
+  ))
+```
+
+* 用 `LayerLink` 而不是算绝对坐标：页面滚动、窗口移动时弹层自动跟随，不需要
+  监听 `Scrollable`。
+* 面板宽度直接取触发器宽度（`_triggerWidth`），长选项不会撑宽面板。
+* 上下翻转判据：下方放不下 **且** 上方更宽裕才翻；否则保持下方并滚动。
+* `didChangeMetrics()`（窗口缩放 / DPI 变化）直接关闭面板，避免停在错误位置。
+
+## 5. 桌面交互
+
+| 输入 | 行为 |
+|---|---|
+| 单击触发器 | 开 / 关（toggle） |
+| 点击面板外 | 关闭（`TapRegion` 同组 + `onTapOutside`） |
+| `Esc` | 关闭并回焦 |
+| `↑` / `↓` | 移动高亮（跳过 disabled），自动滚动到可视区 |
+| `Home` / `End` | 首 / 末个可用项 |
+| `PageUp` / `PageDown` | 一次 5 项 |
+| `Enter` / `Space` | 提交高亮项 |
+| `Tab` | 收起并让焦点正常移走 |
+| 首字母 | 500ms 内累积，按前缀跳转 |
+| 鼠标滚轮 | `ListView` 原生滚动（面板最大高 280，超出即滚动） |
+
+焦点始终在触发器上，面板里的选项不参与焦点遍历——这样 `Tab` 不会在菜单项之间
+打转，也不需要给每一项画焦点环。
+
+## 6. 令牌表（`ui-contract/tokens.json` → `select.*`）
+
+| 令牌 | 值 | ZCode 类名 | 说明 |
+|---|---|---|---|
+| `triggerPadLeft` | 12 | `pl-3` | |
+| `triggerPadRight` | 8 | `pr-2` | |
+| `triggerGap` | 6 | `gap-1.5` | 文本与箭头之间 |
+| `triggerRadius` | 8 | `rounded-lg` | |
+| `chevronSize` | 16 | `size-4` | |
+| `chevronStrokeWidth` | 1.33 | lucide 2/24 视口 | 16px 下折算 |
+| `panelPad` | 4 | `p-1` | |
+| `panelRadius` | 8 | `rounded-lg` | |
+| `panelGap` | 4 | radix `sideOffset` | 触发器与面板的缝 |
+| `panelMaxHeight` | 280 | `max-h-(--radix-select-content-available-height)` | 本项目取固定上限 |
+| `panelEdgeMargin` | 8 | — | 距视口边缘的最小留白 |
+| `shadowOffsetY/Blur/Spread/Alpha` | 4 / 6 / -1 / 0.10 | `shadow-md` 第一层 | |
+| `shadow2OffsetY/Blur/Spread/Alpha` | 2 / 4 / -2 / 0.10 | `shadow-md` 第二层 | |
+| `itemGap` | 2 | `gap-0.5` | 项与项之间 |
+| `itemMinHeight` | 28 | `min-h-7` | 实际高度由行高撑开（≈30.75） |
+| `itemPadX` / `itemPadY` | 8 / 4 | `px-2 py-1` | |
+| `itemRadius` | 6 | `rounded-md` | |
+| `itemFont` | 14 | `text-ui-base` | 触摸 15 |
+| `itemLineHeight` | 1.625 | `text-ui-base/relaxed` | 撑开高度的真正来源 |
+| `checkSize` / `checkStrokeWidth` | 16 / 1.33 | `size-4` lucide `Check` | |
+| `checkInsetRight` | 8 | `right-2` | 勾距项右边缘 |
+| `animationMs` | 100 | `duration-100` | fade + zoom-95 |
+
+颜色不新增令牌，复用既有语义色：
+
+| 用途 | 令牌 | 值 |
+|---|---|---|
+| 触发器底 | `input` | `#FFFFFF` |
+| 触发器描边 / 面板描边 | `border` | `#0D0D0D1A` |
+| 触发器 hover / focus / 展开描边 | `borderHover` | `#0D0D0D26` |
+| 面板底 | `menu` | `#FFFFFF` |
+| 高亮块 | `menuHover` | `#F0F0F0` |
+| 正文 | `foreground` | `#262626` |
+| 箭头 / 勾 | `foregroundSubtle` | `#26262699` |
+| 禁用文字 | `foregroundSubtlest` | `#26262666` |
+
+## 7. 与 ZCode 的类名对照
+
+| ZCode | 本项目 |
+|---|---|
+| `selectTriggerVariants({variant:'input', size:'lg'})` | `_buildTrigger` + `select.trigger*` |
+| `SelectPrimitive.Portal` | `OverlayEntry(rootOverlay: true)` |
+| `SelectPrimitive.Content`（`p-1 rounded-lg border bg-menu shadow-md duration-100`） | `_HbSelectPanel` |
+| `SelectPrimitive.Viewport`（`flex flex-col gap-0.5`） | `ListView` + `itemExtent = itemH + itemGap` |
+| `SelectItem`（`min-h-7 rounded-md px-2 py-1 data-[highlighted]:bg-menu-hover`） | `HbSelectItemTile` |
+| `ItemIndicator <CheckIcon size-4 right-2>` | `HbCheckIcon` + `Row` 尾部 |
+| `CollisionFilter` / 自动翻转 | `_above` 判据 |
+| `aria-expanded` 焦点保持 | `Focus` 常驻触发器 + `TapRegion` |
+
+## 8. 与源码的刻意差异
+
+| 项 | ZCode | 本项目 | 原因 |
+|---|---|---|---|
+| 面板定位 | 默认 `position="item-aligned"`（面板盖住触发器，选中项对齐触发器） | 默认在下方展开，空间不足才上翻 | 本项目的下拉是"设置项"，盖住字段会让用户失去上下文；宽度仍严格等于触发器 |
+| 面板最大高 | 由视口可用高度决定 | 280 上限 | 设备列表通常 3–10 项，固定上限更好预测 |
+| 面板宽度 | `min-w-(--radix-select-trigger-width)` | 严格等于触发器宽度 | 长设备名不应撑宽面板（本项目设备名可能很长） |
+| 箭头旋转 | 不旋转 | 不旋转（v1.5.5 之前的"展开上翻"已移除） | 对齐源码 |
+
+## 9. 如果还需要继续微调，按这个顺序
+
+1. **`itemLineHeight` / `itemFont`**：观感"挤不挤"的第一来源。ZCode 的参考截图
+   里 `--ui-font-size` 是 18（不是默认 14），若按 14 复刻仍显小，先动这两个
+   （18 → `itemFont=18`、`itemMinHeight=34`、`triggerHeight` 需同步到 36）。
+2. **`panelPad`（4 → 6）**：面板留白；ZCode 是 4，但 18px 字号下 4 显得紧。
+3. **`panelRadius`（8 → 10）**：想更"圆润"就加，但控件圆角要一起加，否则
+   下拉框比输入框圆。
+4. **`shadowAlpha`（0.10 → 0.08）**：觉得浮层"重"就减。
+5. **`itemGap`（2 → 1）**：想更紧凑。
+
+**不要**再动 `triggerPadLeft/Right` 与 `checkInsetRight`——它们是像素对位的锚点，
+改了会连带破坏文字基线。

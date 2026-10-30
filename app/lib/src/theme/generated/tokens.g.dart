@@ -156,23 +156,38 @@ class TokControl {
 class TokSelect {
   TokSelect._();
 
-  static const double menuPadY = 8.0;
-  static const double menuPadX = 8.0;
-  static const double menuMaxHeight = 280.0;
-  static const double menuRadius = 10.0;
-  static const double menuShadowBlur = 16.0;
-  static const double menuShadowAlpha = 0.12;
-  static const double viewportGap = 2.0;
-  static const double itemHeight = 34.0;
-  static const double itemHeightMobile = 46.0;
-  static const double itemPadX = 10.0;
-  static const double itemPadY = 6.0;
+  static const double triggerPadLeft = 12.0;
+  static const double triggerPadRight = 8.0;
+  static const double triggerGap = 6.0;
+  static const double triggerRadius = 8.0;
+  static const double chevronSize = 16.0;
+  static const double chevronStrokeWidth = 1.33;
+  static const double panelPad = 4.0;
+  static const double panelRadius = 8.0;
+  static const double panelGap = 4.0;
+  static const double panelMaxHeight = 280.0;
+  static const double panelEdgeMargin = 8.0;
+  static const double shadowOffsetY = 4.0;
+  static const double shadowBlur = 6.0;
+  static const double shadowSpread = -1.0;
+  static const double shadowAlpha = 0.1;
+  static const double shadow2OffsetY = 2.0;
+  static const double shadow2Blur = 4.0;
+  static const double shadow2Spread = -2.0;
+  static const double shadow2Alpha = 0.1;
+  static const double itemGap = 2.0;
+  static const double itemMinHeight = 28.0;
+  static const double itemMinHeightMobile = 44.0;
+  static const double itemPadX = 8.0;
+  static const double itemPadY = 4.0;
   static const double itemRadius = 6.0;
   static const double itemFont = 14.0;
   static const double itemFontMobile = 15.0;
-  static const double chevronSize = 16.0;
+  static const double itemLineHeight = 1.625;
   static const double checkSize = 16.0;
-  static const double gap = 6.0;
+  static const double checkStrokeWidth = 1.33;
+  static const double checkInsetRight = 8.0;
+  static const double animationMs = 100.0;
 }
 
 /// TokBadge: status badge (pill).

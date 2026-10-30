@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "dev.harmonicbus.harmony",
     "vendor": "harmonicbus",
-    "versionCode": 1005005,
-    "versionName": "1.5.5",
+    "versionCode": 1006000,
+    "versionName": "1.6.0",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

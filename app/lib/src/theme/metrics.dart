@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
@@ -39,19 +41,26 @@ class HbMetrics {
   double get buttonHeight =>
       touch ? TokControl.buttonHeightMobile : TokControl.buttonHeight;
 
-  double get selectItemHeight =>
-      touch ? TokSelect.itemHeightMobile : TokSelect.itemHeight;
+  /// 下拉项高度：ZCode 是 min-h-7(28) 由行高撑开，实际高度 = 字号×1.625 + 上下
+  /// 内边距；按同一公式算，不要把它写死成 28。
+  double get selectItemHeight {
+    final text = selectItemFont * TokSelect.itemLineHeight;
+    return math.max(selectItemMinHeight, text + TokSelect.itemPadY * 2);
+  }
+
+  double get selectItemMinHeight =>
+      touch ? TokSelect.itemMinHeightMobile : TokSelect.itemMinHeight;
 
   double get selectItemFont =>
       touch ? TokSelect.itemFontMobile : TokSelect.itemFont;
 
   double get selectItemPadX => TokSelect.itemPadX;
 
-  double get selectMenuPadY => TokSelect.menuPadY;
+  double get selectMenuPadY => TokSelect.panelPad;
 
-  double get selectMenuRadius => TokSelect.menuRadius;
+  double get selectMenuRadius => TokSelect.panelRadius;
 
-  double get selectMenuMaxHeight => TokSelect.menuMaxHeight;
+  double get selectMenuMaxHeight => TokSelect.panelMaxHeight;
 
   double get selectChevronSize => TokSelect.chevronSize;
 

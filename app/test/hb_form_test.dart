@@ -1,76 +1,86 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/theme/app_theme.dart';
 import 'package:harmonic_bus/src/theme/generated/tokens.g.dart';
 import 'package:harmonic_bus/src/widgets/hb_dropdown.dart';
 import 'package:harmonic_bus/src/widgets/hb_field.dart';
+import 'package:harmonic_bus/src/widgets/hb_select.dart';
 
 /// ZCode 表单控件的观感（现场反馈"输入框和下拉框没有完全复刻"）：
 ///
 /// 1. 聚焦 / 展开只加深描边，底色不变（源码：zai-light 的 input-focused == input）；
 /// 2. 控件高度按 ZCode `size=lg`：桌面 32、触摸 48；
 /// 3. 标签在框外上方独立一行，不压进 1px 描边的缺口；
-/// 4. 下拉面板与锚点同宽；高亮块左右内缩 + 圆角，不贯穿面板；
-/// 5. 下拉箭头是 1px 折线自绘。
+/// 4. 下拉面板与触发器同宽、面板内边距 p-1、选项之间 gap-0.5；
+/// 5. 下拉箭头是 1px 折线自绘，展开不旋转；
+/// 6. 打开时高亮落在已选项上（radix 行为），选中项本身没有底色只有勾。
 void main() {
   Widget host(Widget child) => MaterialApp(
-    theme: AppTheme.light(),
+    // flutter_test 默认平台是 android（触摸档 48 高）；下拉框的像素级规格
+    // 是桌面档，所以这里显式声明 windows。
+    theme: AppTheme.light(platform: TargetPlatform.windows),
     home: Scaffold(
       body: Center(child: SizedBox(width: 320, child: child)),
     ),
   );
 
-  Color? fillOf(WidgetTester tester) => tester
-      .widget<InputDecorator>(find.byType(InputDecorator))
-      .decoration
-      .fillColor;
+  Widget dropdown({String? value, ValueChanged<String>? onChanged}) =>
+      HbDropdown<String>(
+        label: '采集设备',
+        value: value ?? 'a',
+        items: const [
+          HbDropdownItem(value: 'a', label: '扬声器 A'),
+          HbDropdownItem(value: 'b', label: '扬声器 B'),
+          HbDropdownItem(value: 'c', label: '耳机 C'),
+        ],
+        onChanged: onChanged ?? (_) {},
+      );
+
+  /// 触发器是 HbSelect 子树里的第一个 AnimatedContainer（选项的在 Overlay 里）。
+  BoxDecoration triggerDecoration(WidgetTester tester) {
+    final container = tester.widget<AnimatedContainer>(
+      find
+          .descendant(
+            of: find.byType(HbSelect<String>),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    return container.decoration! as BoxDecoration;
+  }
+
+  double triggerHeight(WidgetTester tester) => tester
+      .getSize(
+        find
+            .descendant(
+              of: find.byType(HbSelect<String>),
+              matching: find.byType(AnimatedContainer),
+            )
+            .first,
+      )
+      .height;
 
   testWidgets('输入框：聚焦只加深描边，底色始终纯白（源码口径）', (tester) async {
     await tester.pumpWidget(host(const HbTextField(label: '群组名称')));
-    expect(fillOf(tester), AppColor.input);
+    Color? fillOf() => tester
+        .widget<InputDecorator>(find.byType(InputDecorator))
+        .decoration
+        .fillColor;
+    expect(fillOf(), AppColor.input);
     expect(AppColor.input, const Color(0xFFFFFFFF));
 
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
     // 源码事实：Zai Light 的 input-focused 就是 input 本身，不做底色变化。
     expect(AppColor.inputFocused, AppColor.input);
-    expect(fillOf(tester), AppColor.input);
+    expect(fillOf(), AppColor.input);
 
-    // 失焦（点空白处）回到未激活态。
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    expect(fillOf(tester), AppColor.input);
-  });
-
-  testWidgets('下拉框：闭合纯白，展开也不改底色，选中后仍纯白', (tester) async {
-    String? value;
-    await tester.pumpWidget(
-      host(
-        HbDropdown<String>(
-          label: '采集设备',
-          value: 'a',
-          items: const [
-            HbDropdownItem(value: 'a', label: '扬声器 A'),
-            HbDropdownItem(value: 'b', label: '扬声器 B'),
-          ],
-          onChanged: (v) => value = v,
-        ),
-      ),
-    );
-    expect(fillOf(tester), AppColor.input);
-
-    await tester.tap(find.byType(InkWell).first);
-    await tester.pumpAndSettle();
-    // ZCode 源码：zai-light 里 `--color-input-focused` 等于 `--color-input`，
-    // 即展开/聚焦**不改底色**，反馈只有描边加深（v1.5.1 的 #fafafa 是误读
-    // @theme 默认值，v1.5.4 按源码纠正）。
-    expect(AppColor.inputFocused, AppColor.input);
-    expect(fillOf(tester), AppColor.input);
-
-    await tester.tap(find.text('扬声器 B'));
-    await tester.pumpAndSettle();
-    expect(value, 'b');
-    expect(fillOf(tester), AppColor.input);
+    expect(fillOf(), AppColor.input);
   });
 
   testWidgets('控件高度：桌面 32、触摸 48（ZCode size=lg = h-8）', (tester) async {
@@ -93,7 +103,6 @@ void main() {
     final mobile = await heightFor(TargetPlatform.android);
     expect(desktop, closeTo(TokControl.fieldHeight, 1));
     expect(mobile, closeTo(TokControl.fieldHeightMobile, 1));
-    // 源码口径：桌面 32（input size=lg），触摸平台放大到 48。
     expect(desktop, 32);
     expect(mobile, 48);
   });
@@ -102,125 +111,168 @@ void main() {
     await tester.pumpWidget(host(const HbTextField(label: '采集设备')));
     final labelRect = tester.getRect(find.text('采集设备'));
     final fieldRect = tester.getRect(find.byType(TextField));
-    // 标签整体在输入框上方（允许 1px 抗锯齿误差）。
     expect(labelRect.bottom, lessThanOrEqualTo(fieldRect.top + 1));
-    // 且不在 InputDecoration 里（那里会压到描边上）。
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.decoration?.labelText, isNull);
   });
 
-  testWidgets('下拉面板与锚点同宽', (tester) async {
-    await tester.pumpWidget(
-      host(
-        HbDropdown<String>(
-          label: '采集设备',
-          value: 'a',
-          items: const [
-            HbDropdownItem(value: 'a', label: '扬声器 A'),
-            HbDropdownItem(value: 'b', label: '一个特别特别长的设备名字用来撑宽面板'),
-          ],
-          onChanged: (_) {},
-        ),
-      ),
-    );
-    final anchorWidth = tester.getSize(find.byType(InputDecorator)).width;
-    await tester.tap(find.byType(InkWell).first);
+  testWidgets('下拉触发器：高度/圆角/描边/底色全部走令牌，且不用 InputDecorator', (tester) async {
+    await tester.pumpWidget(host(dropdown()));
     await tester.pumpAndSettle();
-    // 面板宽度＝锚点宽度（不随长选项撑宽）；项宽再左右各减面板内边距 p-1
-    // ——ZCode 的"高亮块不贯穿"来自 SelectContent 的 p-1，而不是选项自带 inset。
-    final item = tester.getSize(find.byType(MenuItemButton).first);
+
+    // 自绘触发器：不再复用一个会二次分配内边距的 InputDecorator。
     expect(
-      item.width,
-      closeTo(anchorWidth - TokSelect.menuPadX * 2, 1),
-      reason: '项宽应为锚点宽减去面板左右内边距',
+      find.descendant(
+        of: find.byType(HbSelect<String>),
+        matching: find.byType(InputDecorator),
+      ),
+      findsNothing,
     );
-    expect(item.width, lessThan(anchorWidth));
+    expect(triggerHeight(tester), TokControl.fieldHeight);
+    expect(triggerHeight(tester), 32);
+
+    final decoration = triggerDecoration(tester);
+    expect(decoration.color, AppColor.input);
+    expect(
+      (decoration.borderRadius! as BorderRadius).topLeft.x,
+      TokSelect.triggerRadius,
+    );
+    expect((decoration.border! as Border).top.width, 1);
+    expect((decoration.border! as Border).top.color, AppColor.border);
   });
 
-  testWidgets('选中项没有底色（ZCode 实测只有勾），灰底只用于悬停', (tester) async {
-    await tester.pumpWidget(
-      host(
-        HbDropdown<String>(
-          label: '采集设备',
-          value: 'a',
-          items: const [
-            HbDropdownItem(value: 'a', label: '扬声器 A'),
-            HbDropdownItem(value: 'b', label: '扬声器 B'),
-          ],
-          onChanged: (_) {},
-        ),
-      ),
-    );
-    await tester.tap(find.byType(InkWell).first);
+  testWidgets('下拉面板与触发器同宽，项宽 = 触发器等宽减面板 p-1', (tester) async {
+    await tester.pumpWidget(host(dropdown()));
+    final triggerWidth = tester.getSize(find.byType(HbSelect<String>)).width;
+    expect(triggerWidth, 320);
+
+    await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
 
-    // 选中项（第一项）背景必须透明：ZCode 的选中反馈是右侧勾，不是浅蓝底。
-    final buttons = tester.widgetList<MenuItemButton>(
-      find.byType(MenuItemButton),
+    final tiles = tester.widgetList<HbSelectItemTile>(
+      find.byType(HbSelectItemTile),
     );
-    expect(buttons.length, 2);
-    final selectedBg = buttons.first.style?.backgroundColor?.resolve({});
+    expect(tiles.length, 3);
+    for (final tile in tiles) {
+      expect(tile.selected, isA<bool>());
+    }
+    final tileWidth = tester.getSize(find.byType(HbSelectItemTile).first).width;
+    // CSS 是 border-box：面板宽度＝触发器宽度，内容区还要再扣掉两侧各 1px
+    // 描边和 p-1 的 4px 内边距，所以选项宽 = 320 − (4+1)×2。
     expect(
-      selectedBg == null || selectedBg == Colors.transparent,
-      isTrue,
-      reason: '选中项不应有底色，实际 $selectedBg',
+      tileWidth,
+      closeTo(triggerWidth - (TokSelect.panelPad + 1) * 2, 0.01),
     );
-    // 且不能是品牌蓝系的浅蓝（历史错误）。
-    expect(selectedBg, isNot(AppColor.accent));
+    expect(tileWidth, lessThan(triggerWidth));
   });
 
-  testWidgets('闭合态下拉框：锚点必须是透明 Material，不引入投影', (tester) async {
-    await tester.pumpWidget(
-      host(
-        HbDropdown<String>(
-          label: '采集设备',
-          value: 'a',
-          items: const [HbDropdownItem(value: 'a', label: '扬声器 A')],
-          onChanged: (_) {},
-        ),
-      ),
-    );
+  testWidgets('打开时高亮落在已选项上；移开后选中项没有底色但有勾', (tester) async {
+    await tester.pumpWidget(host(dropdown(value: 'b')));
+    await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
 
-    // 现场反馈"下拉框下方有阴影"：根因是 InkWell/InputDecorator 没有 Material
-    // 祖先时，Flutter 会隐式插一个带 elevation 的 Material。锚点处必须是我们
-    // 显式放的透明 Material，且整棵子树里不能出现 elevation > 0 的 Material。
-    final anchorMaterial = tester.widget<Material>(
-      find
-          .ancestor(
-            of: find.byType(InputDecorator),
-            matching: find.byType(Material),
-          )
-          .first,
+    // radix: 打开面板时高亮（data-highlighted）落在当前选中项 —— 截图里那行
+    // 浅灰块就是它，而不是"选中项自带底色"。
+    var tiles = tester.widgetList<HbSelectItemTile>(
+      find.byType(HbSelectItemTile),
     );
-    expect(anchorMaterial.type, MaterialType.transparency);
-    expect(anchorMaterial.elevation, 0);
+    expect(tiles.elementAt(1).highlighted, isTrue);
+    expect(tiles.elementAt(1).selected, isTrue);
 
-    // 闭合态不得有任何投影（v1.5.2 现场反馈的"灰块"）；面板阴影只在展开后出现，
-    // 那条断言放到展开态用例里（ZCode SelectContent 本身就是 shadow-md）。
+    // 鼠标移到第一项：高亮移走，选中项回到无底色，但勾还在。
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(find.byType(HbSelectItemTile).first));
+    await tester.pumpAndSettle();
+
+    tiles = tester.widgetList<HbSelectItemTile>(find.byType(HbSelectItemTile));
+    expect(tiles.elementAt(0).highlighted, isTrue);
+    expect(tiles.elementAt(1).highlighted, isFalse);
+    expect(tiles.elementAt(1).selected, isTrue);
+    expect(find.byType(HbCheckIcon), findsOneWidget, reason: '选中项只有勾，没有底色');
+  });
+
+  testWidgets('桌面交互：再次点击收起、Esc 收起、点击外部收起', (tester) async {
+    await tester.pumpWidget(host(dropdown()));
+
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    expect(find.byType(HbSelectItemTile), findsWidgets);
+
+    // 再次点击触发器 → 收起。
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    expect(find.byType(HbSelectItemTile), findsNothing);
+
+    // Esc 收起。
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(HbSelectItemTile), findsNothing);
+
+    // 点击面板之外收起。
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(HbSelectItemTile), findsNothing);
+  });
+
+  testWidgets('键盘：方向键移动高亮，Enter 确认并回写值', (tester) async {
+    String? picked;
+    await tester.pumpWidget(
+      host(dropdown(value: 'a', onChanged: (value) => picked = value)),
+    );
+
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    // 打开时高亮在 'a'，按两次下键到 'c'。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(picked, 'c');
+    expect(find.byType(HbSelectItemTile), findsNothing);
+  });
+
+  testWidgets('闭合态没有 Material 投影；展开阴影来自自绘 BoxShadow', (tester) async {
+    await tester.pumpWidget(host(dropdown()));
+    await tester.pumpAndSettle();
+
     final closedRaised = tester
         .widgetList<Material>(find.byType(Material))
-        .where((m) => m.elevation > 0)
+        .where((material) => material.elevation > 0)
         .toList();
     expect(closedRaised, isEmpty, reason: '闭合态不应存在 elevation > 0 的 Material');
 
-    await tester.tap(find.byType(InkWell).first);
+    await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
+
+    // 展开后仍然没有靠 elevation 撑起来的 Material：ZCode 的 shadow-md 是
+    // CSS 双层投影，用 BoxShadow 画，Material 的 elevation 画不出那个收边。
     final openRaised = tester
         .widgetList<Material>(find.byType(Material))
-        .where((m) => m.elevation > 0)
+        .where((material) => material.elevation > 0)
         .toList();
-    expect(openRaised, isNotEmpty, reason: '展开面板应有 ZCode 的 shadow-md 投影');
-  });
+    expect(openRaised, isEmpty);
 
-  test('菜单项高亮：ZCode 规格是面板 p-1 留白 + 选项自身圆角，不贯穿面板', () {
-    final theme = AppTheme.light();
-    final shape = theme.menuButtonTheme.style?.shape?.resolve({});
-    expect(shape, isA<RoundedRectangleBorder>());
-    final radius = (shape! as RoundedRectangleBorder).borderRadius;
-    expect(radius, BorderRadius.circular(TokSelect.itemRadius));
-    expect(radius, isNot(BorderRadius.zero));
-    // 高亮块不贴面板描边：留白由面板内边距提供。
-    expect(TokSelect.menuPadX, greaterThan(0));
+    final panel = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.byType(HbSelectItemTile).first,
+            matching: find.byType(Container),
+          )
+          .last,
+    );
+    final shadows = (panel.decoration! as BoxDecoration).boxShadow!;
+    expect(shadows.length, 2, reason: 'shadow-md 是两层');
+    expect(shadows.first.offset.dy, TokSelect.shadowOffsetY);
+    expect(shadows.first.blurRadius, TokSelect.shadowBlur);
+    expect(shadows.first.spreadRadius, TokSelect.shadowSpread);
   });
 }
