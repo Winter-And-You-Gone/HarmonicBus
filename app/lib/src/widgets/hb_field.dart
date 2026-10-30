@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
 import '../theme/metrics.dart';
 
@@ -13,7 +14,11 @@ import '../theme/metrics.dart';
 /// 触摸平台（Android）高度 44、字号 15；桌面 32 / 13。之前写死在页面里的
 /// `InputDecoration(...)` 各写各的，就是"安卓输入框太小"和"同组件不同样式"
 /// 的来源。
-class HbTextField extends StatelessWidget {
+///
+/// ZCode 的输入框在**聚焦时底色会从纯白变成 `neutral-50`（#fafafa）**，边框
+/// 同时加深——这是它"输入框一眼就能看出被激活"的关键，Material 的
+/// `InputDecoration` 没有这个状态位，所以这里自己跟焦点换 fillColor。
+class HbTextField extends StatefulWidget {
   const HbTextField({
     super.key,
     this.fieldKey,
@@ -40,19 +45,51 @@ class HbTextField extends StatelessWidget {
   final bool autofocus;
 
   @override
+  State<HbTextField> createState() => _HbTextFieldState();
+}
+
+class _HbTextFieldState extends State<HbTextField> {
+  final FocusNode _focus = FocusNode();
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocusChange);
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocusChange);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (_focused != _focus.hasFocus) {
+      setState(() => _focused = _focus.hasFocus);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final metrics = HbMetrics.of(context);
     return TextField(
-      key: fieldKey,
-      controller: controller,
-      enabled: enabled,
-      obscureText: obscureText,
-      keyboardType: keyboardType,
-      onChanged: onChanged,
-      autofocus: autofocus,
+      key: widget.fieldKey,
+      controller: widget.controller,
+      focusNode: _focus,
+      enabled: widget.enabled,
+      obscureText: widget.obscureText,
+      keyboardType: widget.keyboardType,
+      onChanged: widget.onChanged,
+      autofocus: widget.autofocus,
       textAlignVertical: TextAlignVertical.center,
       style: metrics.fieldTextStyle,
-      decoration: InputDecoration(labelText: label, hintText: hint),
+      decoration: InputDecoration(
+        labelText: widget.label,
+        hintText: widget.hint,
+        fillColor: _focused ? AppColor.inputFocused : AppColor.input,
+      ),
     );
   }
 }

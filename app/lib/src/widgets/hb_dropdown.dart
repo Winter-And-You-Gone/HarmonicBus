@@ -126,10 +126,20 @@ class _HbDropdownState<T> extends State<HbDropdown<T>> {
               decoration: InputDecoration(
                 labelText: widget.label,
                 enabled: widget.enabled,
-                suffixIcon: Icon(
-                  _open ? Icons.expand_less : Icons.expand_more,
-                  size: metrics.selectChevronSize,
-                  color: AppColor.textSecondary,
+                // ZCode：下拉展开时（aria-expanded=true）底色转 neutral-50，
+                // 与输入框聚焦同一套反馈，闭合态是纯白。
+                fillColor: _open ? AppColor.inputFocused : AppColor.input,
+                // 自绘 1px 折线箭头：Material 的 expand_more 是实心填充字形，
+                // 笔画随字号变粗且末端是圆的；ZCode 的箭头是细线、平齐端点。
+                suffixIcon: SizedBox(
+                  width: metrics.selectChevronSize,
+                  height: metrics.selectChevronSize,
+                  child: CustomPaint(
+                    painter: _ChevronPainter(
+                      up: _open,
+                      color: AppColor.textSecondary,
+                    ),
+                  ),
                 ),
                 suffixIconConstraints: BoxConstraints(
                   minWidth: metrics.selectChevronSize + Dimens.sm,
@@ -202,4 +212,40 @@ class AudioDeviceDropdown extends StatelessWidget {
       ],
     );
   }
+}
+
+/// ZCode 风格的下拉箭头：1px 折线，端点平齐。
+class _ChevronPainter extends CustomPainter {
+  const _ChevronPainter({required this.up, required this.color});
+
+  final bool up;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.miter
+      ..style = PaintingStyle.stroke;
+    final w = size.width;
+    final h = size.height;
+    // 箭头占控件中间偏下一点：5x5 逻辑像素的 V，视觉重量与 ZCode 一致。
+    final cx = w / 2;
+    final cy = h / 2;
+    const arm = 4.0;
+    const rise = 2.5;
+    final dy = up ? rise : -rise;
+    canvas.drawPath(
+      Path()
+        ..moveTo(cx - arm, cy + dy)
+        ..lineTo(cx, cy - dy)
+        ..lineTo(cx + arm, cy + dy),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ChevronPainter old) => old.up != up || old.color != color;
 }

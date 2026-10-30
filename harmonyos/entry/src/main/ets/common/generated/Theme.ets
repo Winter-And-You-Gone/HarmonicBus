@@ -10,6 +10,7 @@ export class Colors {
   static readonly panel: string = '#FFFFFFFF';
   static readonly card: string = '#FFFFFFFF';
   static readonly input: string = '#FFFFFFFF';
+  static readonly inputFocused: string = '#FFFAFAFA';
   static readonly surface: string = '#0D0D0D08';
   static readonly border: string = '#0D0D0D1A';
   static readonly borderHover: string = '#0D0D0D26';
@@ -52,6 +53,7 @@ export class DarkColors {
   static readonly panel: string = '#FF202020';
   static readonly card: string = '#FF2B2B2B';
   static readonly input: string = '#FF2B2B2B';
+  static readonly inputFocused: string = '#FF232323';
   static readonly surface: string = '#FFFFFF08';
   static readonly border: string = '#FFFFFF1A';
   static readonly borderHover: string = '#FFFFFF26';

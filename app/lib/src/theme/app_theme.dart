@@ -435,11 +435,9 @@ class AppTheme {
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: TokSelect.itemPadX),
     ),
-    shape: WidgetStatePropertyAll(
-      RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Dimens.radiusSm),
-      ),
-    ),
+    // ZCode 的下拉项是整行铺满的高亮（菜单自身已有 1px 描边与圆角），
+    // 项内再套一个圆角会让选中态看起来缩进了一圈。这里保持方角。
+    shape: const WidgetStatePropertyAll(RoundedRectangleBorder()),
     elevation: const WidgetStatePropertyAll(0),
     textStyle: WidgetStatePropertyAll(
       TextStyle(
@@ -627,6 +625,9 @@ class AppColor {
   static const panel = TokColor.panel;
   static const card = TokColor.card;
   static const input = TokColor.input;
+
+  /// 聚焦/展开态底色（ZCode `--color-input-focused` = neutral-50 #fafafa）。
+  static const inputFocused = TokColor.inputFocused;
 
   /// 黑 8%：极淡的面（分组/次级块/分段槽）。
   static const surface = TokColor.surface;

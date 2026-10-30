@@ -15,6 +15,7 @@ class TokColor {
   static const Color panel = Color(0xFFFFFFFF);
   static const Color card = Color(0xFFFFFFFF);
   static const Color input = Color(0xFFFFFFFF);
+  static const Color inputFocused = Color(0xFFFAFAFA);
   static const Color surface = Color(0x0D0D0D08);
   static const Color border = Color(0x0D0D0D1A);
   static const Color borderHover = Color(0x0D0D0D26);
@@ -59,6 +60,7 @@ class TokColorDark {
   static const Color panel = Color(0xFF202020);
   static const Color card = Color(0xFF2B2B2B);
   static const Color input = Color(0xFF2B2B2B);
+  static const Color inputFocused = Color(0xFF232323);
   static const Color surface = Color(0xFFFFFF08);
   static const Color border = Color(0xFFFFFF1A);
   static const Color borderHover = Color(0xFFFFFF26);
