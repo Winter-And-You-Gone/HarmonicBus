@@ -61,6 +61,16 @@ python scripts/export-ui-contract.py && python scripts/gen-ui-tokens.py --check
 是令牌别名、以及"桌面 32 / 触摸 44"的控件高度档位。谁绕过令牌写死尺寸，
 这些断言会先挂。
 
+全部门禁可用一条命令跑完（Rust fmt/clippy/test + 契约导出与生成校验 +
+`dart format` + `flutter analyze/test`）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gate.ps1
+```
+
+`dart format` 自 2026-10-30 起也是门禁的一部分（`--set-exit-if-changed`）；
+生成的 `tokens.g.dart` 带 `// dart format off` 豁免，避免"重新生成"与"格式化"互相打架。
+
 ## 4. 样式分三层（改样式只改第一层）
 
 | 层 | 位置 | 职责 |

@@ -1,0 +1,142 @@
+﻿<#
+.SYNOPSIS
+    Runs every quality gate for HarmonicBus in one go.
+
+.DESCRIPTION
+    Before this script the gates were typed by hand each time ("跑全门禁"), which
+    meant the list lived in people's heads and drifted — the Dart formatter in
+    particular was never part of it, so 26 files sat outside the project's own
+    style for months. This script is the single, checkable definition.
+
+    Stages:
+      1. Rust      cargo fmt --check / clippy -D warnings / test --workspace
+      2. Contract  export-ui-contract.py + gen-ui-tokens.py --check
+                   (文案 zh/en 键集合对称、生成文件与 JSON 一致)
+      3. Flutter   dart format --set-exit-if-changed / flutter analyze / flutter test
+
+    Everything here is read-only apart from `export-ui-contract.py`, which
+    rewrites ui-contract/strings.*.json from the Dart source of truth (that is
+    the documented direction: flutter strings.dart → JSON → ArkTS constants).
+
+.PARAMETER SkipRust
+    Skip stage 1 (useful when only ArkTS/Dart changed and the toolchain is busy).
+
+.PARAMETER SkipFlutter
+    Skip stage 3.
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gate.ps1
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gate.ps1 -SkipRust
+#>
+[CmdletBinding()]
+param(
+    [switch]$SkipRust,
+    [switch]$SkipFlutter
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$AppDir = Join-Path $RepoRoot 'app'
+$Utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $Utf8
+
+function Write-Step([string]$Text) {
+    Write-Host ''
+    Write-Host "==> $Text" -ForegroundColor Cyan
+}
+
+function Add-PathEntry([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir)) { return }
+    $entries = $env:Path -split ';' | Where-Object { $_ -ne '' }
+    if (-not ($entries | Where-Object { $_ -ieq $Dir })) {
+        $env:Path = "$Dir;$env:Path"
+    }
+}
+
+function Resolve-Tool([string]$Name, [string[]]$Candidates) {
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($candidate in $Candidates) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    throw "Required tool '$Name' not found. Tried: $($Candidates -join ', ')."
+}
+
+function Invoke-Step([string]$Label, [scriptblock]$Action) {
+    & $Action
+    if ($LASTEXITCODE -ne 0) {
+        throw "GATE FAILED: $Label (exit $LASTEXITCODE)"
+    }
+}
+
+# --- Environment defaults (repo convention; never overwrite the caller's) ---
+if (-not $env:CARGO_HOME -and (Test-Path 'X:\cargo')) { $env:CARGO_HOME = 'X:\cargo' }
+if (-not $env:RUSTUP_HOME -and (Test-Path 'X:\rustup')) { $env:RUSTUP_HOME = 'X:\rustup' }
+if (-not $env:PUB_HOSTED_URL) { $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn' }
+if (-not $env:FLUTTER_STORAGE_BASE_URL) { $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn' }
+if ($env:CARGO_HOME) { Add-PathEntry (Join-Path $env:CARGO_HOME 'bin') }
+Add-PathEntry 'X:\flutter\bin'
+
+if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'Cargo.toml'))) {
+    throw "Repository root not found at $RepoRoot (Cargo.toml missing)."
+}
+
+$started = Get-Date
+Push-Location $RepoRoot
+try {
+    if (-not $SkipRust) {
+        $Cargo = Resolve-Tool 'cargo' @('X:\cargo\bin\cargo.exe')
+
+        Write-Step 'Rust: cargo fmt --check'
+        Invoke-Step 'cargo fmt --check' { & $Cargo fmt --all -- --check }
+
+        Write-Step 'Rust: clippy -D warnings'
+        Invoke-Step 'cargo clippy' {
+            & $Cargo clippy --workspace --all-targets --all-features -- -D warnings
+        }
+
+        Write-Step 'Rust: cargo test --workspace'
+        Invoke-Step 'cargo test' { & $Cargo test --workspace }
+    } else {
+        Write-Step 'Rust: skipped (-SkipRust)'
+    }
+
+    Write-Step 'Contract: strings.dart -> ui-contract -> ArkTS/Dart tokens'
+    $python = Resolve-Tool 'python' @('C:\Python312\python.exe')
+    Invoke-Step 'export-ui-contract.py' { & $python scripts\export-ui-contract.py }
+    Invoke-Step 'gen-ui-tokens.py --check' { & $python scripts\gen-ui-tokens.py --check }
+
+    if (-not $SkipFlutter) {
+        $Flutter = Resolve-Tool 'flutter' @('X:\flutter\bin\flutter.bat')
+        $Dart = Resolve-Tool 'dart' @('X:\flutter\bin\dart.bat')
+
+        Push-Location $AppDir
+        try {
+            Write-Step 'Flutter: dart format --set-exit-if-changed'
+            # 生成文件 tokens.g.dart 自带 `// dart format off`，这里不会误报。
+            Invoke-Step 'dart format' {
+                & $Dart format --output=none --set-exit-if-changed lib test
+            }
+
+            Write-Step 'Flutter: analyze'
+            Invoke-Step 'flutter analyze' { & $Flutter analyze --no-pub }
+
+            Write-Step 'Flutter: test'
+            Invoke-Step 'flutter test' { & $Flutter test --no-pub }
+        } finally {
+            Pop-Location
+        }
+    } else {
+        Write-Step 'Flutter: skipped (-SkipFlutter)'
+    }
+} finally {
+    Pop-Location
+}
+
+$elapsed = (Get-Date) - $started
+Write-Host ''
+Write-Host ("ALL GATES PASSED in {0:N0}s" -f $elapsed.TotalSeconds) -ForegroundColor Green

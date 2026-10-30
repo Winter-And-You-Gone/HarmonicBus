@@ -35,6 +35,24 @@ Rust 目标：
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ```
 
+## 质量门禁（提交前跑这一个）
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gate.ps1
+```
+
+一条命令跑完所有门禁，失败即非零退出：
+
+| 阶段 | 命令 |
+|---|---|
+| Rust | `cargo fmt --all -- --check` / `cargo clippy --workspace --all-targets -- -D warnings` / `cargo test --workspace` |
+| 跨端契约 | `python scripts\export-ui-contract.py`（strings.dart → JSON）/ `python scripts\gen-ui-tokens.py --check`（生成文件必须最新） |
+| Flutter | `dart format --output=none --set-exit-if-changed lib test` / `flutter analyze` / `flutter test` |
+
+- `-SkipRust`：只跑契约 + Flutter（改 UI/文案时够用）
+- `-SkipFlutter`：只跑 Rust + 契约
+- **`dart format` 已入门禁**：仓库历史上没有格式化检查，导致代码停留在旧换行风格（见提交 `31c5ab5`）。生成的 `tokens.g.dart` 自带 `// dart format off`，不会被误报。
+- 构建脚本（`build-windows.ps1` / `build-android.ps1` / `build-ohos.ps1`）只负责打包，不含门禁；发布前先跑 `gate.ps1` 再打包。
 ## Windows 安装包
 
 ```powershell
@@ -144,3 +162,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose.ps1 -Fix
 - **Gradle 下载慢/失败**：设置 `GRADLE_USER_HOME=X:\gradle`，并使用 `PUB_HOSTED_URL` / `FLUTTER_STORAGE_BASE_URL` 镜像（`set-env.ps1` 已配置）。
 - **ISCC 未找到**：安装 Inno Setup 6.7+ 到 `X:\InnoSetup`，或把 `ISCC.exe` 加入 PATH。
 - **安装到干净机器后报缺少 `VCRUNTIME140.dll`**：说明打包时没找到 Visual Studio 的 x64 CRT（构建日志里有 VC runtime 警告）。装 Visual Studio 2022 Build Tools 的 C++ 工具链后重新构建，或让目标机预装 Microsoft Visual C++ 2015-2022 Redistributable (x64)。
+
