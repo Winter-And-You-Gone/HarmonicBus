@@ -143,8 +143,8 @@ class TokControl {
   static const double fieldPadYMobile = 12.0;
   static const double fieldFont = 14.0;
   static const double fieldFontMobile = 15.0;
-  static const double fieldLabelFont = 13.0;
-  static const double fieldLabelFontMobile = 13.0;
+  static const double fieldLabelFont = 14.0;
+  static const double fieldLabelFontMobile = 14.0;
   static const double fieldHintFont = 14.0;
   static const double fieldHintFontMobile = 15.0;
   static const double iconSize = 16.0;

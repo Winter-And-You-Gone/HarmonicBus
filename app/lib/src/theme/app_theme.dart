@@ -13,19 +13,33 @@ import 'generated/tokens.g.dart';
 class AppTheme {
   AppTheme._();
 
-  /// 全应用统一字体族。Windows 自带的微软雅黑中英文字面完整，避免默认
-  /// Segoe UI + 中文回退导致的“同一段文字粗细/字形混杂”。
+  /// 全应用统一字体族。
   ///
+  /// ZCode 的字体栈是 CSS 的“系统默认”（`system-ui` 一族），在 Windows 上
+  /// 拉丁字符落到 **Segoe UI**、汉字才回退到 **Microsoft YaHei**。此前我们
+  /// 直接把整族设成 `Microsoft YaHei`，于是**拉丁字母也用了雅黑的拉丁字面**
+  /// ——它比 Segoe UI 更宽、更粗，这是"字体粗细和大小跟 ZCode 对不上"的
+  /// 主要来源（同样的 14px，肉眼看着更重）。
+  ///
+  /// 现在按 ZCode 的语义还原：主族 Segoe UI，CJK 回退雅黑。
   /// 只按名字查系统字体，不打包字体文件（不新增 pubspec assets）。
-  static const fontFamily = 'Microsoft YaHei';
+  static const fontFamily = 'Segoe UI';
 
-  /// 字重只有两档，且都落在微软雅黑的**真实字面**上。
+  /// 主族缺字时的回退顺序（顺序有意义：先中文系统字形，再 emoji）。
+  static const fontFamilyFallback = <String>[
+    'Microsoft YaHei',
+    'Microsoft YaHei UI',
+    'Segoe UI Emoji',
+  ];
+
+  /// 字重三档，对齐 ZCode 的 400 / 500 / 600。
   ///
-  /// 雅黑只有 Regular(400) 与 Bold(700)。此前用 w500/w600，引擎会把它们
-  /// 分别吸附到 400/700 两个不同字面，于是同一页相邻文字时粗时细，看起来
-  /// 像"字体不适配"。全应用只用这两档后，粗细完全由字面决定，没有中间态
-  /// 的伪半粗，也不会出现同一段文字里部分字重不同。
+  /// ZCode 的 `font-medium`(500) 与 `font-semibold`(600) 在 Segoe UI 上都有
+  /// 真实字面（segoeui.ttf / seguisb.ttf / segoeuib.ttf），所以能原样还原；
+  /// 汉字没有 500/600 字面，引擎会挑最近的 Regular——这与 ZCode 在 Windows
+  /// 上的表现一致（它同样只有雅黑 400/700 可用）。
   static const weightRegular = FontWeight.w400;
+  static const weightMedium = FontWeight.w500;
   static const weightStrong = FontWeight.w700;
 
   /// 等宽展示（日志 / 诊断 / 原始错误）：日志必须等宽才能对齐时间列。
@@ -90,6 +104,7 @@ class AppTheme {
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
       scaffoldBackgroundColor: AppColor.background,
       hoverColor: AppColor.hover,
       highlightColor: AppColor.hover,

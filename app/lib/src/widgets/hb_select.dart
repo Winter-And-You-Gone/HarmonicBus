@@ -91,13 +91,18 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
   bool _buttonFocused = false;
 
   /// 高亮项（ZCode 的 `data-highlighted`）：鼠标悬停与键盘选择共用同一个
-  /// 状态，所以任何时刻最多只有一行灰底。打开时默认落在当前选中项上——
-  /// 这就是"一展开就看到选中行是浅灰块"的来源（选中 ≠ 灰底，灰底是
-  /// highlighted，而 radix 打开时会把焦点放到已选项）。
+  /// 状态，所以任何时刻最多只有一行灰底。
+  ///
+  /// **展开时是 -1（无高亮）**：ZCode 的 item-aligned 面板会盖住触发器，
+  /// 若一打开就把选中项点亮，看起来像输入框自己变灰了。选中只由右侧勾表达。
   int _highlight = 0;
 
-  /// 弹层显示在触发器上方还是下方。
-  bool _above = false;
+  /// 面板相对触发器顶边的位移（item-aligned：负值代表向上盖住触发器）。
+  double _panelTopDelta = 0;
+
+  /// 打开时列表要滚到的位置，让选中项落在面板顶端那一行。
+  double _initialScroll = 0;
+
   double _panelMaxHeight = TokSelect.panelMaxHeight;
   double _triggerWidth = 0;
 
@@ -185,36 +190,68 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
     final screen = MediaQuery.sizeOf(context);
     final origin = box.localToGlobal(Offset.zero);
 
-    final below =
-        screen.height -
-        (origin.dy + box.size.height) -
-        TokSelect.panelGap -
-        TokSelect.panelEdgeMargin;
-    final above = origin.dy - TokSelect.panelGap - TokSelect.panelEdgeMargin;
-    final needed = math.min(_contentHeight(metrics), TokSelect.panelMaxHeight);
-
-    // 下方放得下就放下方；放不下时只有上方更宽裕才翻上去，否则仍放下方并滚动。
-    _above = below < needed && above > below;
-    _panelMaxHeight = math.max(
-      96,
-      math.min(TokSelect.panelMaxHeight, _above ? above : below),
+    // ZCode 的 SelectContent 默认 position="item-aligned"：面板**盖住触发器**
+    // 展开，并且把「当前选中项」正好压在触发器那一行上——选中项前面的选项
+    // 因此露在触发器上方，后面的在下方。这和 popper（挂在下方）是两种观感，
+    // 参考截图里的样子是前者。
+    //
+    // 实现：先算内容总高与可视高，再把列表滚到让选中项落在面板顶端，
+    // 最后把整个面板上移，使那一行与触发器顶边对齐。
+    const border = 1.0;
+    const pad = TokSelect.panelPad;
+    final contentHeight = _contentHeight(metrics); // 选项 + 上下内边距
+    final extent = _itemExtent(metrics);
+    final maxOuter = math.max(
+      96.0,
+      math.min(
+        TokSelect.panelMaxHeight,
+        screen.height - TokSelect.panelEdgeMargin * 2,
+      ),
     );
-    _triggerWidth = box.size.width;
+    // 面板外高 = 内容高 + 2px 描边；超出上限就截断，内部改为滚动。
+    final panelOuter = math.min(contentHeight + border * 2, maxOuter);
+    // ListView 真正能用的高度（扣掉描边与内边距）。
+    final viewport = math.max(0.0, panelOuter - border * 2 - pad * 2);
+    // 内容里可滚动的量 = 选项总高 − 视口高。
+    final itemsHeight = contentHeight - pad * 2;
+    final maxScroll = math.max(0.0, itemsHeight - viewport);
 
     final selected = _selectedIndex;
-    _highlight = selected >= 0
-        ? selected
-        : widget.options.indexWhere((option) => option.enabled);
+    final anchorIndex = selected >= 0 ? selected : 0;
+    // 把选中项滚到视口顶端（再夹到合法滚动范围）。
+    _initialScroll = (anchorIndex * extent).clamp(0.0, maxScroll);
+    // 选中项在面板内部的可视纵坐标（含描边与内边距，滚动之后）。
+    final itemTopInside = border + pad + anchorIndex * extent - _initialScroll;
+
+    var panelTop = origin.dy - itemTopInside;
+    panelTop = panelTop.clamp(
+      TokSelect.panelEdgeMargin,
+      math.max(
+        TokSelect.panelEdgeMargin,
+        screen.height - TokSelect.panelEdgeMargin - panelOuter,
+      ),
+    );
+    _panelTopDelta = panelTop - origin.dy;
+    _panelMaxHeight = panelOuter;
+    _triggerWidth = box.size.width;
+
+    // 展开时**不预置高亮**：选中项只用右侧勾表达。否则一打开就有一行灰底，
+    // 而面板又正好盖在触发器上，看起来像"输入框自己变灰了"。
+    _highlight = -1;
 
     _entry = OverlayEntry(builder: _buildOverlay);
     overlay.insert(_entry!);
     setState(() => _open = true);
     _focusNode.requestFocus();
 
-    // 打开后把选中项滚进可视区（长列表里选中的项可能在下面）。
+    // 控制器的 attaches 发生在首帧，滚到锚点位置必须等这一帧结束。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_open) return;
-      _jumpToHighlight();
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(
+          _initialScroll.clamp(0.0, _scroll.position.maxScrollExtent),
+        );
+      }
     });
   }
 
@@ -365,17 +402,6 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
 
   // ---------------------------------------------------------------- 滚动
 
-  void _jumpToHighlight() {
-    if (!_scroll.hasClients) return;
-    final metrics = HbMetrics.of(context);
-    final target = _highlight * _itemExtent(metrics);
-    if (target > _scroll.position.maxScrollExtent) {
-      _scroll.jumpTo(_scroll.position.maxScrollExtent);
-    } else if (target > 0) {
-      _scroll.jumpTo(target);
-    }
-  }
-
   void _ensureVisible(int index) {
     if (!_scroll.hasClients) return;
     final metrics = HbMetrics.of(context);
@@ -408,14 +434,7 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
       children: [
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 4),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: metrics.fieldLabelFont,
-              color: AppColor.textSecondary,
-              height: 1.2,
-            ),
-          ),
+          child: Text(label, style: metrics.fieldLabelStyle),
         ),
         trigger,
       ],
@@ -464,9 +483,11 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
                   duration: const Duration(milliseconds: 100),
                   curve: Curves.easeOut,
                   height: metrics.fieldHeight,
-                  padding: const EdgeInsets.only(
+                  // 与输入框同一条光学补偿：下多 4px，居中后文字上移 2px。
+                  padding: EdgeInsets.only(
                     left: TokSelect.triggerPadLeft,
                     right: TokSelect.triggerPadRight,
+                    bottom: metrics.fieldOpticalBottomOffset,
                   ),
                   decoration: hbControlDecoration(borderColor: borderColor),
                   child: Row(
@@ -479,8 +500,7 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
                           style: TextStyle(
                             fontSize: metrics.fieldFont,
                             fontWeight: AppTheme.weightRegular,
-                            // ZCode 的触发器是 text-ui-base（非 relaxed），
-                            // 但中文上下要留一点余量，1.2 与输入框一致。
+                            // ZCode 的触发器是 text-ui-base（非 relaxed）。
                             height: 1.2,
                             color: current == null
                                 ? AppColor.textTertiary
@@ -525,17 +545,14 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
           child: CompositedTransformFollower(
             link: _link,
             showWhenUnlinked: false,
-            // 下方：触发器左下角 ↔ 面板左上角；上方：左下角 ↔ 面板左下角。
-            targetAnchor: _above ? Alignment.topLeft : Alignment.bottomLeft,
-            followerAnchor: _above ? Alignment.bottomLeft : Alignment.topLeft,
-            offset: Offset(
-              0,
-              _above ? -TokSelect.panelGap : TokSelect.panelGap,
-            ),
+            // item-aligned：面板左上角对齐触发器左上角，再整体下移
+            // `_panelTopDelta`（通常为负——选中项要压在触发器那一行上）。
+            targetAnchor: Alignment.topLeft,
+            followerAnchor: Alignment.topLeft,
+            offset: Offset(0, _panelTopDelta),
             child: _HbSelectPanel(
               width: _triggerWidth,
               maxHeight: _panelMaxHeight,
-              above: _above,
               child: _buildList(metrics),
             ),
           ),
@@ -547,17 +564,19 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
   Widget _buildList(HbMetrics metrics) {
     final count = widget.options.length;
     final extent = _itemExtent(metrics);
-    final contentHeight = _contentHeight(metrics) - TokSelect.panelPad * 2;
-    final visible = math.min(
-      contentHeight,
-      _panelMaxHeight - TokSelect.panelPad * 2,
+    final itemsHeight = _contentHeight(metrics) - TokSelect.panelPad * 2;
+    // _panelMaxHeight 是面板**外高**（含 1px 描边），列表可用高度要再扣掉
+    // 描边与内边距，否则内容会比容器高 2px 而溢出。
+    final visible = math.max(
+      0.0,
+      math.min(itemsHeight, _panelMaxHeight - 2 - TokSelect.panelPad * 2),
     );
 
     // 桌面平台的 MaterialScrollBehavior 会给每个可滚动区域自动套一个
     // Scrollbar（内容放得下时也会画出占满全高的 thumb，看起来像一条灰边）。
     // ZCode 的菜单只有在真的溢出、真的在滚的时候才出现滚动条，所以这里按
     // "是否真的需要滚动"决定要不要装滚动条。
-    final scrollable = contentHeight > visible + 0.5;
+    final scrollable = itemsHeight > visible + 0.5;
 
     return SizedBox(
       height: visible,
@@ -690,13 +709,11 @@ class _HbSelectPanel extends StatefulWidget {
   const _HbSelectPanel({
     required this.width,
     required this.maxHeight,
-    required this.above,
     required this.child,
   });
 
   final double width;
   final double maxHeight;
-  final bool above;
   final Widget child;
 
   @override
@@ -724,7 +741,9 @@ class _HbSelectPanelState extends State<_HbSelectPanel>
       opacity: curved,
       child: ScaleTransition(
         scale: Tween<double>(begin: 0.95, end: 1).animate(curved),
-        alignment: widget.above ? Alignment.bottomCenter : Alignment.topCenter,
+        // item-aligned 下选中项永远贴在面板顶端（就是触发器那一行），
+        // 所以缩放入点固定在顶部中心。
+        alignment: Alignment.topCenter,
         child: Container(
           width: widget.width,
           constraints: BoxConstraints(maxHeight: widget.maxHeight),

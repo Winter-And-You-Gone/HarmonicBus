@@ -132,8 +132,8 @@ export class ControlSpec {
   static readonly fieldPadYMobile: number = 12;
   static readonly fieldFont: number = 14;
   static readonly fieldFontMobile: number = 15;
-  static readonly fieldLabelFont: number = 13;
-  static readonly fieldLabelFontMobile: number = 13;
+  static readonly fieldLabelFont: number = 14;
+  static readonly fieldLabelFontMobile: number = 14;
   static readonly fieldHintFont: number = 14;
   static readonly fieldHintFontMobile: number = 15;
   static readonly iconSize: number = 16;

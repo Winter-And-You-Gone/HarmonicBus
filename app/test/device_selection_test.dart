@@ -25,15 +25,22 @@ void main() {
   });
 
   group('AppTheme', () {
-    test('全应用统一字体族：单一微软雅黑，不依赖打包字体', () {
+    test('字体族对齐 ZCode 的系统栈：Segoe UI 主族 + 中文回退雅黑', () {
       final theme = AppTheme.light();
-      expect(AppTheme.fontFamily, 'Microsoft YaHei');
+      // ZCode 用 CSS 的 system-ui 一族：Windows 上拉丁走 Segoe UI、汉字回退
+      // 雅黑。此前整族设成雅黑，拉丁字母也用雅黑的拉丁字面（更宽更粗），
+      // 是"字体粗细和大小对不上"的主要来源。
+      expect(AppTheme.fontFamily, 'Segoe UI');
+      expect(AppTheme.fontFamilyFallback.first, 'Microsoft YaHei');
       // ThemeData.apply 会把 fontFamily 铺到每个 textTheme 样式上。
       expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
       expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.fontFamily);
       expect(theme.textTheme.labelLarge?.fontFamily, AppTheme.fontFamily);
-      // 不指定回退族：多族回退会让部分字形落到别的字面，出现"有粗有细"。
-      expect(theme.textTheme.bodyMedium?.fontFamilyFallback, isNull);
+      // 回退族必须带上，否则汉字会落到引擎默认字体（宋体/思源）。
+      expect(
+        theme.textTheme.bodyMedium?.fontFamilyFallback,
+        contains('Microsoft YaHei'),
+      );
     });
 
     test('字重只有 400/700 两档（雅黑真实字面），不存在 w500/w600', () {

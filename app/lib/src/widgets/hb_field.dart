@@ -95,7 +95,13 @@ class _HbTextFieldState extends State<HbTextField> {
         curve: Curves.easeOut,
         height: metrics.fieldHeight,
         alignment: Alignment.centerLeft,
-        padding: EdgeInsets.symmetric(horizontal: metrics.fieldPadX),
+        // 下内边距比上多 4px：居中后文字整体上移 2px，抵消中文基线偏上
+        // （见 HbMetrics.fieldOpticalBottomOffset 的说明）。
+        padding: EdgeInsets.only(
+          left: metrics.fieldPadX,
+          right: metrics.fieldPadX,
+          bottom: metrics.fieldOpticalBottomOffset,
+        ),
         decoration: hbControlDecoration(borderColor: border),
         // 桌面平台的 MaterialScrollBehavior 会给**每一个**可滚动区域自动套
         // Scrollbar —— 包括单行 TextField 内部那个横向 Scrollable。文本不长时
@@ -115,7 +121,8 @@ class _HbTextFieldState extends State<HbTextField> {
             style: metrics.fieldTextStyle,
             cursorColor: AppColor.foreground,
             cursorWidth: 1,
-            textAlignVertical: TextAlignVertical.center,
+            // 不要设 textAlignVertical: center —— 在 isCollapsed 下它会把
+            // 文字压到框底（v1.6.1"文字不居中"的真凶）。默认对齐即可。
             // 边框/底色/内边距全部由外层 Container 负责：这里必须是"零装饰"的
             // 裸输入。注意六个状态边框都要显式置空——`border` 只是兜底，
             // 主题里的 `InputDecorationTheme.enabledBorder`（OutlineInputBorder
@@ -157,14 +164,7 @@ class _HbTextFieldState extends State<HbTextField> {
       children: [
         Padding(
           padding: const EdgeInsets.only(left: 2, bottom: 4),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: metrics.fieldLabelFont,
-              color: AppColor.textSecondary,
-              height: 1.2,
-            ),
-          ),
+          child: Text(label, style: metrics.fieldLabelStyle),
         ),
         usable,
       ],

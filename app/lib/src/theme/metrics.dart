@@ -74,9 +74,31 @@ class HbMetrics {
   double get tapTarget => TokControl.tapTargetMin;
 
   /// 表单控件统一文本样式（输入框、下拉框共用）。
+  ///
+  /// 关于"文字纵向居中"：不要用 `height` / `strutStyle` / `leadingDistribution`
+  /// 去"算"中心，也不要用 `textAlignVertical: center`——实测那三组分别偏上
+  /// 2px、偏下 5px、偏下 6px，而 `textAlignVertical.center` 配 `isCollapsed`
+  /// 会把文字直接压到框底（这是 v1.6.1 "文字不居中"的真凶）。
+  ///
+  /// 稳定做法：`isCollapsed` + 默认对齐（Container 的 centerLeft），此时
+  /// 行盒自然居中，只剩中文基线造成的 2px 偏上，用
+  /// [fieldOpticalBottomOffset] 补掉。
   TextStyle get fieldTextStyle => TextStyle(
     fontSize: fieldFont,
     fontWeight: AppTheme.weightRegular,
+    color: AppColor.foreground,
+    height: 1.2,
+  );
+
+  /// 控件内文字的光学补偿：**加在下内边距**上，居中后整体上移 1/2。
+  /// 4 → 视觉上移 2px，抵消中文基线偏上（实测 10/6 的不对称）。
+  double get fieldOpticalBottomOffset => 4;
+
+  /// 字段标签（ZCode `SettingsPageParts` 的 `text-ui-base font-medium
+  /// text-foreground`）：14px / 500 / 正文色，不是 13px 的次要灰。
+  TextStyle get fieldLabelStyle => TextStyle(
+    fontSize: fieldLabelFont,
+    fontWeight: AppTheme.weightMedium,
     color: AppColor.foreground,
     height: 1.2,
   );

@@ -221,20 +221,49 @@ void main() {
     expect(tileWidth, lessThan(triggerWidth));
   });
 
-  testWidgets('打开时高亮落在已选项上；移开后选中项没有底色但有勾', (tester) async {
+  testWidgets('item-aligned：选中项的顶边与触发器顶边对齐（前两项露在触发器上方）', (tester) async {
+    // 选中第三项 'c'，展开后 'c' 应该正好压在触发器那一行上。
+    await tester.pumpWidget(host(dropdown(value: 'c')));
+    final triggerRect = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(HbSelect<String>),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+
+    final tiles = find.byType(HbSelectItemTile);
+    final selectedRect = tester.getRect(tiles.at(2));
+    // 允许 1px 抗锯齿/描边误差。
+    expect(
+      selectedRect.top,
+      closeTo(triggerRect.top, 1.0),
+      reason: '选中项顶边应压在触发器顶边上，实际 ${selectedRect.top} vs ${triggerRect.top}',
+    );
+    // 前两项必须整体在触发器上方（这就是 item-aligned 的观感）。
+    final firstRect = tester.getRect(tiles.at(0));
+    expect(firstRect.bottom, lessThanOrEqualTo(triggerRect.top + 1));
+  });
+
+  testWidgets('展开时没有预置高亮；悬停后才出现灰块，选中项始终只有勾', (tester) async {
     await tester.pumpWidget(host(dropdown(value: 'b')));
     await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
 
-    // radix: 打开面板时高亮（data-highlighted）落在当前选中项 —— 截图里那行
-    // 浅灰块就是它，而不是"选中项自带底色"。
+    // 展开即无高亮：item-aligned 的面板盖住触发器，若预置高亮，选中项那一行
+    // 会正好压在触发器上，看起来像"输入框自己变灰了"。
     var tiles = tester.widgetList<HbSelectItemTile>(
       find.byType(HbSelectItemTile),
     );
-    expect(tiles.elementAt(1).highlighted, isTrue);
+    expect(tiles.where((tile) => tile.highlighted), isEmpty);
     expect(tiles.elementAt(1).selected, isTrue);
+    expect(find.byType(HbCheckIcon), findsOneWidget, reason: '选中项只有勾');
 
-    // 鼠标移到第一项：高亮移走，选中项回到无底色，但勾还在。
+    // 鼠标移到第一项：高亮出现在第一项，选中项仍然没有底色，但勾还在。
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     addTearDown(mouse.removePointer);
@@ -326,7 +355,9 @@ void main() {
 
     await tester.tap(find.byType(HbSelect<String>));
     await tester.pumpAndSettle();
-    // 打开时高亮在 'a'，按两次下键到 'c'。
+    // 展开时无高亮（_highlight = -1），第一次 ↓ 落到第 1 项 'a'，
+    // 第二次 ↓ 到 'b'，第三次 ↓ 到 'c'。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
@@ -335,6 +366,22 @@ void main() {
 
     expect(picked, 'c');
     expect(find.byType(HbSelectItemTile), findsNothing);
+  });
+
+  testWidgets('第一次按 ↓ 落在第一项（展开态无预置高亮）', (tester) async {
+    String? picked;
+    await tester.pumpWidget(
+      host(dropdown(value: 'c', onChanged: (value) => picked = value)),
+    );
+
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(picked, 'a');
   });
 
   testWidgets('闭合态没有 Material 投影；展开阴影来自自绘 BoxShadow', (tester) async {

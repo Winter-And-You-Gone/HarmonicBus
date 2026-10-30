@@ -267,3 +267,79 @@ px-3 py-1.5 text-ui-base`，再加上 `hover:border-input-border-hover`、
 3. **`control.fieldHeight`（32）**：改高度必须同步 `select.*` 的触发器高度
    （两者现在都读 `control.fieldHeight`，只需要改一处）。
 4. 不要单独改 `HbTextField` 的内部 `InputDecoration`——那里必须保持"零装饰"。
+## 13. 第三轮修正（v1.6.2）：居中 / 默认高亮 / 字体 / 锚定方式
+
+用户实测反馈四条，逐条对应：
+
+### 13.1 输入框文字纵向不居中
+
+**真凶不是行高，是 `textAlignVertical: TextAlignVertical.center`。**
+在 `isCollapsed: true` 的装饰下，它会把文字直接推到框底。最小变量实验（四个
+变体并排渲染 + 逐行量墨迹）给出确定数据：
+
+| 写法 | 上留 / 下留 |
+|---|---|
+| `isCollapsed` + 默认对齐 | 10 / 6（偏上 2px，可补偿） |
+| 同上 + `textAlignVertical.center` | 16 / 1（压到底，错的） |
+| 非 `isCollapsed` + `contentPadding: zero` | 文字溢出框外 |
+| `height: 1.0` + `forceStrutHeight` | 偏下 6px |
+
+最终：**去掉 `textAlignVertical`**，行高保持 1.2，再用
+`fieldOpticalBottomOffset = 4`（下内边距比上多 4px → 居中后整体上移 2px）
+抵消中文基线偏上。实测结果 **上 8 / 下 8，零偏差**。
+
+> 教训：`height` / `strutStyle` / `leadingDistribution` / `textAlignVertical`
+> 四个旋钮互相干扰，任何一个"顺手加上"都可能把另一个的效果抵消。改居中
+> 必须量，不能推。
+
+### 13.2 展开时不应默认高亮当前选项
+
+`item-aligned` 的面板会**盖住触发器**，如果一打开就把选中项点亮，那一行正好
+压在触发器位置，看起来像"输入框自己变灰了"。现在 `_highlight = -1`：
+选中只由右侧勾表达；鼠标悬停或第一次按 ↓ 才出现灰块（第一次 ↓ 落在第 1 项，
+不是从选中项开始）。
+
+### 13.3 字体与 ZCode 对齐
+
+两处根因：
+
+1. **字体栈错了**：ZCode 用 CSS `system-ui`，Windows 上拉丁字符走 **Segoe UI**、
+   汉字回退 **Microsoft YaHei**。我们此前整族设成雅黑，于是**拉丁字母也用了
+   雅黑的拉丁字面**——更宽、更粗，同样 14px 看着更重。现在改为
+   `fontFamily: 'Segoe UI'` + `fontFamilyFallback: ['Microsoft YaHei', ...]`。
+2. **字段标签规格错了**：ZCode 的 `SettingsPageParts` 是 `text-ui-base
+   font-medium text-foreground`，即 **14px / 500 / 正文色**；我们原来是
+   **13px / 400 / 次要灰**。现在 `HbMetrics.fieldLabelStyle` 按源码还原。
+
+字重档位也随之补到三档：`w400 / w500 / w600`（Segoe UI 有 400/600 真实字面，
+`seguisb.ttf` 提供 500；汉字没有 500/600，引擎回落 Regular，与 ZCode 在
+Windows 上的表现一致）。
+
+### 13.4 展开位置改为 item-aligned（锚定选中项）
+
+这是之前读源码读漏的一层：`SelectContent` 的默认 `position` 就是
+`"item-aligned"`，不是 popper。正确表现是——**面板盖住触发器展开，当前选中项
+正好压在触发器那一行上**，选中项之前的选项因此露在触发器上方。
+
+实现（`_openPanel`）：
+
+```
+panelOuter  = min(内容高 + 2px 描边, 视口高 - 2×边距)
+viewport    = panelOuter - 2×描边 - 2×panelPad
+maxScroll   = max(0, 选项总高 - viewport)
+scroll      = clamp(选中项序号 × 行距, 0, maxScroll)
+itemTopInside = 描边 + panelPad + 选中项序号 × 行距 - scroll
+panelTop    = clamp(触发器顶 - itemTopInside, 边距, 视口高 - 边距 - panelOuter)
+```
+
+面板用 `CompositedTransformFollower(targetAnchor: topLeft, followerAnchor:
+topLeft, offset: (0, panelTop - 触发器顶))`。几何断言见 `hb_form_test` 的
+「item-aligned：选中项的顶边与触发器顶边对齐」——选中第 3 项时，第 1 项底边
+必须在触发器顶边之上，且第 3 项顶边与触发器顶边误差 ≤1px。
+
+### 13.5 这一轮沉淀的两条经验
+
+* **别用截图目测判定对齐**：面板盖住触发器后没有参照物，我一度误判"偏下"；
+  用 `tester.getRect` 量 + 在图上按描边行做标定才可靠。
+* **渲染管线的坑要用最小变量实验定位**：并排渲染 4 个变体、逐行统计墨迹，
+  比读一百行 Flutter 源码更快得到答案。
