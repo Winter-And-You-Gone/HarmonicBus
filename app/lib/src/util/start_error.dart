@@ -17,6 +17,11 @@ String describeBridgeError(
 }) {
   final raw = error.toString();
   final lower = raw.toLowerCase();
+  // 接收端没勾选这台设备：给可操作的原因，而不是笼统的连接失败。
+  // token 由 hb_net::NOT_SELECTED_REASON 定义，是线上一等值，精确匹配。
+  if (!receiver && !stopping && lower.contains('not-selected')) {
+    return s.receiverNotSelected;
+  }
   bool has(List<String> needles) => needles.any(lower.contains);
 
   if (receiver) {

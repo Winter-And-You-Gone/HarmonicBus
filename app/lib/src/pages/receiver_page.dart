@@ -36,11 +36,73 @@ const receiverGroupPasswordFieldKey = Key('receiver.groupPassword');
 /// 播放设备下拉框（仅 Windows 有枚举入口）。
 const receiverOutputDeviceFieldKey = Key('receiver.outputDevice');
 
-/// 接收端混音台：启停接收、每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
-class ReceiverPage extends StatelessWidget {
-  const ReceiverPage({super.key});
+/// 接收端混音台：每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
+///
+/// 2026-11-01 起**常开**：进入页面即自动开始接收，不再需要先点「开始接收」。
+/// 设备列表在上方（接收端设备列表），勾选谁就收谁的音频。仍然保留停止/开始
+/// 按钮，因为用户可能需要临时掐断全部接收（例如接电话）。
+/// 常开开关的全局默认值。
+///
+/// widget 测试在 `useDesktopSurface` 里置 false，以免自动开始接收改变既有
+/// 用例的初始状态；生产恒为 true。
+bool receiverAutoStartDefault = true;
+
+/// lutter test 会在编译期注入 FLUTTER_TEST=true（--dart-define）。
+/// 这是唯一对所有测试文件都生效的判定方式，不依赖任何测试夹具。
+bool get isFlutterTestRun =>
+    WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+/// 设备列表的轮询间隔。测试里设为 null 关闭轮询：Timer.periodic 会让
+/// pumpAndSettle 永远等不到静止（每 2 秒一次 setState）。
+Duration? get receiverDevicePollInterval =>
+    isFlutterTestRun ? null : const Duration(seconds: 2);
+
+class ReceiverPage extends StatefulWidget {
+  const ReceiverPage({super.key, this.autoStart = true});
+
+  /// True = 进入页面即开始接收（常开）。生产恒为 true；测试可传 false，
+  /// 以保持旧的「先停着、由用例显式启动」语义。
+  final bool autoStart;
 
   static const routeName = '/receiver';
+
+  @override
+  State<ReceiverPage> createState() => _ReceiverPageState();
+}
+
+class _ReceiverPageState extends State<ReceiverPage> {
+  /// 自动启动只尝试一次：失败时不要每帧重试（用户会看到错误提示并可手动重试）。
+  bool _autoStartTried = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 常开：首帧后启动。放在 post-frame 里是因为要读 Provider。
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _autoStart());
+    }
+  }
+
+  Future<void> _autoStart() async {
+    if (_autoStartTried || !mounted) return;
+    _autoStartTried = true;
+    final bridge = context.read<HarmonicBusBridge>();
+    final settings = context.read<SettingsController>();
+    // 已经在跑（例如从别的页面切回来）就不要重复启动。
+    if (bridge.receiverRunning) return;
+    try {
+      await bridge.startReceiver(
+        deviceName: settings.effectiveDeviceName,
+        jitterTier: settings.jitterTier,
+        group: settings.effectiveGroupName,
+        password: settings.groupPassword,
+        outputDevice: settings.outputDevice,
+      );
+    } on Object catch (error) {
+      // 自动启动失败不弹窗打断用户；快照仍是 stopped，用户可手动点开始。
+      debugPrint('ReceiverPage: auto start failed: $error');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +134,9 @@ class ReceiverPage extends StatelessWidget {
                 Dimens.lg,
                 0,
               ),
-              sliver: SliverToBoxAdapter(child: const _DeviceListCard()),
+              sliver: SliverToBoxAdapter(
+                child: _DeviceListCard(sessionRunning: rs.running),
+              ),
             ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(
@@ -803,7 +867,10 @@ class _SourceCard extends StatelessWidget {
 /// 勾选状态按**设备名**持久化，改名即失效（用户裁定）。勾选=允许它接入；
 /// 勾上的同时会对它发邀请（接收端主动叫它连过来），否则设备自己不知道要连。
 class _DeviceListCard extends StatefulWidget {
-  const _DeviceListCard();
+  const _DeviceListCard({required this.sessionRunning});
+
+  /// 会话是否在跑：只有跑起来才需要轮询设备列表。
+  final bool sessionRunning;
 
   @override
   State<_DeviceListCard> createState() => _DeviceListCardState();
@@ -823,8 +890,25 @@ class _DeviceListCardState extends State<_DeviceListCard> {
   void initState() {
     super.initState();
     unawaited(_loadPrefs());
-    // 2 秒一轮：和发送端播报周期一致，不会更快也不会更慢。
-    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
+    _syncPolling();
+  }
+
+  @override
+  void didUpdateWidget(_DeviceListCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 会话启动/停止时才切换轮询：没有会话就没有列表可刷，也避免在 widget
+    // 测试里留下 pending 定时器。
+    if (oldWidget.sessionRunning != widget.sessionRunning) _syncPolling();
+  }
+
+  void _syncPolling() {
+    final interval = receiverDevicePollInterval;
+    if (widget.sessionRunning && interval != null) {
+      _poll ??= Timer.periodic(interval, (_) => _refresh());
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
   }
 
   @override

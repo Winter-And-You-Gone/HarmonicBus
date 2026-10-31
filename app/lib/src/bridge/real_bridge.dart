@@ -299,6 +299,9 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   @override
+  bool get receiverRunning => _receiver != null;
+
+  @override
   Future<List<DiscoveredSender>> receiverSenders() async {
     final session = _receiver;
     if (session == null) return const [];

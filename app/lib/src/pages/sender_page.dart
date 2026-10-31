@@ -56,6 +56,13 @@ class _SenderPageState extends State<SenderPage> {
 
   /// Android 采集状态（授权状态机 + AudioRecord 帧数），1s 轮询显示。
   Timer? _captureTimer;
+
+  /// 已经因为邀请自动连过一次的目标，避免重复触发。
+  String? _autoConnectedTo;
+
+  /// 本页发起的发送是否在跑：邀请轮询据此避开"正在发送"的情形。
+  bool _sending = false;
+
   String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
@@ -179,6 +186,10 @@ class _SenderPageState extends State<SenderPage> {
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
     _browsedGroup = _settings.effectiveGroupName;
     unawaited(_startDiscovery());
+    // 存在播报（2026-11-01）：让接收端的设备列表能看见本机，并接收它的邀请。
+    unawaited(_startPresence());
+    // 邀请轮询挂在已有的发现流节奏上（见 _onHosts），不另开定时器：
+    // 额外 Timer 会在 widget 测试结束时留下 pending 定时器而报错。
     // 设备枚举只在 Windows 有意义：安卓采集源由系统屏幕采集决定。
     if (Platform.isWindows) unawaited(_loadAudioDevices());
     // Android：采集授权/帧数状态轮询（"已连接但没声音"时直接看这里）。
@@ -198,6 +209,7 @@ class _SenderPageState extends State<SenderPage> {
     _captureTimer?.cancel();
     _captureTimer = null;
     _discoverySub?.cancel();
+    unawaited(_bridge.stopPresence());
     _discoverySub = null;
     // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
     unawaited(_bridge.stopDiscovery());
@@ -241,6 +253,63 @@ class _SenderPageState extends State<SenderPage> {
       debugPrint('SenderPage: listAudioDevices failed: $error');
       if (!mounted) return;
       setState(() => _audioDevicesLoaded = true);
+    }
+  }
+
+  /// 开始存在播报（接收端的设备列表靠它看见本机）。
+  ///
+  /// 失败只记日志：发现不到接收端时用户仍可手填地址发送，不该弹窗打断。
+  Future<void> _startPresence() async {
+    try {
+      await _bridge.startPresence(
+        deviceName: _settings.effectiveDeviceName,
+        group: _settings.effectiveGroupName,
+      );
+    } on Object catch (error) {
+      debugPrint('SenderPage: startPresence failed: $error');
+    }
+  }
+
+  /// 轮询"接收端点了本机"的邀请，空闲时自动连上去。
+  ///
+  /// 只在**没有在发送**且**用户没手动选中别的目标**时自动连——否则会和用户
+  /// 的选择打架。已经为某个地址自动连过就不再重复（`_autoConnectedTo`）。
+  Future<void> _pollWanted() async {
+    if (!mounted) return;
+    if (_sending || _busy) return;
+    if (_manualSelected) return; // 用户明确在手填，尊重它
+    List<WantedReceiver> wanted;
+    try {
+      wanted = await _bridge.presenceWanted();
+    } on Object {
+      return;
+    }
+    if (!mounted || wanted.isEmpty) return;
+    final target = wanted.last.address;
+    if (_autoConnectedTo == target) return;
+    _autoConnectedTo = target;
+    await _startSendingTo(target);
+  }
+
+  /// 用邀请给的地址直接开始发送（不经过选设备）。
+  Future<void> _startSendingTo(String address) async {
+    final s = _settings.strings;
+    setState(() => _busy = true);
+    try {
+      await _bridge.startSender(
+        host: address,
+        deviceName: _settings.effectiveDeviceName,
+        group: _settings.effectiveGroupName,
+        password: _passwordCtrl.text,
+        captureDevice: _settings.captureDevice,
+      );
+    } on Object catch (error) {
+      if (!mounted) return;
+      // 被接收端拒收（not-selected）时 showBridgeError 会给出可操作的原因。
+      _autoConnectedTo = null;
+      showBridgeError(context, s, error, receiver: false, stopping: false);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -289,6 +358,9 @@ class _SenderPageState extends State<SenderPage> {
 
   void _onHosts(List<DiscoveredHost> hosts) {
     if (!mounted) return;
+    // 顺带看一眼有没有接收端在邀请本机（复用发现流的 500ms 节奏，
+    // 不额外开定时器）。
+    unawaited(_pollWanted());
     // 只在"空↔非空"翻转时记一行：这正是"设备列表闪烁"的现场证据，
     // 平时不刷屏（日志只保留一天）。instance 前缀区分通道来源：
     // `bcast-<ip>` = UDP 广播/单播发现，其它 = mDNS。
@@ -371,6 +443,7 @@ class _SenderPageState extends State<SenderPage> {
     try {
       if (running) {
         await _bridge.stopSender();
+        _sending = false;
       } else {
         await _bridge.startSender(
           host: host!,
@@ -379,6 +452,9 @@ class _SenderPageState extends State<SenderPage> {
           password: _passwordCtrl.text,
           captureDevice: settings.captureDevice,
         );
+        _sending = true;
+        // 手动选了目标：清掉"因邀请自动连"的记忆，换目标时才允许再自动连。
+        _autoConnectedTo = null;
       }
     } on Object catch (error) {
       if (!mounted) return;

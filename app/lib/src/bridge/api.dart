@@ -343,6 +343,9 @@ abstract class HarmonicBusBridge {
 
   Stream<ReceiverSnapshot> get receiverSnapshotStream;
 
+  /// 接收端会话当前是否在跑（常开判断/避免重复启动用）。
+  bool get receiverRunning;
+
   Stream<SenderSnapshot> get senderSnapshotStream;
 
   void dispose();

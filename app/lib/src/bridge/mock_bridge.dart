@@ -165,6 +165,9 @@ class MockBridge implements HarmonicBusBridge {
   ({bool acceptAll, List<String> names, List<String> invite})? lastSelection;
 
   @override
+  bool get receiverRunning => _receiverRunning;
+
+  @override
   Future<List<DiscoveredSender>> receiverSenders() async =>
       List.of(mockSenders);
 

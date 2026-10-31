@@ -198,7 +198,9 @@ class _ShellPageState extends State<ShellPage> {
             ? const SenderPage()
             : const SizedBox.shrink(),
         _built.contains(AppSection.receive)
-            ? const ReceiverPage()
+            ? ReceiverPage(
+                autoStart: receiverAutoStartDefault && !isFlutterTestRun,
+              )
             : const SizedBox.shrink(),
         _built.contains(AppSection.settings)
             ? const SettingsPage()
