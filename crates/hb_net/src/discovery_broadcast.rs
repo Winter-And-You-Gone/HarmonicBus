@@ -59,6 +59,13 @@ const KIND_ANNOUNCE: u8 = 2;
 /// connect. Same direction as the working path (sender → network), so it is
 /// unaffected by the inbound-broadcast filtering that plagues receivers.
 const KIND_SENDER_BEACON: u8 = 4;
+/// Receiver→sender invitation ("connect to me now"), unicast to the source
+/// address the sender's beacon came from.
+///
+/// This is what makes "点一下这台设备就开始收它的音频" possible without
+/// reversing the audio path: the receiver only *asks*, and the sender still
+/// opens the TCP control connection in the proven direction.
+const KIND_RECEIVER_WANTED: u8 = 5;
 /// Format tag carried in the first reserved byte: 0 = v1 (默认群组), 1 = v2.
 const FMT_V1: u8 = 0;
 const FMT_V2: u8 = 1;
@@ -84,6 +91,9 @@ pub struct SenderBeacon {
     pub name: String,
     /// Source IP of the beacon — the address the sender will connect from.
     pub ip: IpAddr,
+    /// Full source address of the beacon (ip + its ephemeral port). The
+    /// receiver unicasts its invitation here.
+    pub from: SocketAddr,
     /// No beacon for a while: probably gone, show it greyed out.
     pub stale: bool,
 }
@@ -92,6 +102,9 @@ pub struct SenderBeacon {
 #[derive(Debug, Clone)]
 struct BeaconEntry {
     name: String,
+    /// 播报的源地址（含端口）：接收端的邀请要单播回这个端口，
+    /// 而不是 46002——那是接收端自己的端口。
+    from: SocketAddr,
     seen_at: Instant,
 }
 
@@ -123,6 +136,13 @@ pub enum DiscoveryPacket {
         gid: Option<[u8; GID_LEN]>,
         /// Device display name (also the source identity after `hello`).
         name: String,
+    },
+    /// Receiver invitation: "connect to me". Unicast to a beaconing sender.
+    ReceiverWanted {
+        /// Receiver's served group; `None` = 默认群组.
+        gid: Option<[u8; GID_LEN]>,
+        /// Receiver's control TCP port (the sender dials `source_ip:ctrl_port`).
+        ctrl_port: u16,
     },
 }
 
@@ -186,6 +206,22 @@ pub fn encode_sender_beacon(name: &str, gid: Option<[u8; GID_LEN]>) -> Vec<u8> {
     buf
 }
 
+/// Encode a receiver invitation: magic kind fmt [gid] ctrl_port.
+pub fn encode_receiver_wanted(ctrl_port: u16, gid: Option<[u8; GID_LEN]>) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(4 + 1 + 1 + GID_LEN + 2);
+    buf.extend_from_slice(MAGIC);
+    buf.push(KIND_RECEIVER_WANTED);
+    match gid {
+        None => buf.push(FMT_V1),
+        Some(gid) => {
+            buf.push(FMT_V2);
+            buf.extend_from_slice(&gid);
+        }
+    }
+    buf.extend_from_slice(&ctrl_port.to_le_bytes());
+    buf
+}
+
 /// Decode one datagram; `None` for anything that is not a known discovery
 /// version. v1/v2 are distinguished by the fmt byte that v1 requires to be
 /// zero (DISCOVER additionally by length).
@@ -194,6 +230,21 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
         return None;
     }
     match buf[4] {
+        KIND_RECEIVER_WANTED => {
+            let (gid, port_at) = match *buf.get(5)? {
+                FMT_V1 => (None, 6),
+                FMT_V2 => {
+                    let gid: [u8; GID_LEN] = buf.get(6..6 + GID_LEN)?.try_into().ok()?;
+                    (Some(gid), 6 + GID_LEN)
+                }
+                _ => return None,
+            };
+            let port = u16::from_le_bytes([*buf.get(port_at)?, *buf.get(port_at + 1)?]);
+            Some(DiscoveryPacket::ReceiverWanted {
+                gid,
+                ctrl_port: port,
+            })
+        }
         KIND_SENDER_BEACON => {
             // fmt at 5; v2 adds the 8-byte gid; then name_len + name.
             let (gid, len_at) = match *buf.get(5)? {
@@ -270,15 +321,29 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
 
 /// Sender-side presence beacon: broadcasts "I can send audio in this group"
 /// every [`BEACON_INTERVAL`] so receivers can list devices before any of them
-/// connect (接收端设备列表).
+/// connect (接收端设备列表), and listens on the **same ephemeral socket** for a
+/// receiver's [`DiscoveryPacket::ReceiverWanted`] invitation.
 ///
-/// One-way on purpose: the sender only writes. Receivers already bind
-/// [`BROADCAST_PORT`], so a sender that *listened* there would collide with a
-/// receiver running on the same machine. Nothing is sent unless the sender
-/// page is open, and `stop`/`Drop` ends it.
+/// Listening on the beacon socket (not on [`BROADCAST_PORT`]) is deliberate:
+/// receivers own 46002, so a sender that bound it would collide with a
+/// receiver running in the same process. The reply travels unicast back to
+/// this socket's address, which the receiver learned from the beacon.
 pub struct SenderPresence {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Bound beacon socket: also the address a receiver's invitation arrives at.
+    local: SocketAddr,
+    /// Receivers that asked us to connect, newest last.
+    wanted: Arc<std::sync::Mutex<Vec<WantedInvite>>>,
+}
+
+/// One receiver invitation observed by [`SenderPresence`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WantedInvite {
+    /// Receiver control address, ready for `ControlClient::start`.
+    pub ctrl_addr: SocketAddr,
+    /// When the invitation arrived (used to ignore stale ones).
+    pub at: Instant,
 }
 
 /// How often a sender re-beacons. Two seconds: fast enough that a receiver's
@@ -293,20 +358,129 @@ impl SenderPresence {
         // Bind ephemeral so several senders can run on one machine.
         let socket = UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
         socket.set_broadcast(true)?;
+        // Short read slice: the loop interleaves "send beacon" and "drain
+        // invitations", so Ctrl-less drop stays responsive.
+        socket.set_read_timeout(Some(Duration::from_millis(50)))?;
+        // 先取地址再 move 进线程：这就是接收端邀请的目标地址。
+        let local = socket.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
+        let wanted: Arc<std::sync::Mutex<Vec<WantedInvite>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
         let thread = {
             let stop = Arc::clone(&stop);
+            let wanted = Arc::clone(&wanted);
             std::thread::Builder::new()
                 .name("hb-sender-beacon".into())
                 .spawn(move || {
                     let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
+                    let mut buf = [0u8; MAX_PACKET];
+                    let mut next_beacon = Instant::now();
                     while !stop.load(Ordering::SeqCst) {
-                        // 广播 + 每个网段的定向广播：多网卡（VPN/虚拟网卡）时
-                        // 只发全局广播会从错误的网卡出去。
-                        for addr in probe_targets(target) {
+                        if Instant::now() >= next_beacon {
+                            // 广播 + 每个网段的定向广播：多网卡（VPN/虚拟网卡）
+                            // 时只发全局广播会从错误的网卡出去。
+                            for addr in probe_targets(target) {
+                                let _ = socket.send_to(&packet, addr);
+                            }
+                            next_beacon = Instant::now() + BEACON_INTERVAL;
+                        }
+                        // 收邀请：接收端单播回来，告诉我们要连它的哪个端口。
+                        match socket.recv_from(&mut buf) {
+                            Ok((n, peer)) => {
+                                if let Some(DiscoveryPacket::ReceiverWanted { gid: g, ctrl_port }) =
+                                    decode(&buf[..n])
+                                    && g == gid
+                                {
+                                    let ctrl_addr = SocketAddr::new(peer.ip(), ctrl_port);
+                                    let mut list = wanted.lock().unwrap();
+                                    list.retain(|w| w.ctrl_addr != ctrl_addr);
+                                    list.push(WantedInvite {
+                                        ctrl_addr,
+                                        at: Instant::now(),
+                                    });
+                                }
+                            }
+                            Err(_) => { /* 读超时：继续循环 */ }
+                        }
+                    }
+                })?
+        };
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+            wanted,
+            local,
+        })
+    }
+
+    /// Address this presence listens on. A receiver unicasts its invitation
+    /// here (it learned the address from the beacon's source); exposing it also
+    /// lets tests drive the invitation path end to end.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local
+    }
+
+    /// Invitations younger than `ttl`, newest last.
+    ///
+    /// The sender calls this on its own cadence; an expired invitation is
+    /// dropped so a receiver that stopped asking does not keep pulling.
+    pub fn wanted(&self, ttl: Duration) -> Vec<WantedInvite> {
+        let now = Instant::now();
+        let mut list = self.wanted.lock().unwrap();
+        list.retain(|w| now.duration_since(w.at) < ttl);
+        list.clone()
+    }
+
+    /// Stop beaconing (idempotent; also runs on `Drop`).
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for SenderPresence {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Receiver-side inviter: unicasts [`DiscoveryPacket::ReceiverWanted`] to
+/// beaconing senders the user has selected, so pressing a device in the
+/// receiver's list actually starts its stream.
+///
+/// The target list is shared with the caller and re-read every tick: the
+/// receiver session updates it whenever the selection or the discovered
+/// devices change.
+pub struct ReceiverInviter {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ReceiverInviter {
+    /// Start inviting `targets` (sender beacon source addresses) to connect.
+    pub fn start(
+        ctrl_port: u16,
+        group: Option<&str>,
+        targets: Arc<std::sync::Mutex<Vec<SocketAddr>>>,
+    ) -> io::Result<Self> {
+        let gid = group.and_then(optional_gid);
+        let packet = encode_receiver_wanted(ctrl_port, gid);
+        let socket = UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("hb-receiver-inviter".into())
+                .spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        // 目标是「发送端播报的源地址」（ip + 它的临时端口），
+                        // 不是 46002——那是接收端自己的端口，发过去只会自己收到。
+                        let targets = targets.lock().unwrap().clone();
+                        for addr in targets {
                             let _ = socket.send_to(&packet, addr);
                         }
-                        // Stop-aware sleep: wake in slices so Drop is quick.
                         let until = Instant::now() + BEACON_INTERVAL;
                         while !stop.load(Ordering::SeqCst) && Instant::now() < until {
                             std::thread::sleep(Duration::from_millis(50));
@@ -320,7 +494,7 @@ impl SenderPresence {
         })
     }
 
-    /// Stop beaconing (idempotent; also runs on `Drop`).
+    /// Stop inviting (idempotent; also runs on `Drop`).
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
@@ -329,7 +503,7 @@ impl SenderPresence {
     }
 }
 
-impl Drop for SenderPresence {
+impl Drop for ReceiverInviter {
     fn drop(&mut self) {
         self.stop();
     }
@@ -392,6 +566,7 @@ impl BroadcastResponder {
                                         peer.ip(),
                                         BeaconEntry {
                                             name,
+                                            from: peer,
                                             seen_at: Instant::now(),
                                         },
                                     );
@@ -433,6 +608,7 @@ impl BroadcastResponder {
             .map(|(ip, e)| SenderBeacon {
                 name: e.name.clone(),
                 ip: *ip,
+                from: e.from,
                 stale: now.duration_since(e.seen_at) >= ttl / 3,
             })
             .collect()
@@ -473,6 +649,7 @@ impl BroadcastResponder {
                                         peer.ip(),
                                         BeaconEntry {
                                             name,
+                                            from: peer,
                                             seen_at: Instant::now(),
                                         },
                                     );
@@ -988,6 +1165,71 @@ mod tests {
             })
         );
         // 截断的包不得 panic，只返回 None。
+        assert_eq!(decode(&v2[..v2.len() - 1]), None);
+        assert_eq!(decode(&v1[..5]), None);
+    }
+
+    /// 邀请链路（2026-11-01，接收端设备列表）：接收端按发送端播报的**源地址**
+    /// 单播邀请，发送端在**同一个 socket** 上收到并记下接收端的控制地址。
+    /// 这条链路是"点一下设备就开始收它音频"的关键，方向仍是发送端连接收端。
+    #[test]
+    fn sender_receives_unicast_invitation_on_its_beacon_socket() {
+        let presence = SenderPresence::start("X200Pro", None).unwrap();
+        let receiver = UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+
+        // 接收端单播邀请到"发送端播报的源地址"。
+        let pack = encode_receiver_wanted(46000, None);
+        // presence 绑的是 0.0.0.0（未指定），不能当目标；换成回环。
+        let mut target = presence.local_addr();
+        target.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        receiver.send_to(&pack, target).unwrap();
+
+        // 发送端应在一个播报周期内收到并记下控制地址。
+        let mut got = Vec::new();
+        for _ in 0..60 {
+            got = presence.wanted(Duration::from_secs(5));
+            if !got.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(got.len(), 1, "发送端必须收到邀请，实际 {got:?}");
+        assert_eq!(got[0].ctrl_addr.port(), 46000, "端口取自邀请包");
+        assert_eq!(got[0].ctrl_addr.ip().to_string(), "127.0.0.1");
+
+        // 别的群组的邀请不得被采信。
+        let other = SenderPresence::start("另一台", Some("客厅")).unwrap();
+        let wrong = encode_receiver_wanted(46000, None); // 默认群组的邀请
+        let mut other_target = other.local_addr();
+        other_target.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+        receiver.send_to(&wrong, other_target).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            other.wanted(Duration::from_secs(5)).is_empty(),
+            "命名群组的发送端不得采信默认群组的邀请"
+        );
+    }
+
+    #[test]
+    fn receiver_wanted_codec_roundtrip() {
+        let v1 = encode_receiver_wanted(46000, None);
+        assert_eq!(
+            decode(&v1),
+            Some(DiscoveryPacket::ReceiverWanted {
+                gid: None,
+                ctrl_port: 46000,
+            })
+        );
+        let g = optional_gid("客厅").unwrap();
+        let v2 = encode_receiver_wanted(46123, Some(g));
+        assert_eq!(
+            decode(&v2),
+            Some(DiscoveryPacket::ReceiverWanted {
+                gid: Some(g),
+                ctrl_port: 46123,
+            })
+        );
+        // 截断：不能 panic。
         assert_eq!(decode(&v2[..v2.len() - 1]), None);
         assert_eq!(decode(&v1[..5]), None);
     }

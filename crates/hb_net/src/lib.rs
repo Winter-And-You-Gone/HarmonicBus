@@ -124,8 +124,8 @@ pub use control_server::{
 };
 pub use discovery_broadcast::{
     BEACON_INTERVAL, BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket,
-    SenderBeacon, SenderPresence, local_ipv4_interfaces, probe, probe_group, probe_sweep,
-    probe_with_unicast, subnet_hosts,
+    ReceiverInviter, SenderBeacon, SenderPresence, WantedInvite, encode_receiver_wanted,
+    local_ipv4_interfaces, probe, probe_group, probe_sweep, probe_with_unicast, subnet_hosts,
 };
 pub use endpoint::ReceiverEndpoint;
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
