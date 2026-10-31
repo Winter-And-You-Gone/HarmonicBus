@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../diagnostics/diagnostics_log.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 import 'hb_card.dart';
 
@@ -17,75 +18,91 @@ class DiagnosticsLogCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.palette;
     final s = context.watch<SettingsController>().strings;
-    return HbCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.terminal_outlined, size: 16, color: c.textSecondary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  s.diagnosticsLog,
-                  style: Theme.of(context).textTheme.titleSmall,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 分组标题/描述在卡片外（与设置页、运行页一致），操作按钮跟标题走。
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                s.diagnosticsLog,
+                style: TextStyle(
+                  fontSize: TokText.headlineMedium,
+                  fontWeight: AppTheme.weightStrong,
+                  color: c.foreground,
+                  height: 1.2,
                 ),
               ),
-              IconButton(
-                onPressed: () => DiagnosticsLog.instance.clear(),
-                tooltip: s.logClear,
-                icon: const Icon(Icons.delete_outline, size: 16),
-              ),
-              IconButton(
-                onPressed: () async {
-                  await Clipboard.setData(
-                    ClipboardData(text: DiagnosticsLog.instance.tail(60)),
+            ),
+            IconButton(
+              onPressed: () => DiagnosticsLog.instance.clear(),
+              tooltip: s.logClear,
+              icon: const Icon(Icons.delete_outline, size: 16),
+            ),
+            IconButton(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: DiagnosticsLog.instance.tail(60)),
+                );
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text(s.logCopied)));
+              },
+              tooltip: s.logCopy,
+              icon: const Icon(Icons.copy_all_outlined, size: 16),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            s.diagnosticsLogHint,
+            style: TextStyle(
+              fontSize: TokText.bodyMedium,
+              height: 24 / TokText.bodyMedium,
+              color: c.foregroundSubtle,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        HbCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StreamBuilder<List<String>>(
+                stream: DiagnosticsLog.instance.stream,
+                initialData: DiagnosticsLog.instance.lines,
+                builder: (context, snap) {
+                  final lines = snap.data ?? const <String>[];
+                  final text = lines.length > 16
+                      ? lines.sublist(lines.length - 16).join('\n')
+                      : lines.join('\n');
+                  return Container(
+                    padding: const EdgeInsets.all(Dimens.sm),
+                    decoration: BoxDecoration(
+                      // 日志底比卡片再深一档：读代码块的层级。
+                      color: c.background,
+                      borderRadius: BorderRadius.circular(Dimens.radiusMd),
+                      border: Border.all(color: c.border),
+                    ),
+                    child: SelectableText(
+                      text.isEmpty ? s.logEmpty : text,
+                      // 日志必须等宽：时间列/字段列对齐才能一眼看出间隔抖动。
+                      style: AppTheme.monoTextStyle.copyWith(
+                        fontSize: 11,
+                        height: 1.4,
+                        color: c.textSecondary,
+                      ),
+                    ),
                   );
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(SnackBar(content: Text(s.logCopied)));
                 },
-                tooltip: s.logCopy,
-                icon: const Icon(Icons.copy_all_outlined, size: 16),
               ),
             ],
           ),
-          Text(
-            s.diagnosticsLogHint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: c.textTertiary),
-          ),
-          const SizedBox(height: Dimens.sm),
-          StreamBuilder<List<String>>(
-            stream: DiagnosticsLog.instance.stream,
-            initialData: DiagnosticsLog.instance.lines,
-            builder: (context, snap) {
-              final lines = snap.data ?? const <String>[];
-              final text = lines.length > 16
-                  ? lines.sublist(lines.length - 16).join('\n')
-                  : lines.join('\n');
-              return Container(
-                padding: const EdgeInsets.all(Dimens.sm),
-                decoration: BoxDecoration(
-                  // 日志底比卡片再深一档：读代码块的层级。
-                  color: c.background,
-                  borderRadius: BorderRadius.circular(Dimens.radiusMd),
-                  border: Border.all(color: c.border),
-                ),
-                child: SelectableText(
-                  text.isEmpty ? s.logEmpty : text,
-                  // 日志必须等宽：时间列/字段列对齐才能一眼看出间隔抖动。
-                  style: AppTheme.monoTextStyle.copyWith(
-                    fontSize: 11,
-                    height: 1.4,
-                    color: c.textSecondary,
-                  ),
-                ),
-              );
-            },
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

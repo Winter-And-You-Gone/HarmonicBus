@@ -213,4 +213,10 @@ void main() {
         ?.resolve({});
     expect(button?.fontFamilyFallback, contains('Microsoft YaHei'));
   });
+
+  test('分组标题在卡片外：标题字号 16、行标题 14（ZCode 实拍量得）', () {
+    // 2x 截图量：分组标题墨迹高 31px ≈ 16px 字号；描述 28px ≈ 14px。
+    expect(TokText.headlineMedium, 16);
+    expect(TokText.bodyMedium, 14);
+  });
 }

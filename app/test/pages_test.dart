@@ -27,10 +27,11 @@ void main() {
   Future<(HarmonicBusApp, MockBridge)> pumpApp(
     WidgetTester tester, {
     MockBridge? bridge,
+    double height = 780,
   }) async {
     // 真实桌面窗口 1120x780；默认 800x600 会让采集端页下半部分落在视口外
     // （列表本就可滚动，测试 tap 不会自动滚）。
-    useDesktopSurface(tester);
+    useDesktopSurface(tester, height: height);
     final b = bridge ?? MockBridge();
     addTearDown(b.dispose);
     final app = HarmonicBusApp(bridge: b);
@@ -63,7 +64,8 @@ void main() {
   });
 
   testWidgets('接收端：启动 → 单源 → 双源；徽章/滑条/电平条齐备', (tester) async {
-    await pumpApp(tester);
+    // 状态卡 + 运行设置卡 + 两路源都在场，780 高会把第二路源推出懒构建视口。
+    await pumpApp(tester, height: 1200);
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 

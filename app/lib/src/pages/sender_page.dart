@@ -530,33 +530,45 @@ class _SenderPageState extends State<SenderPage> {
               ],
             ),
             const SizedBox(height: Dimens.md),
+            // 分组标题/描述在卡片外（ZCode 观感）。刷新按钮跟着标题走。
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    s.targetHost,
+                    style: TextStyle(
+                      fontSize: TokText.headlineMedium,
+                      fontWeight: AppTheme.weightStrong,
+                      color: c.foreground,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: running || _discoveryBusy
+                      ? null
+                      : _restartDiscovery,
+                  tooltip: s.discoveryRetry,
+                  icon: const Icon(Icons.refresh_outlined, size: 16),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                s.discoveredHosts,
+                style: TextStyle(
+                  fontSize: TokText.bodyMedium,
+                  height: 24 / TokText.bodyMedium,
+                  color: c.foregroundSubtle,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             HbCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          s.targetHost,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: running || _discoveryBusy
-                            ? null
-                            : _restartDiscovery,
-                        tooltip: s.discoveryRetry,
-                        icon: const Icon(Icons.refresh_outlined, size: 16),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    s.discoveredHosts,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: c.textTertiary),
-                  ),
-                  const SizedBox(height: Dimens.xs),
                   if (_discoveryError)
                     Padding(
                       padding: const EdgeInsets.only(bottom: Dimens.sm),

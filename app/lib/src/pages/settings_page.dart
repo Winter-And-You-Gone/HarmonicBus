@@ -10,6 +10,7 @@ import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../settings/settings_store.dart';
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/hb_dropdown.dart';
@@ -40,15 +41,13 @@ class SettingsPage extends StatelessWidget {
         Dimens.lg,
       ),
       children: [
+        // 分组标题/描述在卡片外（ZCode 观感）：界面设置 = 语言 + 外观。
         HbSettingsGroup(
+          title: s.interfaceGroup,
+          description: s.interfaceGroupDesc,
           children: [
             HbSettingsRow(
               isFirst: true,
-              title: s.deviceName,
-              description: s.deviceNameDesc,
-              control: const _DeviceNameField(),
-            ),
-            HbSettingsRow(
               title: s.language,
               description: s.languageDesc,
               control: const _LanguageDropdown(),
@@ -57,6 +56,19 @@ class SettingsPage extends StatelessWidget {
               title: s.theme,
               description: s.themeDesc,
               control: const _ThemeDropdown(),
+            ),
+          ],
+        ),
+        const SizedBox(height: Dimens.xxl),
+        HbSettingsGroup(
+          title: s.generalGroup,
+          description: s.generalGroupDesc,
+          children: [
+            HbSettingsRow(
+              isFirst: true,
+              title: s.deviceName,
+              description: s.deviceNameDesc,
+              control: const _DeviceNameField(),
             ),
             HbSettingsRow(
               title: s.autoStart,
@@ -79,7 +91,7 @@ class SettingsPage extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: Dimens.xl),
+        const SizedBox(height: Dimens.xxl),
         const _DiagnosticsCard(),
         const SizedBox(height: Dimens.xl),
         Text(
@@ -227,82 +239,100 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
     final c = context.palette;
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    return HbCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  s.diagnostics,
-                  style: Theme.of(context).textTheme.titleSmall,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 分组标题/描述在卡片外（与其它分组一致），刷新按钮跟标题走。
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                s.diagnostics,
+                style: TextStyle(
+                  fontSize: TokText.headlineMedium,
+                  fontWeight: AppTheme.weightStrong,
+                  color: c.foreground,
+                  height: 1.2,
                 ),
               ),
-              IconButton(
-                onPressed: _refresh,
-                tooltip: s.diagnosticsRefresh,
-                icon: const Icon(Icons.refresh_outlined, size: 16),
+            ),
+            IconButton(
+              onPressed: _refresh,
+              tooltip: s.diagnosticsRefresh,
+              icon: const Icon(Icons.refresh_outlined, size: 16),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            s.diagnosticsHint,
+            style: TextStyle(
+              fontSize: TokText.bodyMedium,
+              height: 24 / TokText.bodyMedium,
+              color: c.foregroundSubtle,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        HbCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FutureBuilder<String>(
+                future: _future,
+                builder: (context, snap) {
+                  if (!snap.hasData) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: Dimens.md),
+                      child: Center(
+                        child: SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    );
+                  }
+                  final text = snap.data!;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(Dimens.sm),
+                        decoration: BoxDecoration(
+                          // 诊断框与日志块同款：背景色底 + radius 6 + 1px 描边。
+                          color: c.background,
+                          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: SelectableText(
+                          text,
+                          // 诊断文本列对齐依赖等宽字体。
+                          style: AppTheme.monoTextStyle.copyWith(
+                            fontSize: 11,
+                            height: 1.45,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => _copy(text),
+                          icon: const Icon(Icons.copy_all_outlined, size: 16),
+                          label: Text(s.diagnosticsCopy),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
-          Text(
-            s.diagnosticsHint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: c.textTertiary),
-          ),
-          const SizedBox(height: Dimens.sm),
-          FutureBuilder<String>(
-            future: _future,
-            builder: (context, snap) {
-              if (!snap.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: Dimens.md),
-                  child: Center(
-                    child: SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  ),
-                );
-              }
-              final text = snap.data!;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(Dimens.sm),
-                    decoration: BoxDecoration(
-                      // 诊断框与日志块同款：背景色底 + radius 6 + 1px 描边。
-                      color: c.background,
-                      borderRadius: BorderRadius.circular(Dimens.radiusMd),
-                      border: Border.all(color: c.border),
-                    ),
-                    child: SelectableText(
-                      text,
-                      // 诊断文本列对齐依赖等宽字体。
-                      style: AppTheme.monoTextStyle.copyWith(
-                        fontSize: 11,
-                        height: 1.45,
-                        color: c.textSecondary,
-                      ),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: () => _copy(text),
-                      icon: const Icon(Icons.copy_all_outlined, size: 16),
-                      label: Text(s.diagnosticsCopy),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

@@ -66,7 +66,13 @@ class Strings {
     required this.gapLabel,
     required this.presetHint,
     required this.runtimeSettings,
+    required this.jitterTier,
     required this.jitterLockedHintFmt,
+    required this.interfaceGroup,
+    required this.interfaceGroupDesc,
+    required this.generalGroup,
+    required this.generalGroupDesc,
+    required this.deviceGroupDesc,
     required this.language,
     required this.languageDesc,
     required this.languageZh,
@@ -240,8 +246,17 @@ class Strings {
   final String runtimeSettings;
 
   /// '{ms}' 为当前会话水位；运行中禁用档位时的说明。
+  /// 抖动档位行的标题。
+  final String jitterTier;
+
   final String jitterLockedHintFmt;
 
+  /// 设置页分组标题 + 描述（标题在卡片外）。
+  final String interfaceGroup;
+  final String interfaceGroupDesc;
+  final String generalGroup;
+  final String generalGroupDesc;
+  final String deviceGroupDesc;
   final String language;
   final String languageDesc;
   final String languageZh;
@@ -394,7 +409,13 @@ class Strings {
     gapLabel: '间隔',
     presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；运行中的会话沿用启动时水位',
     runtimeSettings: '运行设置',
+    jitterTier: '抖动档位',
     jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
+    interfaceGroup: '界面设置',
+    interfaceGroupDesc: '设置应用主题和界面文字大小。',
+    generalGroup: '通用',
+    generalGroupDesc: '设备名、启动行为与日志。',
+    deviceGroupDesc: '这台设备在网络里对其他设备显示的名字。',
     language: '界面语言',
     languageDesc: '选择应用界面显示的语言。',
     languageZh: '中文',
@@ -410,7 +431,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.7.3',
+    versionFooter: 'HarmonicBus v1.7.4',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -519,7 +540,13 @@ class Strings {
     gapLabel: 'Gap',
     presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
     runtimeSettings: 'Runtime settings',
+    jitterTier: 'Jitter tier',
     jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
+    interfaceGroup: 'Interface',
+    interfaceGroupDesc: 'Theme and text size for the app interface.',
+    generalGroup: 'General',
+    generalGroupDesc: 'Device name, startup behaviour and logs.',
+    deviceGroupDesc: 'The name this device shows to others on the network.',
     language: 'Language',
     languageDesc: 'Choose the language used by the app UI.',
     languageZh: '中文',
@@ -535,7 +562,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.7.3',
+    versionFooter: 'HarmonicBus v1.7.4',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

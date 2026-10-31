@@ -8,6 +8,7 @@ import '../bridge/api.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
@@ -15,6 +16,7 @@ import '../widgets/db_slider.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
+import '../widgets/hb_settings_row.dart';
 import '../widgets/hb_segmented.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/metrics_chart.dart';
@@ -247,96 +249,104 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     final groupLabel = settings.effectiveGroupName.isEmpty
         ? s.defaultGroup
         : settings.effectiveGroupName;
-    return HbCard(
-      padding: const EdgeInsets.all(Dimens.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 状态卡：只放运行状态与链路质量，不再和运行设置挤在一张卡里。
+        HbCard(
+          padding: const EdgeInsets.all(Dimens.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Wrap(
-                  spacing: Dimens.sm,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    StatusBadge(
-                      label: running ? s.statusRunning : s.statusStopped,
-                      tone: running ? BadgeTone.ok : BadgeTone.neutral,
-                    ),
-                    if (running)
-                      StatusBadge(
-                        label: quality == null
-                            ? s.linkQualityWaiting
-                            : s.linkQualityFmt.replaceFirst(
-                                '{q}',
-                                _qualityLabel(s, quality),
-                              ),
-                        tone: _qualityTone(quality),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: Dimens.sm),
-              FilledButton.icon(
-                onPressed: _busy ? null : () => _toggle(running: running),
-                icon: _busy
-                    ? SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: c.onBrand,
+              Row(
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: Dimens.sm,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        StatusBadge(
+                          label: running ? s.statusRunning : s.statusStopped,
+                          tone: running ? BadgeTone.ok : BadgeTone.neutral,
                         ),
-                      )
-                    : Icon(
-                        running
-                            ? Icons.stop_outlined
-                            : Icons.play_arrow_outlined,
-                        size: 16,
-                      ),
-                label: Text(running ? s.stopReceiver : s.startReceiver),
+                        if (running)
+                          StatusBadge(
+                            label: quality == null
+                                ? s.linkQualityWaiting
+                                : s.linkQualityFmt.replaceFirst(
+                                    '{q}',
+                                    _qualityLabel(s, quality),
+                                  ),
+                            tone: _qualityTone(quality),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: Dimens.sm),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : () => _toggle(running: running),
+                    icon: _busy
+                        ? SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: c.onBrand,
+                            ),
+                          )
+                        : Icon(
+                            running
+                                ? Icons.stop_outlined
+                                : Icons.play_arrow_outlined,
+                            size: 16,
+                          ),
+                    label: Text(running ? s.stopReceiver : s.startReceiver),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Dimens.sm),
+              // 只读摘要：当前水位与正在服务的群组（可编辑控件在下方，不重复）。
+              Wrap(
+                spacing: Dimens.md,
+                runSpacing: 6,
+                children: [
+                  _RuntimeFact(
+                    icon: Icons.waterfall_chart_outlined,
+                    label: s.bufferTargetFmt.replaceFirst(
+                      '{ms}',
+                      targetMs.toStringAsFixed(0),
+                    ),
+                  ),
+                  // 本接收端服务的群组：采集端必须属于同一群组才能入会。
+                  _RuntimeFact(
+                    icon: Icons.groups_outlined,
+                    label:
+                        '${s.group}: $groupLabel'
+                        '${settings.groupPassword.isEmpty ? '' : ' · 🔒'}',
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: Dimens.sm),
-          // 只读摘要：当前水位与正在服务的群组（可编辑控件在下方，不重复）。
-          Wrap(
-            spacing: Dimens.md,
-            runSpacing: 6,
-            children: [
-              _RuntimeFact(
-                icon: Icons.waterfall_chart_outlined,
-                label: s.bufferTargetFmt.replaceFirst(
+        ),
+        const SizedBox(height: Dimens.md),
+        // 运行设置单独成组：标题/描述在卡片外（ZCode 观感），一项一行。
+        HbSettingsGroup(
+          title: s.runtimeSettings,
+          description: running
+              ? s.jitterLockedHintFmt.replaceFirst(
                   '{ms}',
                   targetMs.toStringAsFixed(0),
-                ),
-              ),
-              // 本接收端服务的群组：采集端必须属于同一群组才能入会。
-              _RuntimeFact(
-                icon: Icons.groups_outlined,
-                label:
-                    '${s.group}: $groupLabel'
-                    '${settings.groupPassword.isEmpty ? '' : ' · 🔒'}',
-              ),
-            ],
-          ),
-          const SizedBox(height: Dimens.md),
-          // 分隔线只做很淡的一条，避免整卡被切成两半。
-          const Divider(height: 1),
-          const SizedBox(height: Dimens.md),
-          Text(
-            s.runtimeSettings,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: Dimens.sm),
-          // 三个可编辑控件同排（窄屏自动折行），尽量少占列表高度。
-          Wrap(
-            spacing: Dimens.sm,
-            runSpacing: Dimens.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              HbSegmentedGroove(
+                )
+              : s.presetHint,
+          children: [
+            HbSettingsRow(
+              isFirst: true,
+              title: s.jitterTier,
+              controlWidth: TokSettings.controlWidthWide,
+              control: HbSegmentedGroove(
                 child: SegmentedButton<JitterTier>(
                   key: receiverJitterSelectorKey,
                   showSelectedIcon: false,
@@ -374,69 +384,55 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                       : (selection) => settings.jitterTier = selection.first,
                 ),
               ),
-              SizedBox(
-                width: 200,
-                child: HbTextField(
-                  fieldKey: receiverGroupNameFieldKey,
-                  controller: _groupCtrl,
-                  // 会话已按启动时的群组建立连接，改名不会迁移运行中的会话。
-                  enabled: !running,
-                  label: s.groupNameLabel,
-                  hint: s.groupNameHint,
-                  onChanged: (v) => settings.groupName = v,
-                ),
-              ),
-              SizedBox(
-                width: 200,
-                child: HbTextField(
-                  fieldKey: receiverGroupPasswordFieldKey,
-                  controller: _passwordCtrl,
-                  enabled: !running,
-                  obscureText: true,
-                  label: s.groupPassword,
-                  hint: s.groupPasswordHint,
-                  onChanged: settings.setGroupPassword,
-                ),
-              ),
-              // 播放设备可在运行中切换：只重开播放 worker，会话/引擎不动。
-              // 非 Windows 无枚举入口（系统输出由平台决定）。
-              if (Platform.isWindows)
-                SizedBox(
-                  width: 200,
-                  child: AudioDeviceDropdown(
-                    fieldKey: receiverOutputDeviceFieldKey,
-                    label: s.outputDevice,
-                    defaultLabel: s.defaultDevice,
-                    devices: _audioDevices,
-                    value: _settings.outputDevice,
-                    enabled: _audioDevicesLoaded && !_switchingDevice,
-                    onChanged: _onOutputDeviceChanged,
-                  ),
-                ),
-            ],
-          ),
-          if (!Platform.isWindows)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                s.deviceUnsupported,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: c.textTertiary),
+            ),
+            HbSettingsRow(
+              title: s.groupNameLabel,
+              controlWidth: TokSettings.controlWidthWide,
+              control: HbTextField(
+                fieldKey: receiverGroupNameFieldKey,
+                controller: _groupCtrl,
+                // 会话已按启动时的群组建立连接，改名不会迁移运行中的会话。
+                enabled: !running,
+                hint: s.groupNameHint,
+                onChanged: (v) => settings.groupName = v,
               ),
             ),
-          const SizedBox(height: Dimens.sm),
-          Text(
-            running
-                ? s.jitterLockedHintFmt.replaceFirst(
-                    '{ms}',
-                    targetMs.toStringAsFixed(0),
-                  )
-                : s.presetHint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: c.textTertiary),
-          ),
-        ],
-      ),
+            HbSettingsRow(
+              title: s.groupPassword,
+              controlWidth: TokSettings.controlWidthWide,
+              control: HbTextField(
+                fieldKey: receiverGroupPasswordFieldKey,
+                controller: _passwordCtrl,
+                enabled: !running,
+                obscureText: true,
+                hint: s.groupPasswordHint,
+                onChanged: settings.setGroupPassword,
+              ),
+            ),
+            // 播放设备可在运行中切换：只重开播放 worker，会话/引擎不动。
+            // 非 Windows 无枚举入口（系统输出由平台决定）。
+            if (Platform.isWindows)
+              HbSettingsRow(
+                title: s.outputDevice,
+                controlWidth: TokSettings.controlWidthWide,
+                control: AudioDeviceDropdown(
+                  fieldKey: receiverOutputDeviceFieldKey,
+                  defaultLabel: s.defaultDevice,
+                  devices: _audioDevices,
+                  value: _settings.outputDevice,
+                  enabled: _audioDevicesLoaded && !_switchingDevice,
+                  onChanged: _onOutputDeviceChanged,
+                ),
+              )
+            else
+              HbSettingsRow(
+                title: s.outputDevice,
+                description: s.deviceUnsupported,
+                controlWidth: TokSettings.controlWidthWide,
+              ),
+          ],
+        ),
+      ],
     );
   }
 

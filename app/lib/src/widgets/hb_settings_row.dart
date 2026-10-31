@@ -4,15 +4,33 @@ import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 
-/// 设置项分组卡片：一行一项，项与项之间用 1px 描边分隔，首项不画。
+/// 设置项分组：**分组标题/描述在卡片外面**，卡片里只有行。
 ///
-/// 版式照 ZCode `SettingsGroupCard` + `SettingsRow`：
-/// 卡片 `rounded-xl border bg-card py-0`，每行 `px-4 py-3`。
+/// 版式照 ZCode 设置页实拍（2x 截图量得）：
+/// ```
+/// 界面设置                       ← 16px / 700 / 正文色（卡片外）
+/// 设置应用主题和界面文字大小。     ← 14px / 60% 前景色（卡片外）
+/// ┌───────────────────────────┐
+/// │ 界面主题          [🌙 深色] │  ← 行，首行无上边框
+/// ├───────────────────────────┤
+/// │ 界面字号           [14 px] │
+/// └───────────────────────────┘
+/// ```
+/// 卡片本体 `rounded-xl border bg-card py-0`，每行 `px-4 py-3`。
+/// 标题**不要**放进卡片里——ZCode 的分组标题始终在卡片外侧。
 class HbSettingsGroup extends StatelessWidget {
-  const HbSettingsGroup({super.key, this.title, required this.children});
+  const HbSettingsGroup({
+    super.key,
+    this.title,
+    this.description,
+    required this.children,
+  });
 
-  /// 卡片标题（ZCode 里是卡片顶部的分组标题）。为空则不画标题行。
+  /// 分组标题（卡片外）。为空则不画。
   final String? title;
+
+  /// 分组描述（标题下方、卡片外）。
+  final String? description;
 
   final List<Widget> children;
 
@@ -20,7 +38,12 @@ class HbSettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.palette;
     final title = this.title;
-    return Container(
+    final description = this.description;
+    final hasHeader =
+        (title != null && title.isNotEmpty) ||
+        (description != null && description.isNotEmpty);
+
+    final card = Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: c.card,
@@ -30,29 +53,40 @@ class HbSettingsGroup extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
-        children: [
-          if (title != null && title.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: TokSettings.rowPadX,
-                vertical: TokSettings.rowPadY,
-              ),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: c.border, width: 1)),
-              ),
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: TokText.bodyMedium,
-                  fontWeight: AppTheme.weightStrong,
-                  color: c.foreground,
-                  height: 1.2,
-                ),
+        children: children,
+      ),
+    );
+
+    if (!hasHeader) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (title != null && title.isNotEmpty)
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: TokText.headlineMedium,
+              fontWeight: AppTheme.weightStrong,
+              color: c.foreground,
+              height: 1.2,
+            ),
+          ),
+        if (description != null && description.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              description,
+              style: TextStyle(
+                fontSize: TokText.bodyMedium,
+                height: 24 / TokText.bodyMedium,
+                color: c.foregroundSubtle,
               ),
             ),
-          ...children,
-        ],
-      ),
+          ),
+        const SizedBox(height: 16),
+        card,
+      ],
     );
   }
 }
@@ -96,6 +130,35 @@ class HbSettingsRow extends StatelessWidget {
     final control = this.control;
     final detail = this.detail;
 
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: TokText.bodyMedium,
+            fontWeight: AppTheme.weightMedium,
+            color: c.foreground,
+            height: 1.2,
+          ),
+        ),
+        if (description != null && description.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              description,
+              style: TextStyle(
+                fontSize: TokText.bodyMedium,
+                // ZCode: `leading-6` = 24px → 24/14 ≈ 1.714
+                height: 24 / TokText.bodyMedium,
+                color: c.foregroundSubtle,
+              ),
+            ),
+          ),
+      ],
+    );
+
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: TokSettings.rowPadX,
@@ -106,56 +169,52 @@ class HbSettingsRow extends StatelessWidget {
             ? null
             : Border(top: BorderSide(color: c.border, width: 1)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // 响应式：宽度不够「左列 + 间距 + 控件列」时改成上下堆叠。
+          // ZCode 的 wide 变体就是 `grid-cols-1 sm:grid-cols-[1fr_280px]`——
+          // 窄屏单列，否则右列固定宽会把整行挤爆（360dp 下曾溢出 74px）。
+          const minLabelWidth = 140.0;
+          final stacked =
+              constraints.maxWidth <
+              controlWidth + TokSettings.columnGap + minLabelWidth;
+          final body = stacked
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: TokText.bodyMedium,
-                        fontWeight: AppTheme.weightMedium,
-                        color: c.foreground,
-                        height: 1.2,
+                    label,
+                    const SizedBox(height: 8),
+                    SizedBox(width: double.infinity, child: control),
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: TokSettings.columnGap),
+                    SizedBox(
+                      width: controlWidth,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: control,
                       ),
                     ),
-                    if (description != null && description.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          description,
-                          style: TextStyle(
-                            fontSize: TokText.bodyMedium,
-                            // ZCode: `leading-6` = 24px → 24/14 ≈ 1.714
-                            height: 24 / TokText.bodyMedium,
-                            color: c.foregroundSubtle,
-                          ),
-                        ),
-                      ),
                   ],
+                );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              body,
+              if (detail != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: TokSettings.detailGap),
+                  child: detail,
                 ),
-              ),
-              const SizedBox(width: TokSettings.columnGap),
-              SizedBox(
-                width: controlWidth,
-                child: Align(alignment: Alignment.centerRight, child: control),
-              ),
             ],
-          ),
-          if (detail != null)
-            Padding(
-              padding: const EdgeInsets.only(top: TokSettings.detailGap),
-              child: detail,
-            ),
-        ],
+          );
+        },
       ),
     );
   }
