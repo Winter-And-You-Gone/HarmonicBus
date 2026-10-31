@@ -236,4 +236,41 @@ void main() {
       expect(g, b, reason: '选中底色不应带蓝色偏移');
     }
   });
+
+  test('侧栏几何对齐 ZCode 设置页实拍（2x 截图量得）', () {
+    // 截图量得（逻辑值）：栏宽 270、项 9..246（237 宽）、高 32、行距 36、
+    // 圆角 12、图标 14（x 20..34）、文字 left 43。
+    expect(TokControl.sidebarWidth, 270);
+    expect(TokNav.itemHeight, 32);
+    expect(TokNav.itemGap, 4);
+    expect(TokNav.radius, 12);
+    expect(TokNav.listPadLeft, 9);
+    expect(TokNav.itemPadLeft, 11);
+    expect(TokNav.iconSize, 14);
+    expect(TokNav.iconGap, 9);
+    expect(TokNav.labelFont, 14);
+    // 一行推导：itemPadLeft + iconSize + iconGap = 11 + 14 + 9 = 34？
+    // 实测文字起点是 43 —— 因为图标盒 14 之外还有 Row 的 9 间距，
+    // 加上列表左距 9：9 + 11 + 14 + 9 = 43 ✓
+    final textLeft =
+        TokNav.listPadLeft +
+        TokNav.itemPadLeft +
+        TokNav.iconSize +
+        TokNav.iconGap;
+    expect(textLeft, 43);
+    // 项宽 = 270 - 左 9 - 右 24 = 237 ✓
+    expect(
+      TokControl.sidebarWidth - TokNav.listPadLeft - TokNav.listPadRight,
+      237,
+    );
+  });
+
+  test('暗色侧栏比内容区亮一档（ZCode 设置页：侧栏 #2B2B2B / 内容 #161616）', () {
+    expect(HbPalette.dark.sidebar, const Color(0xFF2B2B2B));
+    expect(HbPalette.dark.background, const Color(0xFF161616));
+    expect(
+      HbPalette.dark.sidebar.computeLuminance(),
+      greaterThan(HbPalette.dark.background.computeLuminance()),
+    );
+  });
 }

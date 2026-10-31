@@ -69,7 +69,7 @@ export class Colors {
 export class DarkColors {
   static readonly background: string = '#FF161616';
   static readonly backgroundAlt: string = '#992B2B2B';
-  static readonly sidebar: string = '#FF161616';
+  static readonly sidebar: string = '#FF2B2B2B';
   static readonly header: string = '#FF202020';
   static readonly panel: string = '#FF202020';
   static readonly card: string = '#FF2B2B2B';
@@ -148,7 +148,7 @@ export class Dimens {
 /** ControlSpec: control sizes. */
 export class ControlSpec {
   static readonly titleBarHeight: number = 38;
-  static readonly sidebarWidth: number = 220;
+  static readonly sidebarWidth: number = 270;
   static readonly sidebarCollapsedWidth: number = 72;
   static readonly bottomNavHeight: number = 56;
   static readonly radius: number = 8;
@@ -289,14 +289,20 @@ export class ToastSpec {
 
 /** NavSpec: navigation. */
 export class NavSpec {
-  static readonly itemHeight: number = 36;
+  static readonly itemHeight: number = 32;
   static readonly itemHeightMobile: number = 56;
-  static readonly iconSize: number = 18;
+  static readonly itemGap: number = 4;
+  static readonly iconSize: number = 14;
   static readonly iconSizeMobile: number = 22;
   static readonly labelFont: number = 14;
   static readonly labelFontMobile: number = 11;
-  static readonly padX: number = 10;
-  static readonly radius: number = 6;
+  static readonly listPadLeft: number = 9;
+  static readonly listPadRight: number = 24;
+  static readonly itemPadLeft: number = 11;
+  static readonly itemPadRight: number = 8;
+  static readonly iconGap: number = 9;
+  static readonly radius: number = 12;
+  static readonly sectionFont: number = 12;
 }
 
 /** TextSize: type scale. */

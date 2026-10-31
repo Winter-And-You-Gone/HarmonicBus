@@ -25,3 +25,6 @@ harmonyos/entry/libs/arm64-v8a/libhb_bridge.so
 harmonyos/.hvigor/
 harmonyos/local.properties
 app/test/failures/
+
+# 本机渲染预览（golden 快照，仅供人工比对，不进仓库）
+app/test/preview/

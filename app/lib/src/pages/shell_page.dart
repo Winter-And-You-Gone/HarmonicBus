@@ -506,93 +506,101 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.palette;
+    // 列表左右内距按实拍：左 9、右 24（ZCode 那一侧固定留了滚动条槽位，
+    // 所以右边看着更宽；照抄这个几何，导航块的宽度才和参考图一致）。
     return ColoredBox(
       color: c.sidebar,
-      child: Column(
-        crossAxisAlignment: collapsed
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: Dimens.sm),
-          _NavItem(
-            itemKey: navCaptureKey,
-            icon: Icons.graphic_eq_outlined,
-            label: s.roleCapture,
-            selected: section == AppSection.capture,
-            collapsed: collapsed,
-            onTap: () => onSelect(AppSection.capture),
-            status: StreamBuilder<SenderSnapshot>(
-              stream: bridge.senderSnapshotStream,
-              initialData: SenderSnapshot.idle,
-              builder: (context, snap) =>
-                  snap.data!.link == SenderLinkState.connected
-                  ? const _Dot()
-                  : const SizedBox.shrink(),
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: collapsed ? 0 : TokNav.listPadLeft,
+          right: collapsed ? 0 : TokNav.listPadRight,
+        ),
+        child: Column(
+          crossAxisAlignment: collapsed
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: Dimens.sm),
+            _NavItem(
+              itemKey: navCaptureKey,
+              icon: Icons.graphic_eq_outlined,
+              label: s.roleCapture,
+              selected: section == AppSection.capture,
+              collapsed: collapsed,
+              onTap: () => onSelect(AppSection.capture),
+              status: StreamBuilder<SenderSnapshot>(
+                stream: bridge.senderSnapshotStream,
+                initialData: SenderSnapshot.idle,
+                builder: (context, snap) =>
+                    snap.data!.link == SenderLinkState.connected
+                    ? const _Dot()
+                    : const SizedBox.shrink(),
+              ),
             ),
-          ),
-          _NavItem(
-            itemKey: navReceiveKey,
-            icon: Icons.speaker_outlined,
-            label: s.roleReceive,
-            selected: section == AppSection.receive,
-            collapsed: collapsed,
-            onTap: () => onSelect(AppSection.receive),
-            status: StreamBuilder<ReceiverSnapshot>(
-              stream: bridge.receiverSnapshotStream,
-              initialData: ReceiverSnapshot.idle,
-              builder: (context, snap) {
-                final rs = snap.data!;
-                if (!rs.running) return const SizedBox.shrink();
-                // 折叠时只放得下圆点；展开时附带源数量。
-                if (collapsed) return const _Dot();
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const _Dot(),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${rs.sources.length}',
+            _NavItem(
+              itemKey: navReceiveKey,
+              icon: Icons.speaker_outlined,
+              label: s.roleReceive,
+              selected: section == AppSection.receive,
+              collapsed: collapsed,
+              onTap: () => onSelect(AppSection.receive),
+              status: StreamBuilder<ReceiverSnapshot>(
+                stream: bridge.receiverSnapshotStream,
+                initialData: ReceiverSnapshot.idle,
+                builder: (context, snap) {
+                  final rs = snap.data!;
+                  if (!rs.running) return const SizedBox.shrink();
+                  // 折叠时只放得下圆点；展开时附带源数量。
+                  if (collapsed) return const _Dot();
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const _Dot(),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${rs.sources.length}',
+                        style: Theme.of(context).textTheme.labelSmall
+                            ?.copyWith(color: c.textTertiary),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            _NavItem(
+              itemKey: navSettingsKey,
+              icon: Icons.settings_outlined,
+              label: s.settings,
+              selected: section == AppSection.settings,
+              collapsed: collapsed,
+              onTap: () => onSelect(AppSection.settings),
+            ),
+            const Spacer(),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                collapsed ? 0 : Dimens.md,
+                Dimens.sm,
+                collapsed ? 0 : Dimens.md,
+                Dimens.md,
+              ),
+              child: collapsed
+                  ? Tooltip(
+                      message: s.versionFooter,
+                      child: Icon(
+                        Icons.info_outline,
+                        size: 14,
+                        color: c.textTertiary,
+                      ),
+                    )
+                  : Text(
+                      s.versionFooter,
+                      textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: c.textTertiary),
+                          ?.copyWith(fontSize: 11, color: c.textTertiary),
                     ),
-                  ],
-                );
-              },
             ),
-          ),
-          _NavItem(
-            itemKey: navSettingsKey,
-            icon: Icons.settings_outlined,
-            label: s.settings,
-            selected: section == AppSection.settings,
-            collapsed: collapsed,
-            onTap: () => onSelect(AppSection.settings),
-          ),
-          const Spacer(),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              collapsed ? 0 : Dimens.md,
-              Dimens.sm,
-              collapsed ? 0 : Dimens.md,
-              Dimens.md,
-            ),
-            child: collapsed
-                ? Tooltip(
-                    message: s.versionFooter,
-                    child: Icon(
-                      Icons.info_outline,
-                      size: 14,
-                      color: c.textTertiary,
-                    ),
-                  )
-                : Text(
-                    s.versionFooter,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall
-                        ?.copyWith(fontSize: 11, color: c.textTertiary),
-                  ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -789,43 +797,48 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.palette;
     final foreground = selected ? c.foreground : c.textSecondary;
-    final iconWidget = Icon(icon, size: 16, color: foreground);
+    // 规格来自 ZCode 设置页侧栏实拍（2x 截图量得，见 tokens.json 的 nav 段）：
+    // 图标 14、图标与文字间距 9、文字 14、项高 32、行距 36、圆角 12、
+    // 项内左距 11。选中底 selected 叠在 #2B2B2B 上恰为实拍的 #414141。
+    final iconWidget = Icon(icon, size: TokNav.iconSize, color: foreground);
     return Tooltip(
       message: label,
       waitDuration: const Duration(milliseconds: 500),
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: collapsed ? Dimens.md : Dimens.sm,
-          vertical: 1,
+        padding: EdgeInsets.only(
+          left: collapsed ? TokNav.itemGap : 0,
+          right: collapsed ? TokNav.itemGap : 0,
+          bottom: TokNav.itemGap,
         ),
         child: Material(
           color: selected ? c.selected : Colors.transparent,
-          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          borderRadius: BorderRadius.circular(TokNav.radius),
           child: InkWell(
             key: itemKey,
-            borderRadius: BorderRadius.circular(Dimens.radiusMd),
+            borderRadius: BorderRadius.circular(TokNav.radius),
             hoverColor: c.hover,
             onTap: onTap,
             child: SizedBox(
-              height: Dimens.controlHeight,
+              height: TokNav.itemHeight,
               child: Row(
                 mainAxisAlignment: collapsed
                     ? MainAxisAlignment.center
                     : MainAxisAlignment.start,
                 children: [
                   if (!collapsed) ...[
-                    const SizedBox(width: Dimens.sm),
+                    const SizedBox(width: TokNav.itemPadLeft),
                     iconWidget,
-                    const SizedBox(width: Dimens.sm),
+                    const SizedBox(width: TokNav.iconGap),
                     Expanded(
                       child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w400,
+                        style: TextStyle(
+                          fontSize: TokNav.labelFont,
+                          fontWeight: AppTheme.weightRegular,
                           color: foreground,
+                          height: 1.2,
                         ),
                       ),
                     ),

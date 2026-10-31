@@ -76,7 +76,7 @@ class TokColorDark {
 
   static const Color background = Color(0xFF161616);
   static const Color backgroundAlt = Color(0x992B2B2B);
-  static const Color sidebar = Color(0xFF161616);
+  static const Color sidebar = Color(0xFF2B2B2B);
   static const Color header = Color(0xFF202020);
   static const Color panel = Color(0xFF202020);
   static const Color card = Color(0xFF2B2B2B);
@@ -159,7 +159,7 @@ class TokControl {
   TokControl._();
 
   static const double titleBarHeight = 38.0;
-  static const double sidebarWidth = 220.0;
+  static const double sidebarWidth = 270.0;
   static const double sidebarCollapsedWidth = 72.0;
   static const double bottomNavHeight = 56.0;
   static const double radius = 8.0;
@@ -322,14 +322,20 @@ class TokToast {
 class TokNav {
   TokNav._();
 
-  static const double itemHeight = 36.0;
+  static const double itemHeight = 32.0;
   static const double itemHeightMobile = 56.0;
-  static const double iconSize = 18.0;
+  static const double itemGap = 4.0;
+  static const double iconSize = 14.0;
   static const double iconSizeMobile = 22.0;
   static const double labelFont = 14.0;
   static const double labelFontMobile = 11.0;
-  static const double padX = 10.0;
-  static const double radius = 6.0;
+  static const double listPadLeft = 9.0;
+  static const double listPadRight = 24.0;
+  static const double itemPadLeft = 11.0;
+  static const double itemPadRight = 8.0;
+  static const double iconGap = 9.0;
+  static const double radius = 12.0;
+  static const double sectionFont = 12.0;
 }
 
 /// TokText: type scale.
