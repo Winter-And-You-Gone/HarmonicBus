@@ -191,8 +191,8 @@ class TokSelect {
   static const double triggerPadLeft = 12.0;
   static const double triggerPadRight = 8.0;
   static const double triggerGap = 6.0;
-  static const double chevronSize = 16.0;
-  static const double chevronStrokeWidth = 1.33;
+  static const double chevronSize = 14.0;
+  static const double chevronStrokeWidth = 1.17;
   static const double panelPad = 4.0;
   static const double panelRadius = 8.0;
   static const double panelGap = 4.0;

@@ -145,7 +145,7 @@ class SettingsPage extends StatelessWidget {
                 await dir.create(recursive: true);
                 await Process.run('explorer', [dir.path]);
               },
-              icon: const Icon(Icons.folder_open, size: 16),
+              icon: const Icon(Icons.folder_open_outlined, size: 16),
               label: Text(s.openLogs),
             ),
           ),
@@ -289,7 +289,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
               IconButton(
                 onPressed: _refresh,
                 tooltip: s.diagnosticsRefresh,
-                icon: const Icon(Icons.refresh, size: 16),
+                icon: const Icon(Icons.refresh_outlined, size: 16),
               ),
             ],
           ),

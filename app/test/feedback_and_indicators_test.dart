@@ -104,7 +104,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('当前默认输出是蓝牙设备'), findsOneWidget);
-    expect(find.byIcon(Icons.bluetooth), findsOneWidget);
+    expect(find.byIcon(Icons.bluetooth_outlined), findsOneWidget);
   });
 
   testWidgets('接收端：启动后顶部显示链路质量徽章（最差源聚合）', (tester) async {

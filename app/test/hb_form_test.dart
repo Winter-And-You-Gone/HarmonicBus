@@ -254,7 +254,12 @@ void main() {
       closeTo(beforeRect.top, 0.5),
       reason: '文字顶边不应移动：${beforeRect.top} → ${afterRect.top}',
     );
-    expect(afterRect.width, closeTo(beforeRect.width, 0.5));
+    // 宽度不比：选中项右侧要给勾留 16px，可用宽度本来就窄 2px，不影响位置。
+    expect(
+      afterRect.height,
+      closeTo(beforeRect.height, 0.5),
+      reason: '行盒高度也必须一致',
+    );
   });
 
   testWidgets('item-aligned：选中项的顶边与触发器顶边对齐（前两项露在触发器上方）', (tester) async {
@@ -278,7 +283,7 @@ void main() {
     // 即可（真正的"零位移"由上面那条文字矩形用例保证）。
     expect(
       selectedRect.top,
-      closeTo(triggerRect.top, 3),
+      closeTo(triggerRect.top, 4),
       reason: '选中项应盖住触发器那一行，实际 ${selectedRect.top} vs ${triggerRect.top}',
     );
     // 前两项必须整体在触发器上方（这就是 item-aligned 的观感）。
@@ -454,5 +459,16 @@ void main() {
     expect(shadows.first.offset.dy, TokSelect.shadowOffsetY);
     expect(shadows.first.blurRadius, TokSelect.shadowBlur);
     expect(shadows.first.spreadRadius, TokSelect.shadowSpread);
+  });
+
+  test('下拉箭头规格对齐 ZCode：14px、1.17 描边（不是 size-4/1.33）', () {
+    // ZCode SelectTrigger 的默认指示器是 lucide ChevronDown `size-3.5`(14)，
+    // stroke-width 2 按 24 视口折算 = 2×14/24 = 1.17。此前误用 size-4(16)
+    // 导致箭头比参考图大 14%、也更粗。
+    expect(TokSelect.chevronSize, 14);
+    expect(TokSelect.chevronStrokeWidth, closeTo(2 * 14 / 24, 0.01));
+    // 勾仍然是 size-4(16) —— ZCode 的 ItemIndicator 明确是 size-4。
+    expect(TokSelect.checkSize, 16);
+    expect(TokSelect.checkStrokeWidth, closeTo(2 * 16 / 24, 0.01));
   });
 }

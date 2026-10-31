@@ -516,7 +516,7 @@ class _Sidebar extends StatelessWidget {
           const SizedBox(height: Dimens.sm),
           _NavItem(
             itemKey: navCaptureKey,
-            icon: Icons.graphic_eq,
+            icon: Icons.graphic_eq_outlined,
             label: s.roleCapture,
             selected: section == AppSection.capture,
             collapsed: collapsed,
@@ -532,7 +532,7 @@ class _Sidebar extends StatelessWidget {
           ),
           _NavItem(
             itemKey: navReceiveKey,
-            icon: Icons.speaker,
+            icon: Icons.speaker_outlined,
             label: s.roleReceive,
             selected: section == AppSection.receive,
             collapsed: collapsed,
@@ -634,7 +634,7 @@ class _BottomNav extends StatelessWidget {
             children: [
               _BottomNavItem(
                 itemKey: navCaptureKey,
-                icon: Icons.graphic_eq,
+                icon: Icons.graphic_eq_outlined,
                 label: s.roleCapture,
                 selected: section == AppSection.capture,
                 onTap: () => onSelect(AppSection.capture),
@@ -649,7 +649,7 @@ class _BottomNav extends StatelessWidget {
               ),
               _BottomNavItem(
                 itemKey: navReceiveKey,
-                icon: Icons.speaker,
+                icon: Icons.speaker_outlined,
                 label: s.roleReceive,
                 selected: section == AppSection.receive,
                 onTap: () => onSelect(AppSection.receive),
@@ -759,7 +759,7 @@ class _BrandMark extends StatelessWidget {
         color: c.foreground,
         borderRadius: BorderRadius.circular(Dimens.radiusSm),
       ),
-      child: Icon(Icons.graphic_eq, size: 12, color: c.onBrand),
+      child: Icon(Icons.graphic_eq_outlined, size: 12, color: c.onBrand),
     );
   }
 }

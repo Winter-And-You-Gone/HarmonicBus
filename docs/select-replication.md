@@ -405,3 +405,56 @@ panelTop       = 触发器顶 + triggerTextTop − itemTextTop − 1   // −1 �
 | 选中块 | 左右内缩、圆角 6、`#f0f0f0` | ✓ |
 | 勾 | 16px、`foreground-subtle`、右边距 8 | ✓ |
 | 面板 | 盖住触发器、白底、1px 描边、柔和双层投影 | ✓ |
+## 15. 第五轮（v1.7.1）：文字零跳动（真修）+ 图标规格
+
+### 15.1 为什么上一轮的"零位移"其实没做到
+
+上一轮只把「Text 矩形顶边」对齐了，但两边的**行盒高度不同**：
+
+| | 行高 | 行盒高 | 结果 |
+|---|---|---|---|
+| 触发器 | 1.2 | 16.8 | 基线在盒内偏上 |
+| 选项（ZCode `relaxed`） | 1.625 | 22.75 | 基线在盒内偏下 |
+
+同样 14px 的字，行盒高 16.8 vs 22.75，字形在盒内的位置差约 1.5px——
+顶边对齐了，**墨迹仍然跳**。这就是"看起来还有一点点移动"的来源。
+
+修法（三条一起）：
+
+1. **选项文字也用 1.2 行盒**（与触发器完全一致）。行高不再承担"行距"，
+   行距由 item 的固定高度 + gap 控制，视觉节奏不变。
+2. **每一行都留同样的 bottom gap**（原来最后一行不留，导致它被 `itemExtent`
+   撑高 2px，文字居中位置与其它行不同——这一条让对齐误差从 2px 变成 0）。
+3. 对齐公式改为按行盒中心求解：
+   `itemTextTop = itemTopInside + (itemHeight − line) / 2`。
+
+硬约束测试现在同时断言 `left / top / height` 三者一致：
+`left 253.0→253.0`、`top 300.0→300.0`、`height 17.0→17.0`（±0.5px）。
+
+### 15.2 箭头：`size-3.5`，不是 `size-4`
+
+对照 ZCode 实拍量出来的：
+
+| | 字段高 | 箭头墨迹 |
+|---|---|---|
+| ZCode | 64px @2x = 32 | 16×8 px = **8×4 逻辑** |
+| 我们（修正前） | 32 | 8×4 逻辑（16px 盒子） |
+
+尺寸其实接近，但**笔画粗细不同**：ZCode 的 SelectTrigger 指示器写的是
+`size-3.5`（14px），而 `size` 变体的 `[&_svg:not([class*='size-'])]:size-4`
+被这条显式类覆盖——所以真实规格是 **14px + stroke 2×(14/24)=1.17**。
+我们用了 16px + 1.33，比参考大 14%、也更粗，肉眼看就是"箭头偏大偏重"。
+
+已改为 `chevronSize: 14` / `chevronStrokeWidth: 1.17`，并加 token 断言防漂移：
+勾仍然是 `size-4`(16) / 1.33（ZCode 的 ItemIndicator 明确是 `size-4`）。
+
+### 15.3 图标统一到"线性"语言
+
+ZCode 全站是 lucide 线性图标（`stroke-width: 2`，尺寸只用 `size-4`(16) 与
+`size-3`(12) 两档）。我们之前混用 Material 的**实心**图标，笔画明显更重。
+已把 11 个实心图标换成 outlined 变体：
+
+`play_arrow / stop / volume_up / volume_off / speaker / graphic_eq / refresh /
+terminal / bluetooth / groups / folder_open / waterfall_chart`
+
+尺寸维持 16（主）/ 12（辅）两档，与 ZCode 一致。

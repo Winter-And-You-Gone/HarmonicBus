@@ -178,8 +178,8 @@ export class SelectSpec {
   static readonly triggerPadLeft: number = 12;
   static readonly triggerPadRight: number = 8;
   static readonly triggerGap: number = 6;
-  static readonly chevronSize: number = 16;
-  static readonly chevronStrokeWidth: number = 1.33;
+  static readonly chevronSize: number = 14;
+  static readonly chevronStrokeWidth: number = 1.17;
   static readonly panelPad: number = 4;
   static readonly panelRadius: number = 8;
   static readonly panelGap: number = 4;

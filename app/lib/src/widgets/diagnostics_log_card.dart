@@ -23,7 +23,7 @@ class DiagnosticsLogCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.terminal, size: 16, color: c.textSecondary),
+              Icon(Icons.terminal_outlined, size: 16, color: c.textSecondary),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(

@@ -397,7 +397,12 @@ class _SenderPageState extends State<SenderPage> {
                             color: c.onBrand,
                           ),
                         )
-                      : Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
+                      : Icon(
+                          running
+                              ? Icons.stop_outlined
+                              : Icons.play_arrow_outlined,
+                          size: 16,
+                        ),
                   label: Text(running ? s.stopSending : s.startSending),
                 ),
               ],
@@ -571,7 +576,7 @@ class _SenderPageState extends State<SenderPage> {
                             ? null
                             : _restartDiscovery,
                         tooltip: s.discoveryRetry,
-                        icon: const Icon(Icons.refresh, size: 16),
+                        icon: const Icon(Icons.refresh_outlined, size: 16),
                       ),
                     ],
                   ),

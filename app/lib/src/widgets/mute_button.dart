@@ -25,8 +25,8 @@ class MuteButton extends StatelessWidget {
       onPressed: () => onChanged(!muted),
       isSelected: muted,
       tooltip: tooltip,
-      icon: const Icon(Icons.volume_up, size: 16),
-      selectedIcon: const Icon(Icons.volume_off, size: 16),
+      icon: const Icon(Icons.volume_up_outlined, size: 16),
+      selectedIcon: const Icon(Icons.volume_off_outlined, size: 16),
       style: IconButton.styleFrom(
         minimumSize: const Size(Dimens.controlHeight, Dimens.controlHeight),
         maximumSize: const Size(Dimens.controlHeight, Dimens.controlHeight),

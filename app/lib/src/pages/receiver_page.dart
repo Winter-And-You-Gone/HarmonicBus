@@ -289,7 +289,12 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                           color: c.onBrand,
                         ),
                       )
-                    : Icon(running ? Icons.stop : Icons.play_arrow, size: 16),
+                    : Icon(
+                        running
+                            ? Icons.stop_outlined
+                            : Icons.play_arrow_outlined,
+                        size: 16,
+                      ),
                 label: Text(running ? s.stopReceiver : s.startReceiver),
               ),
             ],
@@ -301,7 +306,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
             runSpacing: 6,
             children: [
               _RuntimeFact(
-                icon: Icons.waterfall_chart,
+                icon: Icons.waterfall_chart_outlined,
                 label: s.bufferTargetFmt.replaceFirst(
                   '{ms}',
                   targetMs.toStringAsFixed(0),
@@ -555,7 +560,7 @@ class _BluetoothWarningState extends State<_BluetoothWarning> {
       ),
       child: Row(
         children: [
-          Icon(Icons.bluetooth, size: 16, color: c.warn),
+          Icon(Icons.bluetooth_outlined, size: 16, color: c.warn),
           const SizedBox(width: Dimens.sm),
           Expanded(
             child: Text(

@@ -162,12 +162,15 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
   double _itemExtent(HbMetrics metrics) =>
       _itemHeight(metrics) + TokSelect.itemGap;
 
+  /// 面板内容总高 = 每行 extent（含该行的 bottom gap）× 数量 + 上下内边距。
+  ///
+  /// 注意**不要**再减掉最后一行下面的 gap：现在每一行都带同样的 gap（否则
+  /// 最后一行会被 itemExtent 撑高 2px，文字位置与其它行不同），所以内容高度
+  /// 就是 count×extent。
   double _contentHeight(HbMetrics metrics) {
     final count = widget.options.length;
     if (count == 0) return 0;
-    return count * _itemExtent(metrics) -
-        TokSelect.itemGap +
-        TokSelect.panelPad * 2;
+    return count * _itemExtent(metrics) + TokSelect.panelPad * 2;
   }
 
   // ---------------------------------------------------------------- 展开/收起
@@ -226,23 +229,18 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
 
     // 关键：让「选中项的 Text 矩形」与「触发器 Text 矩形」*完全*重合。
     //
-    // 不能按"中线对齐"：触发器行盒 = 14×1.2 = 16.8，选项行盒 =
-    // 14×1.625 = 22.75，两者高度不同，中线一对齐，顶边仍差
-    // (22.75−16.8)/2 ≈ 3px，打开瞬间文字上跳——正是要消灭的东西。
-    //
-    // 所以直接按"行盒顶边"求解，并用行盒高度差把选项的内部偏移补回去：
-    //   触发器文字顶边(相对触发器) = (H − bottomOffset − triggerLine) / 2
-    //   选项文字顶边(相对面板)     = border + pad + i×extent − scroll + itemPadY
-    final triggerLine = metrics.fieldFont * 1.2;
+    // 要点是**行盒高度必须相同**，而不只是顶边对齐：触发器行盒
+    // 14×1.2 = 16.8；选项若用 ZCode 的 `relaxed`(1.625) 就是 22.75——行盒不同，
+    // 字形在盒内的基线位置就不同，顶边对齐了墨迹仍会跳 1~2px。所以选项文字
+    // 也统一 1.2 行盒（行高由 item 的固定高度控制，视觉节奏不变），两个 Text
+    // 矩形才会严格重合。
+    //   触发器文字顶边 = (H − bottomOffset − line) / 2
+    //   选项文字顶边   = itemTop + (itemHeight − line) / 2   （Row 里居中）
+    final line = metrics.fieldFont * 1.2;
     final triggerTextTop =
-        (metrics.fieldHeight - metrics.fieldOpticalBottomOffset - triggerLine) /
-        2;
-    final itemTextTop = itemTopInside + TokSelect.itemPadY;
-    // 行盒顶边对齐后仍有约 1px 残留（Row 的 crossAxisAlignment.center 把
-    // 22.75 高的行盒居中在 30.75 高的 item 里，存在小数舍入）。直接补掉，
-    // 保证两个 Text 矩形严格重合。
-    const opticalNudge = -1.0;
-    var panelTop = origin.dy + triggerTextTop - itemTextTop + opticalNudge;
+        (metrics.fieldHeight - metrics.fieldOpticalBottomOffset - line) / 2;
+    final itemTextTop = itemTopInside + (_itemHeight(metrics) - line) / 2;
+    var panelTop = origin.dy + triggerTextTop - itemTextTop;
     panelTop = panelTop.clamp(
       TokSelect.panelEdgeMargin,
       math.max(
@@ -616,10 +614,11 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
           itemBuilder: (context, index) {
             final option = widget.options[index];
             final selected = index == _selectedIndex;
+            // 每一项都保留同样的 bottom gap（包括最后一项）：ListView 的
+            // itemExtent 是"行距"，若最后一项不放 gap，它会被撑满整个 extent
+            // 而比其它行高 2px，文字居中位置随之不同 → 展开时会跳 1px。
             return Padding(
-              padding: EdgeInsets.only(
-                bottom: index == count - 1 ? 0 : TokSelect.itemGap,
-              ),
+              padding: const EdgeInsets.only(bottom: TokSelect.itemGap),
               child: HbSelectItemTile(
                 label: option.label,
                 height: _itemHeight(metrics),
@@ -701,7 +700,9 @@ class HbSelectItemTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: fontSize,
                     fontWeight: AppTheme.weightRegular,
-                    height: TokSelect.itemLineHeight,
+                    // 与触发器同一个行盒（见 _openPanel 的对齐公式）：
+                    // 行盒不同会让字形在盒内的基线位置不同，打开时肉眼可见跳动。
+                    height: 1.2,
                     color: enabled ? c.foreground : c.textTertiary,
                   ),
                 ),
