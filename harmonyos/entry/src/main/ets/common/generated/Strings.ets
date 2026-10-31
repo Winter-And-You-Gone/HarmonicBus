@@ -91,6 +91,7 @@ export interface StringsTable {
   logEmpty: string;
   logsDesc: string;
   logsTitle: string;
+  loopbackBlocked: string;
   loss: string;
   mixerTitle: string;
   mute: string;
@@ -138,7 +139,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsLog', 'diagnosticsLogHint', 'diagnosticsRefresh', 'discoveredHosts', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupHint', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logClear', 'logCopied', 'logCopy', 'logEmpty', 'logsDesc', 'logsTitle', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsLog', 'diagnosticsLogHint', 'diagnosticsRefresh', 'discoveredHosts', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupHint', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logClear', 'logCopied', 'logCopy', 'logEmpty', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   autoSaveHint: '设置会即时保存，无需手动确认',
@@ -228,6 +229,7 @@ export const ZH: StringsTable = {
   logEmpty: '（暂无日志，开始发送后每秒生成一行）',
   logsDesc: '打开日志文件夹（软件安装目录下，只保留最近一天）。',
   logsTitle: '日志目录',
+  loopbackBlocked: '已拒绝：本机正在接收这台设备的音频，再向它发送会形成回路哮叫。这是安全限制，不能手动绕过。',
   loss: '丢包',
   mixerTitle: '接收端 · 混音台',
   mute: '静音',
@@ -268,7 +270,7 @@ export const ZH: StringsTable = {
   trayShow: '显示主窗口',
   underrunsFmt: '欠载 {n}',
   unmute: '取消静音',
-  versionFooter: 'HarmonicBus v1.13.1',
+  versionFooter: 'HarmonicBus v1.14.0',
   waitingSources: '等待采集端接入…',
   waitingSourcesHint: '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
   wifi: 'Wi-Fi',
@@ -363,6 +365,7 @@ export const EN: StringsTable = {
   logEmpty: '(no entries yet; one line per second after sending starts)',
   logsDesc: 'Open the log folder (inside the app folder; keeps the last 24 hours).',
   logsTitle: 'Log folder',
+  loopbackBlocked: 'Blocked: this device is already sending audio to you, so sending back would create a feedback loop. This is a safety limit and cannot be overridden.',
   loss: 'Loss',
   mixerTitle: 'Receive · Mixer',
   mute: 'Mute',
@@ -403,7 +406,7 @@ export const EN: StringsTable = {
   trayShow: 'Show main window',
   underrunsFmt: 'Underruns {n}',
   unmute: 'Unmute',
-  versionFooter: 'HarmonicBus v1.13.1',
+  versionFooter: 'HarmonicBus v1.14.0',
   waitingSources: 'Waiting for capture devices…',
   waitingSourcesHint: 'Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically',
   wifi: 'Wi-Fi',

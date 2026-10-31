@@ -20,6 +20,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import {
   DiscoverySession,
   DiscoveredReceiver,
+  DiscoveredSender,
   ReceiverSession,
   ReceiverState,
   SenderSession,
@@ -77,6 +78,25 @@ class Prefs {
   }
 }
 
+/**
+ * 从 Prefs 读回已勾选的设备名（\n 分隔存储）。
+ *
+ * 按**设备名**持久化：改名即失效——这是设计（设备名就是身份）。
+ */
+function selectedFromPrefs(): string[] {
+  const raw = Prefs.get('rxSelectedSenders', '');
+  if (raw.length === 0) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const part of raw.split('\n')) {
+    if (part.length > 0) {
+      out.push(part);
+    }
+  }
+  return out;
+}
+
 @Entry
 @Component
 struct Index {
@@ -125,6 +145,13 @@ struct Index {
   @State diagText: string = '';
   @State logVersion: number = 0;
 
+  // 接收端设备列表（2026-11-01）
+  @State rxSenders: DiscoveredSender[] = [];
+  @State rxAcceptAll: boolean = Prefs.get('rxAcceptAll', '1') === '1';
+  @State rxSelected: string[] = selectedFromPrefs();
+  /** 当前正在向本机推流的源 IP（回环守卫用）。 */
+  @State rxSourceHosts: string[] = [];
+
   private get s(): StringsTable {
     return table(this.locale);
   }
@@ -135,6 +162,9 @@ struct Index {
     this.role = saved === 'sender' ? 'sender' : saved === 'settings' ? 'settings' : 'receiver';
     if (this.role === 'sender') {
       this.startDiscovery();
+    } else if (this.role === 'receiver') {
+      // 常开：进接收端页即开始接收，不再需要先点「开始接收」。
+      this.startReceiver();
     }
   }
 
@@ -158,6 +188,10 @@ struct Index {
       this.startDiscovery();
     } else {
       this.stopDiscovery();
+    }
+    // 常开：切回接收端时，若未在跑就自动启动。
+    if (next === 'receiver' && !this.rxRunning) {
+      this.startReceiver();
     }
     if (next === 'settings') {
       this.refreshDiagnostics();
@@ -187,11 +221,84 @@ struct Index {
     }
   }
 
+  /** 刷新设备列表并把勾选推给 Rust（每次刷新都重推：邀请目标是快照）。 */
+  private pollSenders(): void {
+    if (this.rx === null) {
+      return;
+    }
+    this.rxSenders = this.rx.senders();
+    // 回环守卫的数据来源：每次都向 Rust 要当前值。
+    this.rxSourceHosts = this.rx.sourceHosts();
+    this.applyAdmission();
+  }
+
+  /** 把勾选状态推给 Rust：准入策略 + 邀请目标。 */
+  private applyAdmission(): void {
+    if (this.rx === null) {
+      return;
+    }
+    // 只有当前真在播报的设备才能被邀请（离线设备先勾着，等它回来）。
+    const live: string[] = [];
+    for (const sender of this.rxSenders) {
+      if (!sender.stale && this.rxSelected.indexOf(sender.name) >= 0) {
+        live.push(sender.name);
+      }
+    }
+    this.rx.setAdmission(this.rxAcceptAll, this.rxSelected, live);
+  }
+
+  /** 切换「全部接收」。 */
+  private setAcceptAll(next: boolean): void {
+    this.rxAcceptAll = next;
+    Prefs.set('rxAcceptAll', next ? '1' : '0');
+    this.applyAdmission();
+  }
+
+  /** 勾选/取消勾选一台设备（按设备名：改名即失效）。 */
+  private toggleSender(name: string): void {
+    const next: string[] = [];
+    let removed = false;
+    for (const item of this.rxSelected) {
+      if (item === name) {
+        removed = true;
+      } else {
+        next.push(item);
+      }
+    }
+    if (!removed) {
+      next.push(name);
+    }
+    this.rxSelected = next;
+    Prefs.set('rxSelectedSenders', next.join('\n'));
+    this.applyAdmission();
+  }
+
+  /**
+   * 回环强制拦截：本机正在收某 IP 的音频时，不允许向该 IP 推流。
+   *
+   * A↔B 互推会形成正反馈哮叫（系统采集采的是扬声器回环、无回声消除），
+   * 所以这是硬拦截而不是提示，手动选择也不放行。
+   */
+  private loopbackBlocked(address: string): boolean {
+    const host = address.split(':')[0];
+    if (host.length === 0) {
+      return false;
+    }
+    for (const blocked of this.rxSourceHosts) {
+      if (blocked === host) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private pollReceiver(): void {
     if (this.rx === null) {
       return;
     }
     const state: ReceiverState = this.rx.snapshot();
+    // 设备列表与源 IP 跟着 1 Hz 快照走，不另开定时器。
+    this.pollSenders();
     this.rxRunning = state.running;
     this.rxSources = state.sources;
     this.rxMaxGap = state.maxArrivalGapMs;
@@ -282,6 +389,12 @@ struct Index {
     const peer = this.selectedAddress.length > 0 ? this.selectedAddress : this.manualHost;
     if (peer.length === 0) {
       promptAction.showToast({ message: this.s.hostManual });
+      return;
+    }
+    // 回环强制拦截（与 Android/Windows 一致）：本机正在收该 IP 的音频时，
+    // 向它推流会形成正反馈哮叫。这是安全限制，不能手动绕过。
+    if (this.loopbackBlocked(peer)) {
+      promptAction.showToast({ message: this.s.loopbackBlocked });
       return;
     }
     try {
@@ -529,6 +642,49 @@ struct Index {
   ReceiverView() {
     Scroll() {
       Column({ space: Gap.md }) {
+        // 设备列表（2026-11-01）：接收端常开，先把「谁可以发给我」摆出来。
+        HbCard({ title: this.s.receiverDevicesTitle }) {
+          Column({ space: Gap.sm }) {
+            Row({ space: Gap.sm }) {
+              Text(this.s.receiverAcceptAll)
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.foregroundSubtlest);
+              Blank();
+              Toggle({ type: ToggleType.Switch, isOn: this.rxAcceptAll })
+                .onChange((isOn: boolean) => this.setAcceptAll(isOn));
+            }
+            .width('100%');
+
+            if (this.rxSenders.length === 0) {
+              Text(this.s.receiverNoSenders)
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.foregroundSubtle);
+            } else {
+              ForEach(this.rxSenders, (sender: DiscoveredSender) => {
+                Row({ space: Gap.sm }) {
+                  Checkbox()
+                    .select(this.rxAcceptAll || this.rxSelected.indexOf(sender.name) >= 0)
+                    .enabled(!this.rxAcceptAll)
+                    .onChange(() => this.toggleSender(sender.name));
+                  Column({ space: 2 }) {
+                    Text(sender.name)
+                      .fontSize(TextSize.titleSmall)
+                      .fontColor(sender.stale ? Colors.foregroundSubtle : Colors.foreground);
+                    Text(sender.stale ?
+                      `${sender.host} · ${this.s.deviceMaybeOffline}` : sender.host)
+                      .fontSize(TextSize.caption)
+                      .fontColor(Colors.foregroundSubtle);
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1);
+                }
+                .width('100%');
+              }, (sender: DiscoveredSender) => sender.name);
+            }
+          }
+          .width('100%');
+        }
+
         Row({ space: Gap.sm }) {
           HbBadge({
             label: this.rxRunning ? this.s.statusRunning : this.s.statusStopped,

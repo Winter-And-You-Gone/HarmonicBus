@@ -132,6 +132,91 @@ pub unsafe extern "C" fn hb_receiver_snapshot(handle: *mut c_char) -> *mut c_cha
     into_c_string(json)
 }
 
+/// 设备列表（接收端可发送的设备）。
+///
+/// JSON：`[{"name":"X200Pro","host":"192.168.5.16","stale":false}, ...]`
+/// 已排除本机自己的播报（多网卡也不会重复出现）。
+/// 与 Dart 侧 `ReceiverSession::senders` 同一实现，归属 TTL 也一致。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_senders(handle: *mut c_char) -> *mut c_char {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(10);
+    let Some(core) = (unsafe { core_ref(handle) }) else {
+        return into_c_string("[]".to_owned());
+    };
+    let items: Vec<String> = core
+        .senders(TTL)
+        .into_iter()
+        .map(|b| {
+            format!(
+                "{{\"name\":{},\"host\":\"{}\",\"stale\":{}}}",
+                serde_json::to_string(&b.name).unwrap_or_else(|_| "\"\"".to_owned()),
+                b.ip,
+                b.stale
+            )
+        })
+        .collect();
+    into_c_string(format!("[{}]", items.join(",")))
+}
+
+/// 设置设备准入（全部接收 / 仅勾选），并向勾选设备发邀请。
+///
+/// `names_json`：允许名单的 JSON 数组（`accept_all != 0` 时忽略）。
+/// `invite_json`：需要主动邀请的设备名 JSON 数组。
+/// 与 Dart 侧 `set_selection` 同一实现。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_set_admission(
+    handle: *mut c_char,
+    accept_all: i32,
+    names_json: *const c_char,
+    invite_json: *const c_char,
+) {
+    let Some(core) = (unsafe { core_ref(handle) }) else {
+        return;
+    };
+    let names: Vec<String> = parse_string_array(unsafe { str_arg(names_json) });
+    let invite: Vec<String> = parse_string_array(unsafe { str_arg(invite_json) });
+
+    let policy = if accept_all != 0 {
+        hb_net::AdmissionPolicy::All
+    } else {
+        hb_net::AdmissionPolicy::Selected(names.into_iter().collect())
+    };
+    core.set_admission(policy);
+
+    // 邀请目标 = 被勾选设备的播报源地址（不是 46002，而是它自己的临时端口）。
+    const TTL: std::time::Duration = std::time::Duration::from_secs(10);
+    let wanted: std::collections::HashSet<String> = invite.into_iter().collect();
+    let targets: Vec<SocketAddr> = core
+        .senders(TTL)
+        .into_iter()
+        .filter(|s| wanted.contains(&s.name))
+        .map(|s| s.from)
+        .collect();
+    core.set_invite_targets(targets);
+}
+
+/// 当前正在向本机推流的源 IP（去重），JSON 数组。
+///
+/// 回环守卫用：本机正在收某 IP 的音频时，向该 IP 推流会形成正反馈哮叫，
+/// ArkTS 侧必须拦截（手动也不放行）。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_receiver_source_hosts(handle: *mut c_char) -> *mut c_char {
+    let Some(core) = (unsafe { core_ref(handle) }) else {
+        return into_c_string("[]".to_owned());
+    };
+    let items: Vec<String> = core
+        .source_hosts()
+        .iter()
+        .map(|h| serde_json::to_string(h).unwrap_or_else(|_| "\"\"".to_owned()))
+        .collect();
+    into_c_string(format!("[{}]", items.join(",")))
+}
+
+/// 解析 ArkTS 传来的 JSON 字符串数组；非法输入当空处理（不 panic）。
+fn parse_string_array(json: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(json).unwrap_or_default()
+}
+
 /// Set one source's gain in dB (unknown ids are ignored).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hb_receiver_set_gain(handle: *mut c_char, stream_id: u32, gain_db: f32) {
@@ -327,15 +412,19 @@ pub unsafe extern "C" fn hb_discovery_snapshot(session: *mut OhosDiscovery) -> *
         .core
         .snapshot()
         .into_iter()
-        .map(|ep| {
+        .map(|entry| {
+            // 2026-11-01: `SnapshotEntry` 改为 { ep, stale }（广播发现重写后）。
+            // 这里之前还在读旧字段，导致 OHOS 目标一直编译不过。
+            let ep = &entry.ep;
             let host = ep.addr.ip().to_string();
             format!(
-                "{{\"instance\":{},\"name\":{},\"host\":{},\"port\":{},\"address\":{}}}",
+                "{{\"instance\":{},\"name\":{},\"host\":{},\"port\":{},\"address\":{},\"stale\":{}}}",
                 serde_json::to_string(&ep.instance).unwrap_or_else(|_| "\"\"".into()),
                 serde_json::to_string(&ep.name).unwrap_or_else(|_| "\"\"".into()),
                 serde_json::to_string(&host).unwrap_or_else(|_| "\"\"".into()),
                 ep.addr.port(),
                 serde_json::to_string(&ep.addr.to_string()).unwrap_or_else(|_| "\"\"".into()),
+                entry.stale
             )
         })
         .collect();

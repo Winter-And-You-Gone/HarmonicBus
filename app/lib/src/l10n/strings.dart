@@ -419,9 +419,7 @@ class Strings {
     receiverNoSenders: '暂未发现可发送的设备',
     receiverNotSelected: '接收端未接收本设备',
     receiverNotSelectedHint: '在接收端的设备列表里勾选本设备，或让接收端开启「全部接收」。',
-    loopbackBlocked:
-        '已拒绝：本机正在接收这台设备的音频，再向它发送会形成回路哮叫。'
-        '这是安全限制，不能手动绕过。',
+    loopbackBlocked: '已拒绝：本机正在接收这台设备的音频，再向它发送会形成回路哮叫。这是安全限制，不能手动绕过。',
     discoveryUnavailable: '自动发现不可用，请手动输入接收端 IP',
     discoveryRetry: '重新搜索',
     hostManual: '手动输入',
@@ -481,7 +479,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.13.1',
+    versionFooter: 'HarmonicBus v1.14.0',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -561,10 +559,7 @@ class Strings {
     receiverNoSenders: 'No sendable devices found',
     receiverNotSelected: 'The receiver did not accept this device',
     receiverNotSelectedHint: 'Tick this device in the receiver device list, or enable Accept all there.',
-    loopbackBlocked:
-        'Blocked: this device is already sending audio to you, so sending '
-        'back would create a feedback loop. This is a safety limit and '
-        'cannot be overridden.',
+    loopbackBlocked: 'Blocked: this device is already sending audio to you, so sending back would create a feedback loop. This is a safety limit and cannot be overridden.',
     discoveryUnavailable:
         'Auto-discovery unavailable. Enter the receiver IP manually.',
     discoveryRetry: 'Search again',
@@ -626,7 +621,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.13.1',
+    versionFooter: 'HarmonicBus v1.14.0',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

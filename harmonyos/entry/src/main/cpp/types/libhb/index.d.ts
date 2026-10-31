@@ -10,6 +10,9 @@ export const hbReceiverStop: (handle: bigint) => void;
 export const hbReceiverSnapshot: (handle: bigint) => string;
 export const hbReceiverSetGain: (handle: bigint, streamId: number, gainDb: number) => void;
 export const hbReceiverSetMute: (handle: bigint, streamId: number, muted: boolean) => void;
+export const hbReceiverSenders: (handle: bigint) => string;
+export const hbReceiverSetAdmission: (handle: bigint, acceptAll: boolean, namesJson: string, inviteJson: string) => void;
+export const hbReceiverSourceHosts: (handle: bigint) => string;
 
 export const hbSenderStart: (peer: string, name: string, group: string, password: string) => bigint;
 export const hbSenderStop: (handle: bigint) => void;

@@ -29,6 +29,9 @@ void hb_receiver_stop(char *handle);
 char *hb_receiver_snapshot(char *handle);
 void hb_receiver_set_gain(char *handle, uint32_t stream_id, float gain_db);
 void hb_receiver_set_mute(char *handle, uint32_t stream_id, int32_t muted);
+char *hb_receiver_senders(char *handle);
+void hb_receiver_set_admission(char *handle, int32_t accept_all, const char *names_json, const char *invite_json);
+char *hb_receiver_source_hosts(char *handle);
 
 char *hb_sender_start(const char *peer, const char *name, const char *group, const char *password);
 void hb_sender_stop(char *handle);
@@ -136,6 +139,38 @@ napi_value ReceiverSnapshot(napi_env env, napi_callback_info info) {
   napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
   char *handle = argc >= 1 ? reinterpret_cast<char *>(FromBigInt(env, argv[0])) : nullptr;
   return TakeString(env, hb_receiver_snapshot(handle));
+}
+
+napi_value ReceiverSenders(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  char *handle = argc >= 1 ? reinterpret_cast<char *>(FromBigInt(env, argv[0])) : nullptr;
+  return TakeString(env, hb_receiver_senders(handle));
+}
+
+napi_value ReceiverSetAdmission(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value argv[4] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  if (argc < 4) return nullptr;
+  bool accept_all = false;
+  napi_get_value_bool(env, argv[1], &accept_all);
+  std::string names;
+  std::string invite;
+  GetString(env, argv[2], names);
+  GetString(env, argv[3], invite);
+  hb_receiver_set_admission(reinterpret_cast<char *>(FromBigInt(env, argv[0])),
+                            accept_all ? 1 : 0, names.c_str(), invite.c_str());
+  return nullptr;
+}
+
+napi_value ReceiverSourceHosts(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  char *handle = argc >= 1 ? reinterpret_cast<char *>(FromBigInt(env, argv[0])) : nullptr;
+  return TakeString(env, hb_receiver_source_hosts(handle));
 }
 
 napi_value ReceiverSetGain(napi_env env, napi_callback_info info) {
@@ -317,6 +352,9 @@ napi_value Init(napi_env env, napi_value exports) {
       {"hbReceiverSnapshot", nullptr, ReceiverSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbReceiverSetGain", nullptr, ReceiverSetGain, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbReceiverSetMute", nullptr, ReceiverSetMute, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbReceiverSenders", nullptr, ReceiverSenders, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbReceiverSetAdmission", nullptr, ReceiverSetAdmission, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbReceiverSourceHosts", nullptr, ReceiverSourceHosts, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbSenderStart", nullptr, SenderStart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbSenderStop", nullptr, SenderStop, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbSenderSnapshot", nullptr, SenderSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},

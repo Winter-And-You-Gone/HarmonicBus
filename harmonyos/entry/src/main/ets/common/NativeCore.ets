@@ -45,6 +45,16 @@ export interface SenderState {
   lastError: string | null;
 }
 
+/** 可向本机发送音频的设备（接收端设备列表的一行）。 */
+export interface DiscoveredSender {
+  /** 设备名（也是白名单的键；改名即失效）。 */
+  name: string;
+  /** 播报来源 IP。 */
+  host: string;
+  /** 很久没播报：可能已离线，界面灰显但不移除。 */
+  stale: boolean;
+}
+
 export interface DiscoveredReceiver {
   instance: string;
   name: string;
@@ -118,6 +128,35 @@ export class ReceiverSession {
     if (this.handle !== 0n) {
       libhb.hbReceiverSetMute(this.handle, streamId, muted);
     }
+  }
+
+  /** 设备列表（已排除本机自己的播报）。 */
+  senders(): DiscoveredSender[] {
+    if (this.handle === 0n) {
+      return [];
+    }
+    return parseJson<DiscoveredSender[]>(libhb.hbReceiverSenders(this.handle), []);
+  }
+
+  /**
+   * 设置设备准入并向勾选设备发邀请。
+   *
+   * `acceptAll` = 全部接收（忽略 names）；否则只放行 `names`。
+   * `invite` 里的设备会被主动叫过来（同机/同网段即时生效）。
+   */
+  setAdmission(acceptAll: boolean, names: string[], invite: string[]): void {
+    if (this.handle !== 0n) {
+      libhb.hbReceiverSetAdmission(
+        this.handle, acceptAll, JSON.stringify(names), JSON.stringify(invite));
+    }
+  }
+
+  /** 当前正在向本机推流的源 IP（回环守卫用）。 */
+  sourceHosts(): string[] {
+    if (this.handle === 0n) {
+      return [];
+    }
+    return parseJson<string[]>(libhb.hbReceiverSourceHosts(this.handle), []);
   }
 
   /** Idempotent: the native stop path flushes `bye` and joins its threads. */
