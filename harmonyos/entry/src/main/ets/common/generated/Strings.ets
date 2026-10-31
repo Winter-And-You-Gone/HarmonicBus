@@ -17,6 +17,7 @@ export interface StringsTable {
   defaultDevice: string;
   defaultGroup: string;
   deviceName: string;
+  deviceNameDesc: string;
   deviceNameHint: string;
   deviceSection: string;
   deviceUnsupported: string;
@@ -60,6 +61,9 @@ export interface StringsTable {
   inputDevice: string;
   jitterLockedHintFmt: string;
   language: string;
+  languageDesc: string;
+  languageEn: string;
+  languageZh: string;
   latency: string;
   level: string;
   linkConnected: string;
@@ -75,6 +79,8 @@ export interface StringsTable {
   logCopied: string;
   logCopy: string;
   logEmpty: string;
+  logsDesc: string;
+  logsTitle: string;
   loss: string;
   mixerTitle: string;
   mute: string;
@@ -103,6 +109,7 @@ export interface StringsTable {
   targetHost: string;
   theme: string;
   themeDark: string;
+  themeDesc: string;
   themeLight: string;
   themeSystem: string;
   trayQuit: string;
@@ -116,7 +123,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceName', 'deviceNameHint', 'deviceSection', 'deviceUnsupported', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsLog', 'diagnosticsLogHint', 'diagnosticsRefresh', 'discoveredHosts', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'group', 'groupHint', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'jitterLockedHintFmt', 'language', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logClear', 'logCopied', 'logCopy', 'logEmpty', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceUnsupported', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsLog', 'diagnosticsLogHint', 'diagnosticsRefresh', 'discoveredHosts', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'group', 'groupHint', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'jitterLockedHintFmt', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logClear', 'logCopied', 'logCopy', 'logEmpty', 'logsDesc', 'logsTitle', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   autoSaveHint: '设置会即时保存，无需手动确认',
@@ -132,6 +139,7 @@ export const ZH: StringsTable = {
   defaultDevice: '默认设备',
   defaultGroup: '默认群组',
   deviceName: '设备名',
+  deviceNameDesc: '其他设备在局域网里看到的名字。',
   deviceNameHint: '在接收端混音台中显示的名字',
   deviceSection: '本机',
   deviceUnsupported: '安卓端由系统屏幕采集决定，无法选择设备',
@@ -174,7 +182,10 @@ export const ZH: StringsTable = {
   initErrorTitle: 'HarmonicBus 启动失败',
   inputDevice: '采集设备',
   jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
-  language: '语言 / Language',
+  language: '界面语言',
+  languageDesc: '选择应用界面显示的语言。',
+  languageEn: 'English',
+  languageZh: '中文',
   latency: '延迟',
   level: '电平',
   linkConnected: '已连接',
@@ -190,6 +201,8 @@ export const ZH: StringsTable = {
   logCopied: '诊断日志已复制',
   logCopy: '复制',
   logEmpty: '（暂无日志，开始发送后每秒生成一行）',
+  logsDesc: '打开接收端指标日志所在的文件夹。',
+  logsTitle: '日志目录',
   loss: '丢包',
   mixerTitle: '接收端 · 混音台',
   mute: '静音',
@@ -218,13 +231,14 @@ export const ZH: StringsTable = {
   targetHost: '目标主机',
   theme: '外观',
   themeDark: '深色',
+  themeDesc: '浅色、深色，或跟随系统设置。',
   themeLight: '浅色',
   themeSystem: '跟随系统',
   trayQuit: '退出',
   trayShow: '显示主窗口',
   underrunsFmt: '欠载 {n}',
   unmute: '取消静音',
-  versionFooter: 'HarmonicBus v1.7.1',
+  versionFooter: 'HarmonicBus v1.7.2',
   waitingSources: '等待采集端接入…',
   waitingSourcesHint: '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
   wifi: 'Wi-Fi',
@@ -245,6 +259,7 @@ export const EN: StringsTable = {
   defaultDevice: 'Default device',
   defaultGroup: 'Default group',
   deviceName: 'Device name',
+  deviceNameDesc: 'The name other devices see on your network.',
   deviceNameHint: 'Shown in the receiver mixer',
   deviceSection: 'This device',
   deviceUnsupported: 'On Android the system screen capture decides the source; no device selection',
@@ -287,7 +302,10 @@ export const EN: StringsTable = {
   initErrorTitle: 'HarmonicBus failed to start',
   inputDevice: 'Capture device',
   jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
-  language: 'Language / 语言',
+  language: 'Language',
+  languageDesc: 'Choose the language used by the app UI.',
+  languageEn: 'English',
+  languageZh: '中文',
   latency: 'Latency',
   level: 'Level',
   linkConnected: 'Connected',
@@ -303,6 +321,8 @@ export const EN: StringsTable = {
   logCopied: 'Diagnostics log copied',
   logCopy: 'Copy',
   logEmpty: '(no entries yet; one line per second after sending starts)',
+  logsDesc: 'Open the folder with receiver metrics logs.',
+  logsTitle: 'Log folder',
   loss: 'Loss',
   mixerTitle: 'Receive · Mixer',
   mute: 'Mute',
@@ -331,13 +351,14 @@ export const EN: StringsTable = {
   targetHost: 'Target host',
   theme: 'Appearance',
   themeDark: 'Dark',
+  themeDesc: 'Light, dark, or follow the system setting.',
   themeLight: 'Light',
   themeSystem: 'System',
   trayQuit: 'Quit',
   trayShow: 'Show main window',
   underrunsFmt: 'Underruns {n}',
   unmute: 'Unmute',
-  versionFooter: 'HarmonicBus v1.7.1',
+  versionFooter: 'HarmonicBus v1.7.2',
   waitingSources: 'Waiting for capture devices…',
   waitingSourcesHint: 'Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically',
   wifi: 'Wi-Fi',

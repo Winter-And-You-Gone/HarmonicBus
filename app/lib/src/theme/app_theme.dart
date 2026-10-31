@@ -47,6 +47,15 @@ class AppTheme {
   /// 不指定中文回退族——缺字交给引擎默认回退，避免正文与日志用两套字面。
   static const monoTextStyle = TextStyle(fontFamily: 'monospace');
 
+  /// 组件主题里的独立 [TextStyle] **不会**继承 ThemeData 级的 fontFamilyFallback。
+  /// 直接写 ontFamily: fontFamily 的样式在中文环境下会退回 tofu（方块）——
+  /// 日志目录按钮的「打开日志目录」就曾整串显示成方框。凡是自建 TextStyle，
+  /// 一律从这里起手。
+  static const TextStyle baseTextStyle = TextStyle(
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
+  );
+
   /// 触摸平台判定：决定控件高度与字号档位（见 [HbMetrics]）。
   ///
   /// 只看 `TargetPlatform`，不看窗口宽度——桌面窄窗仍是鼠标，手机再接大屏
@@ -199,10 +208,9 @@ class AppTheme {
         overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
         trackShape: RoundedRectSliderTrackShape(),
         valueIndicatorColor: c.foreground,
-        valueIndicatorTextStyle: TextStyle(
+        valueIndicatorTextStyle: baseTextStyle.copyWith(
           fontSize: 11,
           color: c.onBrand,
-          fontFamily: fontFamily,
         ),
         showValueIndicator: ShowValueIndicator.onlyForDiscrete,
         padding: EdgeInsets.symmetric(horizontal: 8),
@@ -252,10 +260,9 @@ class AppTheme {
           borderRadius: BorderRadius.circular(TokTooltip.radius),
           border: Border.all(color: c.border),
         ),
-        textStyle: TextStyle(
+        textStyle: baseTextStyle.copyWith(
           fontSize: TokTooltip.font,
           color: c.tooltipForeground,
-          fontFamily: fontFamily,
         ),
         padding: const EdgeInsets.symmetric(
           horizontal: TokTooltip.padX,
@@ -266,11 +273,10 @@ class AppTheme {
       // ZCode toast：白底（60% + 毛玻璃）+ 1px 描边 + radius 16 + 阴影。
       snackBarTheme: SnackBarThemeData(
         backgroundColor: c.toast.withValues(alpha: TokToast.backgroundAlpha),
-        contentTextStyle: TextStyle(
+        contentTextStyle: baseTextStyle.copyWith(
           fontSize: 14,
           fontWeight: weightRegular,
           color: c.foreground,
-          fontFamily: fontFamily,
         ),
         behavior: SnackBarBehavior.floating,
         elevation: 6,
@@ -405,8 +411,8 @@ class AppTheme {
         borderRadius: BorderRadius.circular(TokControl.radius),
       ),
     ),
-    textStyle: const WidgetStatePropertyAll(
-      TextStyle(
+    textStyle: WidgetStatePropertyAll(
+      baseTextStyle.copyWith(
         fontSize: TokControl.fieldFont,
         fontWeight: weightRegular,
         height: 1.2,
@@ -446,8 +452,12 @@ class AppTheme {
           elevation: const WidgetStatePropertyAll(0),
           visualDensity: VisualDensity.compact,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontSize: 12, fontWeight: weightRegular, height: 1.2),
+          textStyle: WidgetStatePropertyAll(
+            baseTextStyle.copyWith(
+              fontSize: 12,
+              fontWeight: weightRegular,
+              height: 1.2,
+            ),
           ),
           shape: WidgetStatePropertyAll(
             RoundedRectangleBorder(

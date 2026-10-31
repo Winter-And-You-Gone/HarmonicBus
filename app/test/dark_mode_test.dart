@@ -153,12 +153,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // 外观改成下拉框：标题在左、控件在右；选项在展开后才出现。
       expect(find.text('外观'), findsOneWidget);
-      expect(find.text('跟随系统'), findsOneWidget);
-      expect(find.text('浅色'), findsOneWidget);
-      expect(find.text('深色'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('settings.theme')));
+      await tester.pumpAndSettle();
+      expect(find.text('跟随系统'), findsWidgets);
+      expect(find.text('浅色'), findsWidgets);
+      expect(find.text('深色'), findsWidgets);
 
-      await tester.tap(find.text('深色'));
+      await tester.tap(find.text('深色').last);
       await tester.pumpAndSettle();
       expect(settings.themeMode, AppThemeMode.dark);
     });

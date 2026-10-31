@@ -190,4 +190,27 @@ void main() {
       expect(mobile.tapTarget, greaterThanOrEqualTo(44));
     });
   });
+
+  test('设置行版式令牌与 ZCode SettingsRow 一致', () {
+    // ZCode: grid-cols-[minmax(0,1fr)_192px] gap-4 px-4 py-3
+    expect(TokSettings.controlWidth, 192);
+    expect(TokSettings.controlWidthWide, 280);
+    expect(TokSettings.rowPadX, 16);
+    expect(TokSettings.rowPadY, 12);
+    expect(TokSettings.columnGap, 16);
+  });
+
+  test('组件主题里自建的 TextStyle 必须带 CJK 回退（否则中文显示成方块）', () {
+    // 回归：日志目录按钮曾整串显示 tofu，因为 textButtonTheme 的 TextStyle
+    // 没有 fontFamilyFallback，而组件主题里的样式不继承 ThemeData 级回退。
+    const style = AppTheme.baseTextStyle;
+    expect(style.fontFamily, AppTheme.fontFamily);
+    expect(style.fontFamilyFallback, contains('Microsoft YaHei'));
+    final button = AppTheme.light(platform: TargetPlatform.windows)
+        .textButtonTheme
+        .style
+        ?.textStyle
+        ?.resolve({});
+    expect(button?.fontFamilyFallback, contains('Microsoft YaHei'));
+  });
 }

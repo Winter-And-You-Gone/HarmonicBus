@@ -208,6 +208,16 @@ export class SelectSpec {
   static readonly animationMs: number = 100;
 }
 
+/** SettingsSpec: settings row layout. */
+export class SettingsSpec {
+  static readonly controlWidth: number = 192;
+  static readonly controlWidthWide: number = 280;
+  static readonly rowPadX: number = 16;
+  static readonly rowPadY: number = 12;
+  static readonly columnGap: number = 16;
+  static readonly detailGap: number = 12;
+}
+
 /** BadgeSpec: status badge (pill). */
 export class BadgeSpec {
   static readonly height: number = 20;

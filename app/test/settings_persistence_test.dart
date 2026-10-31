@@ -80,8 +80,10 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField).first, '书房 PC');
-    await tester.tap(find.text('English'));
-    await tester.pump();
+    await tester.tap(find.byKey(const Key('settings.language')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English').last);
+    await tester.pumpAndSettle();
     await settings.flush();
 
     final restored = SettingsController(bridge: bridge);

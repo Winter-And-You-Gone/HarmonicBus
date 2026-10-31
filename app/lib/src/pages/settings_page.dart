@@ -12,12 +12,15 @@ import '../settings/settings_store.dart';
 import '../theme/app_theme.dart';
 import '../theme/palette.dart';
 import '../widgets/hb_card.dart';
+import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
-import '../widgets/hb_segmented.dart';
+import '../widgets/hb_settings_row.dart';
 
-/// 设置页：设备名、语言（zh/en）、开机自启（占位禁用）、诊断信息。
+/// 设置页：设备名、界面语言、外观、开机自启（占位）、日志、诊断。
 ///
-/// 只放软件级设置；群组/缓冲档位等运行参数在接收端/采集端页面就地编辑。
+/// 版式照 ZCode 设置页：**一张卡片里一行一项**，左侧标题 + 描述、右侧控件
+/// （ZCode `SettingsRow`，右列固定 192px）。只放软件级设置；群组/缓冲档位等
+/// 运行参数在接收端/采集端页面就地编辑。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
@@ -37,118 +40,47 @@ class SettingsPage extends StatelessWidget {
         Dimens.lg,
       ),
       children: [
-        HbCard(child: _DeviceNameField()),
-        const SizedBox(height: Dimens.xl),
-        _SectionLabel(s.language),
-        const SizedBox(height: Dimens.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: HbSegmentedGroove(
-            child: SegmentedButton<AppLocale>(
-              showSelectedIcon: false,
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        HbSettingsGroup(
+          children: [
+            HbSettingsRow(
+              isFirst: true,
+              title: s.deviceName,
+              description: s.deviceNameDesc,
+              control: const _DeviceNameField(),
+            ),
+            HbSettingsRow(
+              title: s.language,
+              description: s.languageDesc,
+              control: const _LanguageDropdown(),
+            ),
+            HbSettingsRow(
+              title: s.theme,
+              description: s.themeDesc,
+              control: const _ThemeDropdown(),
+            ),
+            HbSettingsRow(
+              title: s.autoStart,
+              description: s.autoStartHint,
+              control: Switch(value: false, onChanged: null),
+            ),
+            if (Platform.isWindows)
+              HbSettingsRow(
+                title: s.logsTitle,
+                description: s.logsDesc,
+                control: TextButton(
+                  onPressed: () async {
+                    final dir = MetricsRecorder.logDirectory();
+                    if (dir == null) return;
+                    await dir.create(recursive: true);
+                    await Process.run('explorer', [dir.path]);
+                  },
+                  child: Text(s.openLogs),
+                ),
               ),
-              segments: [
-                ButtonSegment(
-                  value: AppLocale.zh,
-                  label: HbSegmentChip(
-                    label: '中文',
-                    selected: settings.locale == AppLocale.zh,
-                  ),
-                ),
-                ButtonSegment(
-                  value: AppLocale.en,
-                  label: HbSegmentChip(
-                    label: 'English',
-                    selected: settings.locale == AppLocale.en,
-                  ),
-                ),
-              ],
-              selected: {settings.locale},
-              onSelectionChanged: (selection) =>
-                  settings.locale = selection.first,
-            ),
-          ),
-        ),
-        const SizedBox(height: Dimens.xl),
-        _SectionLabel(s.theme),
-        const SizedBox(height: Dimens.sm),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: HbSegmentedGroove(
-            child: SegmentedButton<AppThemeMode>(
-              showSelectedIcon: false,
-              style: const ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              segments: [
-                ButtonSegment(
-                  value: AppThemeMode.system,
-                  label: HbSegmentChip(
-                    label: s.themeSystem,
-                    selected: settings.themeMode == AppThemeMode.system,
-                  ),
-                ),
-                ButtonSegment(
-                  value: AppThemeMode.light,
-                  label: HbSegmentChip(
-                    label: s.themeLight,
-                    selected: settings.themeMode == AppThemeMode.light,
-                  ),
-                ),
-                ButtonSegment(
-                  value: AppThemeMode.dark,
-                  label: HbSegmentChip(
-                    label: s.themeDark,
-                    selected: settings.themeMode == AppThemeMode.dark,
-                  ),
-                ),
-              ],
-              selected: {settings.themeMode},
-              onSelectionChanged: (selection) =>
-                  settings.themeMode = selection.first,
-            ),
-          ),
-        ),
-        const SizedBox(height: Dimens.xl),
-        // 占位：开机自启随第 5 期托盘常驻一起实现。
-        HbCard(
-          padding: const EdgeInsets.symmetric(
-            horizontal: Dimens.md,
-            vertical: 2,
-          ),
-          child: SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text(s.autoStart),
-            subtitle: Text(
-              s.autoStartHint,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: c.textTertiary),
-            ),
-            value: false,
-            onChanged: null,
-          ),
+          ],
         ),
         const SizedBox(height: Dimens.xl),
         const _DiagnosticsCard(),
-        if (Platform.isWindows)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () async {
-                final dir = MetricsRecorder.logDirectory();
-                if (dir == null) return;
-                await dir.create(recursive: true);
-                await Process.run('explorer', [dir.path]);
-              },
-              icon: const Icon(Icons.folder_open_outlined, size: 16),
-              label: Text(s.openLogs),
-            ),
-          ),
         const SizedBox(height: Dimens.xl),
         Text(
           s.autoSaveHint,
@@ -168,21 +100,48 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-
-  final String text;
+/// 语言选择：ZCode 设置行里的下拉框（不是分段按钮）。
+///
+/// 选项文字用**各自语言**显示（中文 / English）——这是唯一不受「界面语言」
+/// 影响的文案，否则用户切到看不懂的语言就再也找不回来。
+class _LanguageDropdown extends StatelessWidget {
+  const _LanguageDropdown();
 
   @override
   Widget build(BuildContext context) {
-    final c = context.palette;
-    return Text(
-      text,
-      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-        fontSize: 13,
-        fontWeight: FontWeight.w400,
-        color: c.textSecondary,
-      ),
+    final settings = context.watch<SettingsController>();
+    final s = settings.strings;
+    return HbDropdown<AppLocale>(
+      fieldKey: const Key('settings.language'),
+      label: '',
+      value: settings.locale,
+      onChanged: (value) => settings.locale = value,
+      items: [
+        HbDropdownItem(value: AppLocale.zh, label: s.languageZh),
+        HbDropdownItem(value: AppLocale.en, label: s.languageEn),
+      ],
+    );
+  }
+}
+
+/// 外观选择：跟随系统 / 浅色 / 深色。
+class _ThemeDropdown extends StatelessWidget {
+  const _ThemeDropdown();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<SettingsController>();
+    final s = settings.strings;
+    return HbDropdown<AppThemeMode>(
+      fieldKey: const Key('settings.theme'),
+      label: '',
+      value: settings.themeMode,
+      onChanged: (value) => settings.themeMode = value,
+      items: [
+        HbDropdownItem(value: AppThemeMode.system, label: s.themeSystem),
+        HbDropdownItem(value: AppThemeMode.light, label: s.themeLight),
+        HbDropdownItem(value: AppThemeMode.dark, label: s.themeDark),
+      ],
     );
   }
 }
@@ -224,17 +183,11 @@ class _DeviceNameFieldState extends State<_DeviceNameField> {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsController>().strings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(s.deviceName, style: Theme.of(context).textTheme.titleSmall),
-        const SizedBox(height: Dimens.sm),
-        HbTextField(
-          controller: _ctrl,
-          hint: s.deviceNameHint,
-          onChanged: (v) => context.read<SettingsController>().deviceName = v,
-        ),
-      ],
+    // 行式布局里标签由左侧标题承担，输入框本身不再带 label。
+    return HbTextField(
+      controller: _ctrl,
+      hint: s.deviceNameHint,
+      onChanged: (v) => context.read<SettingsController>().deviceName = v,
     );
   }
 }

@@ -38,6 +38,7 @@ SECTIONS = [
     ("dimens", "TokDimens", "Dimens", "spacing and radii"),
     ("control", "TokControl", "ControlSpec", "control sizes"),
     ("select", "TokSelect", "SelectSpec", "dropdown / select"),
+    ("settings", "TokSettings", "SettingsSpec", "settings row layout"),
     ("badge", "TokBadge", "BadgeSpec", "status badge (pill)"),
     ("notice", "TokNotice", "NoticeSpec", "inline notice strip"),
     ("card", "TokCard", "CardSpec", "card surface"),

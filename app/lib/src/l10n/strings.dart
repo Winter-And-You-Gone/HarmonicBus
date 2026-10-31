@@ -68,7 +68,14 @@ class Strings {
     required this.runtimeSettings,
     required this.jitterLockedHintFmt,
     required this.language,
+    required this.languageDesc,
+    required this.languageZh,
+    required this.languageEn,
     required this.theme,
+    required this.themeDesc,
+    required this.deviceNameDesc,
+    required this.logsTitle,
+    required this.logsDesc,
     required this.themeSystem,
     required this.themeLight,
     required this.themeDark,
@@ -236,6 +243,13 @@ class Strings {
   final String jitterLockedHintFmt;
 
   final String language;
+  final String languageDesc;
+  final String languageZh;
+  final String languageEn;
+  final String themeDesc;
+  final String deviceNameDesc;
+  final String logsTitle;
+  final String logsDesc;
 
   /// 主题模式（外观）小节标题与三个选项。
   final String theme;
@@ -381,15 +395,22 @@ class Strings {
     presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；运行中的会话沿用启动时水位',
     runtimeSettings: '运行设置',
     jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
-    language: '语言 / Language',
+    language: '界面语言',
+    languageDesc: '选择应用界面显示的语言。',
+    languageZh: '中文',
+    languageEn: 'English',
     theme: '外观',
+    themeDesc: '浅色、深色，或跟随系统设置。',
+    deviceNameDesc: '其他设备在局域网里看到的名字。',
+    logsTitle: '日志目录',
+    logsDesc: '打开接收端指标日志所在的文件夹。',
     themeSystem: '跟随系统',
     themeLight: '浅色',
     themeDark: '深色',
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.7.1',
+    versionFooter: 'HarmonicBus v1.7.2',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -499,15 +520,22 @@ class Strings {
     presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
     runtimeSettings: 'Runtime settings',
     jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
-    language: 'Language / 语言',
+    language: 'Language',
+    languageDesc: 'Choose the language used by the app UI.',
+    languageZh: '中文',
+    languageEn: 'English',
     theme: 'Appearance',
+    themeDesc: 'Light, dark, or follow the system setting.',
+    deviceNameDesc: 'The name other devices see on your network.',
+    logsTitle: 'Log folder',
+    logsDesc: 'Open the folder with receiver metrics logs.',
     themeSystem: 'System',
     themeLight: 'Light',
     themeDark: 'Dark',
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.7.1',
+    versionFooter: 'HarmonicBus v1.7.2',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

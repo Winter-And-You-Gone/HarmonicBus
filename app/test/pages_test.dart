@@ -227,12 +227,16 @@ void main() {
     expect(find.text('Group'), findsNothing);
     expect(find.text('有线 · 15 ms'), findsNothing);
     expect(find.textContaining('已移到'), findsNothing);
-    final sw = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    // 行式布局里开机自启是一个裸 Switch（不再是 SwitchListTile）。
+    final sw = tester.widget<Switch>(find.byType(Switch));
     expect(sw.onChanged, isNull); // 占位：disabled
     expect(sw.value, isFalse);
 
-    await tester.tap(find.text('English'));
-    await tester.pump();
+    // 语言改成 ZCode 行式布局里的下拉框：先展开再点选项。
+    await tester.tap(find.byKey(const Key('settings.language')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English').last);
+    await tester.pumpAndSettle();
     expect(find.text('Launch at startup'), findsOneWidget);
     expect(find.textContaining('moved to'), findsNothing);
     expect(find.text('设置'), findsNothing);

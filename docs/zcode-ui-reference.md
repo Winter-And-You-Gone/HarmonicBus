@@ -296,3 +296,54 @@ theme/palette.dart   HbPalette（ThemeExtension）
    一条长条——改成 `Center(widthFactor: 1, heightFactor: 1)` 才按内容收缩。
 4. **弹层没有 Material 祖先**：`Overlay` 里的文字会退回根部 DefaultTextStyle，
    已在面板里补透明 `Material`（见 §4.2 注）。
+## 9. 设置页行式布局（v1.7.2 实装）
+
+**取值来源**：`packages/ui/src/settings/SettingsPageParts.tsx` 的 `SettingsRow` /
+`SettingsGroupCard`。
+
+```tsx
+<div className="border-t border-border px-4 py-3 first:border-t-0">
+  <div className="grid items-center gap-4 grid-cols-[minmax(0,1fr)_192px]">
+    <div className="min-w-0">
+      <div className="text-ui-base font-medium text-foreground">{label}</div>
+      <div className="mt-1 text-ui-base leading-6 text-foreground-subtle">{description}</div>
+    </div>
+    <div className="flex items-center justify-end gap-2">{control}</div>
+  </div>
+</div>
+```
+
+### 9.1 映射到 Flutter
+
+| CSS | 令牌 | 值 |
+|---|---|---|
+| `grid-cols-[…_192px]` | `TokSettings.controlWidth` | 192（wide 变体 280） |
+| `gap-4` | `TokSettings.columnGap` | 16 |
+| `px-4 py-3` | `rowPadX / rowPadY` | 16 / 12 |
+| `mt-1` | — | 4 |
+| `leading-6` | — | 行高 24px（24/14 ≈ 1.714） |
+
+`HbSettingsRow`：左列 `Expanded`（标题 14/500/正文色 + 描述 14/行高24/60%），
+右列固定 192 且控件右对齐；除首行外顶部 1px 分隔线；可选 `detail` 整宽区块。
+`HbSettingsGroup`：`rounded-xl + border + bg-card`，行之间靠行自身的上边框分隔
+（不是 `Divider`）。设置页据此改成：设备名（输入框）/ 界面语言（下拉）/ 外观
+（下拉）/ 开机自启（开关）/ 日志目录（按钮）一行一项。
+
+### 9.2 语言与外观从分段按钮改成下拉框
+
+ZCode 设置页的设置项一律用 `Select`，不用分段控件。改过来之后，语言选项的
+文字必须**始终用各自语言**显示（中文 / English）——否则用户切到看不懂的语言
+就再也找不回来。
+
+### 9.3 一个连带的真 bug：组件主题里的 TextStyle 不带 CJK 回退
+
+改完行式布局后，「打开日志目录」整串显示成 6 个方块。原因不是按钮本身：
+**组件主题里的独立 `TextStyle` 不会继承 `ThemeData` 级的 `fontFamilyFallback`**，
+而 `textButtonTheme` 的 `textStyle` 只写了 `fontSize/fontWeight/height`，没写字体族，
+于是解析到一个没有中文字形的默认字体。
+
+修法：加 `AppTheme.baseTextStyle`（`fontFamily` + `fontFamilyFallback`），凡是自建
+`TextStyle` 一律从它 `copyWith` 起手。受影响并已修的三处：`textButtonTheme`、
+`filledButtonTheme`、`segmentedButtonTheme`；另外 `valueIndicatorTextStyle`、
+`tooltipTheme.textStyle`、`snackBarTheme.contentTextStyle` 原来只写了
+`fontFamily` 没写回退，也一并改掉。已加回归测试守住。

@@ -221,6 +221,18 @@ class TokSelect {
   static const double animationMs = 100.0;
 }
 
+/// TokSettings: settings row layout.
+class TokSettings {
+  TokSettings._();
+
+  static const double controlWidth = 192.0;
+  static const double controlWidthWide = 280.0;
+  static const double rowPadX = 16.0;
+  static const double rowPadY = 12.0;
+  static const double columnGap = 16.0;
+  static const double detailGap = 12.0;
+}
+
 /// TokBadge: status badge (pill).
 class TokBadge {
   TokBadge._();
