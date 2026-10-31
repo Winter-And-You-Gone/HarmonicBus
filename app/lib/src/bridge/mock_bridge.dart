@@ -139,8 +139,10 @@ class MockBridge implements HarmonicBusBridge {
     // 模拟两个采集端；名称即 hello.name 回填后的展示名（mock 固定值）。
     _sources
       ..clear()
-      ..[1] = _MockSource('客厅 PC')
-      ..[2] = _MockSource('安卓平板');
+      ..addAll({
+        for (final (id, name, host) in mockReceiverSources)
+          id: _MockSource(name, host: host),
+      });
     _receiverTimer?.cancel();
     _receiverTimer = Timer.periodic(_interval, (_) => _onReceiverTick());
     _emitReceiver();
@@ -158,6 +160,15 @@ class MockBridge implements HarmonicBusBridge {
     _emitReceiver();
   }
 
+  /// 测试用：接收端启动时装入的源（默认两台；回环守卫用例可注入带 IP 的源）。
+  List<(int, String, String)> mockReceiverSources = const [
+    (1, '客厅 PC', ''),
+    (2, '安卓平板', ''),
+  ];
+
+  /// 测试用：最后一次 `startSender` 的参数（null = 根本没发起）。
+  ({String host, String deviceName, String group})? lastSenderStart;
+
   /// 测试用：接收端设备列表的假数据（页面与勾选用例直接注入）。
   final List<DiscoveredSender> mockSenders = [];
 
@@ -170,6 +181,12 @@ class MockBridge implements HarmonicBusBridge {
   @override
   Future<List<DiscoveredSender>> receiverSenders() async =>
       List.of(mockSenders);
+
+  @override
+  Future<List<String>> receiverSourceHosts() async => [
+    for (final (_, _, host) in mockReceiverSources)
+      if (host.isNotEmpty) host,
+  ];
 
   @override
   Future<void> setReceiverSelection({
@@ -300,6 +317,8 @@ class MockBridge implements HarmonicBusBridge {
   }) async {
     final startError = senderStartError;
     if (startError != null) throw startError;
+    // 测试用：记下最后一次真正发起的发送（回环守卫用例断言“根本没发起”）。
+    lastSenderStart = (host: host, deviceName: deviceName, group: group);
     _senderRunning = true;
     _host = host;
     _senderAge = 0;
@@ -419,6 +438,7 @@ class MockBridge implements HarmonicBusBridge {
       underruns: state.underruns,
       overruns: state.overruns,
       driftPpm: -40.0 + 80.0 * math.sin(2 * math.pi * t / 23 + phase),
+      host: state.host,
     );
   }
 
@@ -457,9 +477,12 @@ class MockBridge implements HarmonicBusBridge {
 }
 
 class _MockSource {
-  _MockSource(this.name);
+  _MockSource(this.name, {this.host = ''});
 
   final String name;
+
+  /// 源的 TCP 对端 IP（回环守卫用例需要造出“本机正在收某 IP”的现场）。
+  final String host;
   double gainDb = 0.0;
   bool muted = false;
   int underruns = 0;

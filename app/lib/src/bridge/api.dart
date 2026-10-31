@@ -282,6 +282,12 @@ abstract class HarmonicBusBridge {
     required List<String> invite,
   });
 
+  /// 当前正在向本机推流的源 IP（去重）。
+  ///
+  /// 回环守卫用：直接向 Rust 要当前值，不靠页面订阅缓存
+  /// （页面是懒构建的，采集端页没打开时也必须准确）。
+  Future<List<String>> receiverSourceHosts();
+
   /// 开始发送端的存在播报（进入采集端页面即调用）。失败只是不能被发现，
   /// 仍可手填地址发送，所以调用方按警告处理。
   Future<void> startPresence({

@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clear_jitter_override`, `jitter_override`
+// These functions are ignored because they are not marked as `pub`: `clear_jitter_override`, `jitter_override`, `source_snapshot_with_host`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `fmt`, `from`
 
 /// Set the jitter-buffer target used by the **next** receiver start.
@@ -69,11 +69,6 @@ class ReceiverSession {
   Future<List<DiscoveredSender>> senders() =>
       RustLib.instance.api.crateApiReceiverReceiverSessionSenders(that: this);
 
-  /// Which devices may join: `None` = 全部接收, `Some(names)` = only these.
-  ///
-  /// `invite` lists the device names the receiver should actively ask to
-  /// connect (单台勾选). Names not currently beaconing are ignored; passing
-  /// an empty list (or 全部接收) relies on senders dialling in on their own.
   Future<void> setSelection({
     required bool acceptAll,
     required List<String> names,
@@ -107,6 +102,19 @@ class ReceiverSession {
   /// (within one tick). Ends when the Dart side cancels the subscription.
   Stream<ReceiverSnapshot> snapshotStream() => RustLib.instance.api
       .crateApiReceiverReceiverSessionSnapshotStream(that: this);
+
+  /// Which devices may join: `None` = 全部接收, `Some(names)` = only these.
+  ///
+  /// `invite` lists the device names the receiver should actively ask to
+  /// connect (单台勾选). Names not currently beaconing are ignored; passing
+  /// an empty list (or 全部接收) relies on senders dialling in on their own.
+  /// 当前正在向本机推流的源 IP（去重）。
+  ///
+  /// 回环守卫用：本机正在收某 IP 的音频时，向该 IP 推流会形成
+  /// 正反馈哮叫。这里直接向 Rust 要当前值，而不靠 UI 订阅缓存 ——
+  /// 页面是懒构建的，采集端页未打开时守卫也必须准确。
+  Future<List<String>> sourceHosts() => RustLib.instance.api
+      .crateApiReceiverReceiverSessionSourceHosts(that: this);
 
   /// Start a receiver: bind control 46000 + audio 46001, answer discovery probes,
   /// open the default output device. Fails synchronously on bind/device

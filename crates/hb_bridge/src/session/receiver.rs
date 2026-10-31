@@ -532,6 +532,15 @@ impl ReceiverCore {
     ///
     /// Empty when the responder failed to bind — the UI then simply shows no
     /// candidates, and the user can still rely on senders dialling in.
+    /// 当前正在向本机推流的源 IP（去重、排序）。回环守卫用。
+    pub(crate) fn source_hosts(&self) -> Vec<String> {
+        let peers = self.shared.source_peers.lock().unwrap();
+        let mut out: Vec<String> = peers.values().map(|ip| ip.to_string()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     pub(crate) fn senders(&self, ttl: std::time::Duration) -> Vec<hb_net::SenderBeacon> {
         let inner = self.inner.lock().unwrap();
         // 排除本机自己的播报（2026-11-01 现场）：采集端页与接收端页在

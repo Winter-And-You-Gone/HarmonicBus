@@ -63,13 +63,6 @@ class _SenderPageState extends State<SenderPage> {
   /// 本页发起的发送是否在跑：邀请轮询据此避开"正在发送"的情形。
   bool _sending = false;
 
-  /// 本机接收端当前所有源的 IP（回环强制拦截用）。
-  ///
-  /// 采集端页与接收端页同时存活，所以这里订阅接收端快照流来维护；源 IP 来自
-  /// `SourceSnapshot.host`。
-  final Set<String> _receiverSourceHosts = {};
-  StreamSubscription<ReceiverSnapshot>? _receiverSub;
-
   String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
@@ -191,8 +184,6 @@ class _SenderPageState extends State<SenderPage> {
     _settings.addListener(_onSettingsChanged);
     // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
-    // 同时盯着接收端源 IP：回环强制拦截要知道本机正在收谁。
-    _receiverSub = _bridge.receiverSnapshotStream.listen(_onReceiverSnapshot);
     _browsedGroup = _settings.effectiveGroupName;
     unawaited(_startDiscovery());
     // 存在播报（2026-11-01）：让接收端的设备列表能看见本机，并接收它的邀请。
@@ -220,8 +211,6 @@ class _SenderPageState extends State<SenderPage> {
     _discoverySub?.cancel();
     unawaited(_bridge.stopPresence());
     _discoverySub = null;
-    _receiverSub?.cancel();
-    _receiverSub = null;
     // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
     unawaited(_bridge.stopDiscovery());
     _manualCtrl.dispose();
@@ -311,10 +300,22 @@ class _SenderPageState extends State<SenderPage> {
   /// ——手动选择也不放行（安全约束，不是提示）。
   ///
   /// 源 IP 来自 `SourceSnapshot.host`（2026-11-01 为此新增的 FFI 字段）。
-  bool _loopbackBlocked(String address) {
+  Future<bool> _loopbackBlocked(String address) async {
     final peerHost = address.split(':').first;
     if (peerHost.isEmpty) return false;
-    return _receiverSourceHosts.contains(peerHost);
+    // 主动向 Rust 要当前值：不能靠页面订阅缓存 —— 页面是懒构建的，
+    // 用户直接进采集端页时守卫也必须准确。
+    List<String> hosts;
+    try {
+      hosts = await _bridge.receiverSourceHosts();
+    } on Object catch (error) {
+      AppLogs.add('loopback guard: source query failed: $error');
+      return false;
+    }
+    if (hosts.isNotEmpty) {
+      AppLogs.add('loopback guard: receiver sources = ${hosts.join(',')}');
+    }
+    return hosts.contains(peerHost);
   }
 
   /// 告诉用户为什么被拦下：这不是网络故障，继续试也没用。
@@ -338,7 +339,7 @@ class _SenderPageState extends State<SenderPage> {
   /// 用邀请给的地址直接开始发送（不经过选设备）。
   Future<void> _startSendingTo(String address) async {
     final s = _settings.strings;
-    if (_loopbackBlocked(address)) {
+    if (await _loopbackBlocked(address)) {
       _autoConnectedTo = address;
       _showLoopbackBlocked(address);
       return;
@@ -403,24 +404,6 @@ class _SenderPageState extends State<SenderPage> {
         });
       }
     }
-  }
-
-  /// 维护「本机正在收哪些 IP」：回环强制拦截的唯一数据来源。
-  void _onReceiverSnapshot(ReceiverSnapshot snap) {
-    if (!mounted) return;
-    final hosts = <String>{
-      for (final s in snap.sources)
-        if (s.host.isNotEmpty) s.host,
-    };
-    if (hosts.length == _receiverSourceHosts.length &&
-        hosts.every(_receiverSourceHosts.contains)) {
-      return;
-    }
-    setState(() {
-      _receiverSourceHosts
-        ..clear()
-        ..addAll(hosts);
-    });
   }
 
   void _onHosts(List<DiscoveredHost> hosts) {
@@ -508,7 +491,7 @@ class _SenderPageState extends State<SenderPage> {
     if (!running && host == null) return;
     // 回环强制拦截：本机正在收这个 IP 的音频时，不允许向它推流（会啸叫）。
     // 手动选择同样拦截——这是安全约束，不是可选项。
-    if (!running && _loopbackBlocked(host!)) {
+    if (!running && await _loopbackBlocked(host!)) {
       _showLoopbackBlocked(host);
       return;
     }

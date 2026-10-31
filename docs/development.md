@@ -48,6 +48,39 @@ v1.7.8 之前**未运行**那条路径是静默 return：值确实存了，但�
 变了 → 存储/界面没问题，是音频端点打不开（看错误条详情）；
 没变 → 界面没接住点击，需要看 `HbSelect` 的点击链路。
 
+
+## 回环守卫：什么时候会失效（真实踩过的坑）
+
+A↔B 互推会哮叫（系统采集采的是扬声器回环、没有回声消除），所以**强制禁止**：
+本机正在收某 IP 的音频时，不允许向该 IP 推流，手动选择也拦。
+
+判定依据是 `SourceSnapshot.host`（源的 TCP 对端 IP）。链路：
+`TCP 连接 → ServerEvent::SourceJoined.peer → RxShared.source_peers → SourceSnapshot.host`。
+
+### 坑 1：靠页面订阅缓存会失效
+
+最初守卫读的是采集端页里维护的一个缓存集合，它由订阅 `receiverSnapshotStream` 填充。
+但 `ShellPage` 的页面是**懒构建**的（`_built` 集合）：用户直接进接收端页时采集端页从未构建，
+没有订阅 → 缓存恒为空 → **守卫静默失效**。
+
+正确做法：守卫做成**主动查询**（`ReceiverSession::source_hosts()`，FFI 到 Dart 的
+`receiverSourceHosts()`），不依赖任何订阅或页面生命周期。
+
+### 坑 2：目标地址带端口
+
+源的 `host` 是纯 IP，而用户输入/邀请给出的目标是 `IP:port`。守卫必须
+先拿 `split(':').first` 再比，否则“看得到却拦不住”。`loopback_guard_test.dart`
+里有专门一条用例锁这个边界。
+
+### 验证覆盖
+
+| 环节 | 用例 |
+|---|---|
+| TCP 连接 → `SourceJoined.peer` | `hb_net/tests/loopback.rs`（真实收发，断言 127.0.0.1） |
+| `peer` → `Snapshot.host` | `api/receiver.rs` 的 `peer_ip_is_carried_into_the_snapshot` |
+| 本机自身播报过滤 | `session/receiver.rs` 的 `local_beacons_are_dropped_...` |
+| `host` 命中 → 拦截手动发送 | `loopback_guard_test.dart`（真实页面） |
+
 ## 接收端设备列表：勾选存哪儿、为什么按设备名
 
 **现状（2026-11-01）**：协议层已在 `hb_net` 落地并有单测——`kind=4/5` 的编解码

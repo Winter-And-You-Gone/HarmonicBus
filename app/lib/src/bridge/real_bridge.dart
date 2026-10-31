@@ -313,6 +313,13 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   @override
+  Future<List<String>> receiverSourceHosts() async {
+    final session = _receiver;
+    if (session == null) return const [];
+    return session.sourceHosts();
+  }
+
+  @override
   Future<void> setReceiverSelection({
     required bool acceptAll,
     required List<String> names,

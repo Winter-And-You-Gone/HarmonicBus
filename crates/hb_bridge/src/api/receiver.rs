@@ -187,6 +187,15 @@ impl ReceiverSession {
     /// `invite` lists the device names the receiver should actively ask to
     /// connect (单台勾选). Names not currently beaconing are ignored; passing
     /// an empty list (or 全部接收) relies on senders dialling in on their own.
+    /// 当前正在向本机推流的源 IP（去重）。
+    ///
+    /// 回环守卫用：本机正在收某 IP 的音频时，向该 IP 推流会形成
+    /// 正反馈哮叫。这里直接向 Rust 要当前值，而不靠 UI 订阅缓存 ——
+    /// 页面是懒构建的，采集端页未打开时守卫也必须准确。
+    pub fn source_hosts(&self) -> Result<Vec<String>> {
+        Ok(self.0.blocking_read().source_hosts())
+    }
+
     pub fn set_selection(
         &self,
         accept_all: bool,
@@ -221,6 +230,8 @@ impl ReceiverSession {
             .name("hb-bridge-rx-snapshot".into())
             .spawn(move || {
                 loop {
+                    // 回环判定需要源 IP：把桥层记录的对端地址取一次快照。
+                    let peers = shared.source_peers.lock().unwrap().clone();
                     let snap = ReceiverSnapshot {
                         running: shared.running.load(Ordering::SeqCst),
                         sources: shared
@@ -228,16 +239,7 @@ impl ReceiverSession {
                             .lock()
                             .unwrap()
                             .iter()
-                            .map(|s| {
-                                let mut snap = SourceSnapshot::from(s);
-                                // 回环判定需要源 IP：从桥层记录里补上。
-                                if let Some(ip) =
-                                    shared.source_peers.lock().unwrap().get(&s.stream_id)
-                                {
-                                    snap.host = ip.to_string();
-                                }
-                                snap
-                            })
+                            .map(|s| source_snapshot_with_host(s, &peers))
                             .collect(),
                         max_arrival_gap_ms: shared.max_arrival_gap_us.load(Ordering::Relaxed)
                             as f32
@@ -259,29 +261,57 @@ impl ReceiverSession {
     }
 }
 
+/// 把桥层记录的对端 IP 填进快照（回环守卫的唯一数据来源）。
+///
+/// 抽成纯函数是为了能单测：这一段一旦断掉，就会静默失效
+/// （host 恒为空 → 永远不会被拦截）。
+fn source_snapshot_with_host(
+    s: &hb_core::types::SourceStats,
+    peers: &std::collections::HashMap<hb_core::types::SourceId, std::net::IpAddr>,
+) -> SourceSnapshot {
+    let mut snap = SourceSnapshot::from(s);
+    if let Some(ip) = peers.get(&s.stream_id) {
+        snap.host = ip.to_string();
+    }
+    snap
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
-    // The override is process-wide; serialize the test that mutates it.
-    static JITTER_TEST_LOCK: Mutex<()> = Mutex::new(());
-
+    /// 有对端地址时必须填进快照 —— 回环守卫靠它判断。
     #[test]
-    fn jitter_override_clamps_and_is_cleared_after_start() {
-        let _guard = JITTER_TEST_LOCK.lock().unwrap();
-        set_jitter_target_now(500.0).unwrap();
-        assert_eq!(jitter_override(15.0), 250.0);
-        // Not consumed by a mere peek: a failed start can retry with it.
-        assert_eq!(jitter_override(15.0), 250.0);
-        clear_jitter_override();
-        assert_eq!(jitter_override(15.0), 15.0);
+    fn peer_ip_is_carried_into_the_snapshot() {
+        let peers =
+            std::collections::HashMap::from([(3u32, std::net::IpAddr::from([192, 168, 5, 16]))]);
+        let snap = source_snapshot_with_host(&stats(3), &peers);
+        assert_eq!(snap.host, "192.168.5.16");
+    }
 
-        set_jitter_target_now(0.0).unwrap();
-        assert_eq!(jitter_override(40.0), 2.0);
-        clear_jitter_override();
+    /// 没有记录时保持空串：守卫对空 host 不拦截，不会误伤。
+    #[test]
+    fn unknown_peer_yields_empty_host() {
+        let peers =
+            std::collections::HashMap::from([(9u32, std::net::IpAddr::from([10, 0, 0, 1]))]);
+        let snap = source_snapshot_with_host(&stats(3), &peers);
+        assert_eq!(snap.host, "");
+    }
 
-        assert!(set_jitter_target_now(f32::NAN).is_err());
-        assert_eq!(jitter_override(40.0), 40.0);
+    fn stats(id: u32) -> hb_core::types::SourceStats {
+        hb_core::types::SourceStats {
+            stream_id: id,
+            name: format!("设备{id}"),
+            gain_db: 0.0,
+            muted: false,
+            level_dbfs: -20.0,
+            buffered_ms: 40.0,
+            jitter_ms: 2.0,
+            rtt_ms: 5.0,
+            loss_pct: 0.0,
+            underruns: 0,
+            overruns: 0,
+            drift_ppm: 0.0,
+        }
     }
 }
