@@ -54,6 +54,11 @@ pub const BROADCAST_PORT: u16 = 46002;
 const MAGIC: &[u8; 4] = b"HBD1";
 const KIND_DISCOVER: u8 = 1;
 const KIND_ANNOUNCE: u8 = 2;
+/// Sender presence beacon (2026-11-01, 接收端设备列表): a sender broadcasts
+/// "I can send here" so a receiver can list devices **before** any of them
+/// connect. Same direction as the working path (sender → network), so it is
+/// unaffected by the inbound-broadcast filtering that plagues receivers.
+const KIND_SENDER_BEACON: u8 = 4;
 /// Format tag carried in the first reserved byte: 0 = v1 (默认群组), 1 = v2.
 const FMT_V1: u8 = 0;
 const FMT_V2: u8 = 1;
@@ -72,6 +77,24 @@ pub struct BroadcastEndpoint {
     pub ctrl_addr: SocketAddr,
 }
 
+/// A sender that beacons its presence on this segment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SenderBeacon {
+    /// Device display name (this is also the source identity after `hello`).
+    pub name: String,
+    /// Source IP of the beacon — the address the sender will connect from.
+    pub ip: IpAddr,
+    /// No beacon for a while: probably gone, show it greyed out.
+    pub stale: bool,
+}
+
+/// Internal record of one beaconed sender.
+#[derive(Debug, Clone)]
+struct BeaconEntry {
+    name: String,
+    seen_at: Instant,
+}
+
 /// One decoded discovery datagram. `gid == None` = 默认群组 (v1 packet).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiscoveryPacket {
@@ -88,6 +111,18 @@ pub enum DiscoveryPacket {
         name: String,
         /// Control TCP port (46000 in v1).
         ctrl_port: u16,
+    },
+    /// Sender presence beacon: "this device can send audio in `gid`'s group".
+    ///
+    /// Broadcast repeatedly while the sender page is open, so a receiver can
+    /// show a device list *before* anyone connects. Carries no address: the
+    /// receiver takes the source IP, and the control port is the receiver's,
+    /// not the sender's.
+    SenderBeacon {
+        /// Announcing group; `None` = 默认群组.
+        gid: Option<[u8; GID_LEN]>,
+        /// Device display name (also the source identity after `hello`).
+        name: String,
     },
 }
 
@@ -130,6 +165,27 @@ pub fn encode_announce(name: &str, ctrl_port: u16, gid: Option<[u8; GID_LEN]>) -
     buf
 }
 
+/// Encode a sender presence beacon: magic kind fmt [gid] name_len name.
+///
+/// No port field: the receiver already knows its own control port, and the
+/// sender's UDP source address is what the receiver records.
+pub fn encode_sender_beacon(name: &str, gid: Option<[u8; GID_LEN]>) -> Vec<u8> {
+    let name = &name.as_bytes()[..name.len().min(MAX_NAME_LEN)];
+    let mut buf = Vec::with_capacity(6 + GID_LEN + 1 + MAX_NAME_LEN);
+    buf.extend_from_slice(MAGIC);
+    buf.push(KIND_SENDER_BEACON);
+    match gid {
+        None => buf.push(FMT_V1),
+        Some(gid) => {
+            buf.push(FMT_V2);
+            buf.extend_from_slice(&gid);
+        }
+    }
+    buf.push(name.len() as u8);
+    buf.extend_from_slice(name);
+    buf
+}
+
 /// Decode one datagram; `None` for anything that is not a known discovery
 /// version. v1/v2 are distinguished by the fmt byte that v1 requires to be
 /// zero (DISCOVER additionally by length).
@@ -138,6 +194,23 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
         return None;
     }
     match buf[4] {
+        KIND_SENDER_BEACON => {
+            // fmt at 5; v2 adds the 8-byte gid; then name_len + name.
+            let (gid, len_at) = match *buf.get(5)? {
+                FMT_V1 => (None, 6),
+                FMT_V2 => {
+                    let gid: [u8; GID_LEN] = buf.get(6..6 + GID_LEN)?.try_into().ok()?;
+                    (Some(gid), 6 + GID_LEN)
+                }
+                _ => return None,
+            };
+            let name_len = *buf.get(len_at)? as usize;
+            let start = len_at + 1;
+            let name = std::str::from_utf8(buf.get(start..start + name_len)?)
+                .ok()?
+                .to_owned();
+            Some(DiscoveryPacket::SenderBeacon { gid, name })
+        }
         KIND_DISCOVER => {
             if buf.len() == 8 {
                 return Some(DiscoveryPacket::Discover { gid: None });
@@ -195,6 +268,73 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
     }
 }
 
+/// Sender-side presence beacon: broadcasts "I can send audio in this group"
+/// every [`BEACON_INTERVAL`] so receivers can list devices before any of them
+/// connect (接收端设备列表).
+///
+/// One-way on purpose: the sender only writes. Receivers already bind
+/// [`BROADCAST_PORT`], so a sender that *listened* there would collide with a
+/// receiver running on the same machine. Nothing is sent unless the sender
+/// page is open, and `stop`/`Drop` ends it.
+pub struct SenderPresence {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// How often a sender re-beacons. Two seconds: fast enough that a receiver's
+/// list appears almost immediately, slow enough to be negligible traffic.
+pub const BEACON_INTERVAL: Duration = Duration::from_secs(2);
+
+impl SenderPresence {
+    /// Start beaconing `name` for `group` (`None`/`""` = 默认群组).
+    pub fn start(name: &str, group: Option<&str>) -> io::Result<Self> {
+        let gid = group.and_then(optional_gid);
+        let packet = encode_sender_beacon(name, gid);
+        // Bind ephemeral so several senders can run on one machine.
+        let socket = UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
+        socket.set_broadcast(true)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let stop = Arc::clone(&stop);
+            std::thread::Builder::new()
+                .name("hb-sender-beacon".into())
+                .spawn(move || {
+                    let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
+                    while !stop.load(Ordering::SeqCst) {
+                        // 广播 + 每个网段的定向广播：多网卡（VPN/虚拟网卡）时
+                        // 只发全局广播会从错误的网卡出去。
+                        for addr in probe_targets(target) {
+                            let _ = socket.send_to(&packet, addr);
+                        }
+                        // Stop-aware sleep: wake in slices so Drop is quick.
+                        let until = Instant::now() + BEACON_INTERVAL;
+                        while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                    }
+                })?
+        };
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    /// Stop beaconing (idempotent; also runs on `Drop`).
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for SenderPresence {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// Receiver-side responder: replies to DISCOVER with the receiver's name and
 /// control port. Binds `0.0.0.0:BROADCAST_PORT`; bind failure is degraded by
 /// the caller. The announce name is fixed per session, matching
@@ -206,6 +346,13 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
 pub struct BroadcastResponder {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    /// Senders observed via presence beacons, keyed by source IP.
+    ///
+    /// The same socket that answers probes also listens for
+    /// [`DiscoveryPacket::SenderBeacon`], so a receiver can list the devices
+    /// that *could* send before any of them connect — the device list on the
+    /// receiver page. Group-filtered exactly like the probe replies.
+    senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>>,
 }
 
 impl BroadcastResponder {
@@ -219,9 +366,12 @@ impl BroadcastResponder {
         ))?);
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
         let stop = Arc::new(AtomicBool::new(false));
+        let senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>> =
+            Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
         let thread = {
             let socket = Arc::clone(&socket);
             let stop = Arc::clone(&stop);
+            let senders = Arc::clone(&senders);
             // Both announce layouts pre-encoded; the probe decides which goes out.
             let announce_v1 = encode_announce(&name, ctrl_port, None);
             let announce_v2 = own_gid.map(|gid| encode_announce(&name, ctrl_port, Some(gid)));
@@ -231,20 +381,38 @@ impl BroadcastResponder {
                     let mut buf = [0u8; MAX_PACKET];
                     while !stop.load(Ordering::SeqCst) {
                         // Timeout slice re-checks `stop`; replies are best effort.
-                        if let Ok((n, peer)) = socket.recv_from(&mut buf)
-                            && let Some(DiscoveryPacket::Discover { gid }) = decode(&buf[..n])
-                            && let Some(reply) = match gid {
-                                // v1 probe: only the 默认群组 answers, in v1 form.
-                                None => (own_gid.is_none()).then_some(&announce_v1),
-                                // v2 probe: only the matching group answers, in v2 form.
-                                Some(g) => own_gid
-                                    .as_ref()
-                                    .filter(|own| **own == g)
-                                    .zip(announce_v2.as_ref())
-                                    .map(|(_, a)| a),
+                        let Ok((n, peer)) = socket.recv_from(&mut buf) else {
+                            continue;
+                        };
+                        match decode(&buf[..n]) {
+                            // 发送端存在播报：记下来供接收端页面展示设备列表。
+                            Some(DiscoveryPacket::SenderBeacon { gid, name }) => {
+                                if gid == own_gid {
+                                    senders.lock().unwrap().insert(
+                                        peer.ip(),
+                                        BeaconEntry {
+                                            name,
+                                            seen_at: Instant::now(),
+                                        },
+                                    );
+                                }
                             }
-                        {
-                            let _ = socket.send_to(reply, peer);
+                            Some(DiscoveryPacket::Discover { gid }) => {
+                                let reply = match gid {
+                                    // v1 probe: only the 默认群组 answers, in v1 form.
+                                    None => (own_gid.is_none()).then_some(&announce_v1),
+                                    // v2 probe: only the matching group answers, in v2 form.
+                                    Some(g) => own_gid
+                                        .as_ref()
+                                        .filter(|own| **own == g)
+                                        .zip(announce_v2.as_ref())
+                                        .map(|(_, a)| a),
+                                };
+                                if let Some(reply) = reply {
+                                    let _ = socket.send_to(reply, peer);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 })?
@@ -252,7 +420,22 @@ impl BroadcastResponder {
         Ok(Self {
             stop,
             thread: Some(thread),
+            senders,
         })
+    }
+
+    /// Senders seen within `ttl`, newest first by IP order (stable for the UI).
+    pub fn senders(&self, ttl: Duration) -> Vec<SenderBeacon> {
+        let now = Instant::now();
+        let map = self.senders.lock().unwrap();
+        map.iter()
+            .filter(|(_, e)| now.duration_since(e.seen_at) < ttl)
+            .map(|(ip, e)| SenderBeacon {
+                name: e.name.clone(),
+                ip: *ip,
+                stale: now.duration_since(e.seen_at) >= ttl / 3,
+            })
+            .collect()
     }
 
     /// Test seam: respond on an explicit loopback socket (no broadcast).
@@ -267,9 +450,12 @@ impl BroadcastResponder {
         let addr = socket.local_addr()?;
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
         let stop = Arc::new(AtomicBool::new(false));
+        let senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>> =
+            Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
         let thread = {
             let socket = Arc::clone(&socket);
             let stop = Arc::clone(&stop);
+            let senders = Arc::clone(&senders);
             let announce_v1 = encode_announce(name, ctrl_port, None);
             let announce_v2 = own_gid.map(|gid| encode_announce(name, ctrl_port, Some(gid)));
             std::thread::Builder::new()
@@ -277,18 +463,35 @@ impl BroadcastResponder {
                 .spawn(move || {
                     let mut buf = [0u8; MAX_PACKET];
                     while !stop.load(Ordering::SeqCst) {
-                        if let Ok((n, peer)) = socket.recv_from(&mut buf)
-                            && let Some(DiscoveryPacket::Discover { gid }) = decode(&buf[..n])
-                            && let Some(reply) = match gid {
-                                None => (own_gid.is_none()).then_some(&announce_v1),
-                                Some(g) => own_gid
-                                    .as_ref()
-                                    .filter(|own| **own == g)
-                                    .zip(announce_v2.as_ref())
-                                    .map(|(_, a)| a),
+                        let Ok((n, peer)) = socket.recv_from(&mut buf) else {
+                            continue;
+                        };
+                        match decode(&buf[..n]) {
+                            Some(DiscoveryPacket::SenderBeacon { gid, name }) => {
+                                if gid == own_gid {
+                                    senders.lock().unwrap().insert(
+                                        peer.ip(),
+                                        BeaconEntry {
+                                            name,
+                                            seen_at: Instant::now(),
+                                        },
+                                    );
+                                }
                             }
-                        {
-                            let _ = socket.send_to(reply, peer);
+                            Some(DiscoveryPacket::Discover { gid }) => {
+                                let reply = match gid {
+                                    None => (own_gid.is_none()).then_some(&announce_v1),
+                                    Some(g) => own_gid
+                                        .as_ref()
+                                        .filter(|own| **own == g)
+                                        .zip(announce_v2.as_ref())
+                                        .map(|(_, a)| a),
+                                };
+                                if let Some(reply) = reply {
+                                    let _ = socket.send_to(reply, peer);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 })?
@@ -297,6 +500,7 @@ impl BroadcastResponder {
             Self {
                 stop,
                 thread: Some(thread),
+                senders,
             },
             addr,
         ))
@@ -728,6 +932,64 @@ mod tests {
         let mut names: Vec<&str> = got.iter().map(|e| e.name.as_str()).collect();
         names.sort_unstable();
         assert_eq!(names, ["一号", "二号"]);
+    }
+
+    /// 发送端存在播报（接收端设备列表的基础）：接收端的响应器要能收到并
+    /// 记住"这台设备可以发送音频"，且同样按群组过滤。
+    #[test]
+    fn responder_collects_sender_beacons_by_group() {
+        let (mut responder, addr) =
+            BroadcastResponder::bind_for_test("接收端", 46000, Some("客厅")).unwrap();
+        let sender = UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+
+        // 同群组播报：应被收集。
+        let mine = encode_sender_beacon("X200Pro", optional_gid("客厅"));
+        sender.send_to(&mine, addr).unwrap();
+        // 别的群组播报：不应出现在本接收端的列表里。
+        let other = encode_sender_beacon("别人家", optional_gid("书房"));
+        sender.send_to(&other, addr).unwrap();
+        // 默认群组播报：同样不属于"客厅"。
+        let default_group = encode_sender_beacon("默认组设备", None);
+        sender.send_to(&default_group, addr).unwrap();
+
+        // 等响应器线程处理（读超时 100ms 一片）。
+        let mut got = Vec::new();
+        for _ in 0..40 {
+            got = responder.senders(Duration::from_secs(5));
+            if !got.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        responder.stop();
+
+        assert_eq!(got.len(), 1, "只应收集同群组的播报，实际 {got:?}");
+        assert_eq!(got[0].name, "X200Pro");
+        assert!(!got[0].stale, "刚收到的播报不该是 stale");
+    }
+
+    #[test]
+    fn sender_beacon_codec_roundtrip() {
+        let v1 = encode_sender_beacon("手机", None);
+        assert_eq!(
+            decode(&v1),
+            Some(DiscoveryPacket::SenderBeacon {
+                gid: None,
+                name: "手机".into(),
+            })
+        );
+        let g = optional_gid("客厅").unwrap();
+        let v2 = encode_sender_beacon("手机", Some(g));
+        assert_eq!(
+            decode(&v2),
+            Some(DiscoveryPacket::SenderBeacon {
+                gid: Some(g),
+                name: "手机".into(),
+            })
+        );
+        // 截断的包不得 panic，只返回 None。
+        assert_eq!(decode(&v2[..v2.len() - 1]), None);
+        assert_eq!(decode(&v1[..5]), None);
     }
 
     /// 群组隔离契约：默认群组与命名群组互不回答、互不采信。

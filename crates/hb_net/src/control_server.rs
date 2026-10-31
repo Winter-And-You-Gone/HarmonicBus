@@ -15,6 +15,7 @@
 //! [`AudioSocket`](crate::AudioSocket) and passes its port to
 //! [`ControlServer::bind`] so `welcome.udp_port` advertises it.
 
+use std::collections::HashSet;
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,6 +104,36 @@ pub enum ServerEvent {
         buffered_ms: f32,
     },
 }
+
+/// Per-device admission policy for the receiver (2026-11-01).
+///
+/// Defaults to [`AdmissionPolicy::All`] so behaviour is unchanged for callers
+/// that never touch it (and for the host CLI).
+#[derive(Debug, Clone, Default)]
+pub enum AdmissionPolicy {
+    /// 全部接收：admit every device in the served group, including ones that
+    /// appear after the session started.
+    #[default]
+    All,
+    /// Only the listed device names may join (接收端设备列表里被勾选的设备).
+    Selected(HashSet<String>),
+}
+
+impl AdmissionPolicy {
+    /// Whether `name` may join.
+    pub fn permits(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Selected(set) => set.contains(name),
+        }
+    }
+}
+
+/// `busy` reason sent when the receiver has not selected this device.
+///
+/// The sender matches this exact token to show a localized "接收端未接收本设备"
+/// instead of a generic connection error. Keep it stable: it is wire-visible.
+pub const NOT_SELECTED_REASON: &str = "not-selected";
 
 /// Failure of a host-initiated send to one client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +261,11 @@ struct ServerShared {
     event_tx: Sender<ServerEvent>,
     events_rx: Mutex<mpsc::Receiver<ServerEvent>>,
     stop: AtomicBool,
+    /// Per-device admission policy (2026-11-01): `None` = 全部接收 (admit
+    /// everyone in the group, including devices that appear later), `Some(set)`
+    /// = only these device names. Shared so the UI can change it live without
+    /// restarting the session.
+    admission: Arc<Mutex<AdmissionPolicy>>,
     /// Every live connection stream, for shutdown interruption.
     streams: Mutex<Vec<Arc<TcpStream>>>,
     /// Connection reader/writer thread handles, drained+joined on shutdown.
@@ -251,6 +287,11 @@ impl ServerShared {
 
     /// Admission for one `hello`: resume a grace-period slot with the same
     /// name (same session id), else take an empty slot, else report full.
+    /// 当前策略是否接受这台设备。AdmissionPolicy::All = 全部接收。
+    fn admission_permits(&self, name: &str) -> bool {
+        self.admission.lock().unwrap().permits(name)
+    }
+
     fn admit(&self, name: &str, tx: Sender<OutMsg>) -> Result<(SourceId, bool), String> {
         let mut reg = self.registry.lock().unwrap();
         for slot in reg.slots.iter_mut().flatten() {
@@ -432,6 +473,21 @@ impl ServerShared {
                                 Err(_) => return,
                             }
                         }
+                    }
+                    // 设备准入（2026-11-01，接收端设备列表）：接收端只接受
+                    // 被勾选的设备；`allow_all` 打开时接受所有设备（含新出现
+                    // 的）。拒绝必须带原因——发送端要能显示"接收端未接收本
+                    // 设备"，而不是让用户以为网络坏了。
+                    if !self.admission_permits(&name) {
+                        let reason = NOT_SELECTED_REASON.to_owned();
+                        let _ = self.send_to(
+                            &tx,
+                            &ControlMsg::Busy {
+                                reason: reason.clone(),
+                            },
+                        );
+                        self.emit(ServerEvent::Rejected { name, reason });
+                        return;
                     }
                     match self.admit(&name, tx.clone()) {
                         Ok((id, resumed)) => {
@@ -634,6 +690,7 @@ impl ControlServer {
             event_tx,
             events_rx: Mutex::new(events_rx),
             stop: AtomicBool::new(false),
+            admission: Arc::new(Mutex::new(AdmissionPolicy::All)),
             streams: Mutex::new(Vec::new()),
             threads: Mutex::new(Vec::new()),
         });
@@ -681,6 +738,15 @@ impl ControlServer {
     /// The bound control address (useful when bound with port 0 in tests).
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// Replace the per-device admission policy (接收端设备列表的勾选状态).
+    ///
+    /// Takes effect on the **next** `hello`: already-connected devices are not
+    /// kicked, so unchecking a device stops new joins while its current stream
+    /// keeps playing until the user disconnects it explicitly.
+    pub fn set_admission(&self, policy: AdmissionPolicy) {
+        *self.shared.admission.lock().unwrap() = policy;
     }
 
     /// Drain all events accumulated since the last call. Non-blocking; call
@@ -780,6 +846,98 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::time::Instant;
+
+    /// 设备准入（2026-11-01，接收端设备列表）：只有被勾选的设备能入会，被拒的
+    /// 连接必须收到带 `NOT_SELECTED_REASON` 的 busy，发送端据此显示"接收端未
+    /// 接收本设备"；切回全部接收后，新设备又能进。
+    #[test]
+    fn admission_policy_rejects_unselected_devices_with_reason() {
+        let cfg = ServerConfig {
+            tick: Duration::from_millis(5),
+            ..ServerConfig::default()
+        };
+        let server = ControlServer::bind(SocketAddr::from(([127, 0, 0, 1], 0)), 46001, cfg)
+            .expect("bind ephemeral control port");
+        let addr = server.local_addr();
+
+        // 只允许 "客厅手机"。
+        server.set_admission(AdmissionPolicy::Selected(
+            ["客厅手机".to_owned()].into_iter().collect(),
+        ));
+
+        // 未勾选的设备：应被拒，且原因要能区分于"满了/口令错"。
+        let mut c = TcpStream::connect(addr).expect("connect");
+        c.write_all(
+            &frame_control_msg(&ControlMsg::Hello {
+                name: "陌生设备".into(),
+                proto: PROTO_VERSION,
+                group: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let mut fr = FrameReader::new();
+        let msg = fr
+            .read_frame(&c, Duration::from_secs(2))
+            .expect("read reply");
+        match msg {
+            Some(ControlMsg::Busy { reason }) => {
+                assert_eq!(reason, NOT_SELECTED_REASON, "拒绝原因必须是稳定 token")
+            }
+            other => panic!("expected busy(not-selected), got {other:?}"),
+        }
+        drop(c);
+
+        // 已勾选的设备：应收到 welcome。
+        let mut c = TcpStream::connect(addr).expect("connect");
+        c.write_all(
+            &frame_control_msg(&ControlMsg::Hello {
+                name: "客厅手机".into(),
+                proto: PROTO_VERSION,
+                group: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let msg = fr
+            .read_frame(&c, Duration::from_secs(2))
+            .expect("read reply");
+        assert!(
+            matches!(msg, Some(ControlMsg::Welcome { .. })),
+            "被勾选的设备必须能入会，实际 {msg:?}"
+        );
+        drop(c);
+
+        // 切回全部接收：之前被拒的设备现在也能进。
+        server.set_admission(AdmissionPolicy::All);
+        let mut c = TcpStream::connect(addr).expect("connect");
+        c.write_all(
+            &frame_control_msg(&ControlMsg::Hello {
+                name: "陌生设备".into(),
+                proto: PROTO_VERSION,
+                group: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let msg = fr
+            .read_frame(&c, Duration::from_secs(2))
+            .expect("read reply");
+        assert!(
+            matches!(msg, Some(ControlMsg::Welcome { .. })),
+            "全部接收模式必须放行所有设备，实际 {msg:?}"
+        );
+        drop(c);
+        server.shutdown();
+    }
+
+    #[test]
+    fn admission_policy_semantics() {
+        assert!(AdmissionPolicy::All.permits("任意设备"));
+        let p = AdmissionPolicy::Selected(["A".to_owned()].into_iter().collect());
+        assert!(p.permits("A"));
+        assert!(!p.permits("B"));
+    }
 
     /// A sender that reconnects for hours must not grow the server's socket
     /// and thread bookkeeping without bound, and the control port must be

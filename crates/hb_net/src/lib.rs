@@ -119,11 +119,13 @@ pub use control_client::{
     ClientConfig, ClientEvent, ClientLossReason, ClientSendError, ControlClient,
 };
 pub use control_server::{
-    ControlServer, GroupConfig, LeaveReason, ServerConfig, ServerEvent, ServerSendError,
+    AdmissionPolicy, ControlServer, GroupConfig, LeaveReason, NOT_SELECTED_REASON, ServerConfig,
+    ServerEvent, ServerSendError,
 };
 pub use discovery_broadcast::{
-    BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, local_ipv4_interfaces,
-    probe, probe_group, probe_sweep, probe_with_unicast, subnet_hosts,
+    BEACON_INTERVAL, BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket,
+    SenderBeacon, SenderPresence, local_ipv4_interfaces, probe, probe_group, probe_sweep,
+    probe_with_unicast, subnet_hosts,
 };
 pub use endpoint::ReceiverEndpoint;
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
