@@ -20,7 +20,7 @@ void main() {
       expect(TokColor.accent, const Color(0xFFEBF4FF));
       expect(TokDimens.radiusMd, 6);
       expect(TokDimens.radiusLg, 8);
-      expect(TokControl.fieldHeight, 32);
+      expect(TokControl.fieldHeight, 36);
       expect(TokControl.fieldHeightMobile, 48);
       expect(TokControl.tapTargetMin, 48);
       expect(TokSelect.panelRadius, 8);
@@ -45,9 +45,9 @@ void main() {
       final mobile = AppTheme.light(platform: TargetPlatform.android);
 
       // 输入框规格已从 InputDecorationTheme 搬到 HbTextField 自绘外框，
-      // 数值仍只在 tokens 里：桌面 32/14、触摸 48/15。
-      // （渲染级断言在 hb_form_test 的「控件高度：桌面 32、触摸 48」里。）
-      expect(TokControl.fieldHeight, 32);
+      // 数值仍只在 tokens 里：桌面 36/14、触摸 48/15。
+      // （渲染级断言在 hb_form_test 的「控件高度：桌面 36、触摸 48」里。）
+      expect(TokControl.fieldHeight, 36);
       expect(TokControl.fieldHeightMobile, 48);
       expect(TokControl.fieldFont, 14);
       expect(TokControl.fieldFontMobile, 15);
@@ -68,7 +68,7 @@ void main() {
       );
     });
 
-    testWidgets('渲染高度：桌面 32、安卓 48', (tester) async {
+    testWidgets('渲染高度：桌面 36、安卓 48', (tester) async {
       Future<double> heightFor(TargetPlatform platform) async {
         await tester.pumpWidget(
           MaterialApp(
@@ -99,7 +99,7 @@ void main() {
 
       final desktop = await heightFor(TargetPlatform.windows);
       final mobile = await heightFor(TargetPlatform.android);
-      expect(desktop, closeTo(32, 2), reason: '桌面输入框应约 32 高，实际 $desktop');
+      expect(desktop, closeTo(36, 2), reason: '桌面输入框应约 36 高，实际 $desktop');
       expect(mobile, closeTo(48, 2), reason: '安卓输入框应约 48 高，实际 $mobile');
       expect(mobile - desktop, greaterThanOrEqualTo(8));
     });
@@ -142,7 +142,7 @@ void main() {
       final desktop = await pumpBoth(TargetPlatform.windows);
       expect(
         desktop.height,
-        closeTo(32, 2),
+        closeTo(36, 2),
         reason: '下拉框应与桌面输入框同高，实际 ${desktop.height}',
       );
 

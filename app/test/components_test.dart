@@ -158,10 +158,10 @@ void main() {
       expect(Dimens.radiusMd, 6);
     });
 
-    test('组件尺寸：按 ZCode 源码——控件 32 高、下拉项 min-h 28、标题栏 38 高', () {
+    test('组件尺寸：按 ZCode 源码——设置行控件 36 高、下拉项 min-h 28、标题栏 38 高', () {
       expect(Dimens.controlHeight, 32);
       expect(Dimens.titleBarHeight, 38);
-      expect(TokControl.fieldHeight, 32);
+      expect(TokControl.fieldHeight, 36);
       expect(TokSelect.itemMinHeight, 28);
     });
 

@@ -156,7 +156,7 @@ export class ControlSpec {
   static readonly buttonHeightMobile: number = 48;
   static readonly buttonPadX: number = 10;
   static readonly buttonPadXMobile: number = 12;
-  static readonly fieldHeight: number = 32;
+  static readonly fieldHeight: number = 36;
   static readonly fieldHeightMobile: number = 48;
   static readonly fieldPadX: number = 12;
   static readonly fieldPadXMobile: number = 12;
@@ -307,7 +307,7 @@ export class NavSpec {
 
 /** TextSize: type scale. */
 export class TextSize {
-  static readonly trackingEm: number = -0.01;
+  static readonly trackingEm: number = -0.0129;
   static readonly displayLarge: number = 24;
   static readonly displayMedium: number = 20;
   static readonly displaySmall: number = 18;

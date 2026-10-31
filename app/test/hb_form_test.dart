@@ -121,7 +121,7 @@ void main() {
     expect(inputBorderColor(tester), AppColor.borderHover);
   });
 
-  testWidgets('控件高度：桌面 32、触摸 48（ZCode size=lg = h-8）', (tester) async {
+  testWidgets('控件高度：桌面 36、触摸 48（ZCode 设置页 h-9；移动端 48）', (tester) async {
     Future<double> heightFor(TargetPlatform platform) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -151,7 +151,7 @@ void main() {
     final mobile = await heightFor(TargetPlatform.android);
     expect(desktop, closeTo(TokControl.fieldHeight, 1));
     expect(mobile, closeTo(TokControl.fieldHeightMobile, 1));
-    expect(desktop, 32);
+    expect(desktop, 36);
     expect(mobile, 48);
   });
 
@@ -184,7 +184,7 @@ void main() {
       findsNothing,
     );
     expect(triggerHeight(tester), TokControl.fieldHeight);
-    expect(triggerHeight(tester), 32);
+    expect(triggerHeight(tester), 36);
 
     final decoration = triggerDecoration(tester);
     expect(decoration.color, AppColor.input);

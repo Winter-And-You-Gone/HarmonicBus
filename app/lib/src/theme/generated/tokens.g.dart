@@ -167,7 +167,7 @@ class TokControl {
   static const double buttonHeightMobile = 48.0;
   static const double buttonPadX = 10.0;
   static const double buttonPadXMobile = 12.0;
-  static const double fieldHeight = 32.0;
+  static const double fieldHeight = 36.0;
   static const double fieldHeightMobile = 48.0;
   static const double fieldPadX = 12.0;
   static const double fieldPadXMobile = 12.0;
@@ -342,7 +342,7 @@ class TokNav {
 class TokText {
   TokText._();
 
-  static const double trackingEm = -0.01;
+  static const double trackingEm = -0.0129;
   static const double displayLarge = 24.0;
   static const double displayMedium = 20.0;
   static const double displaySmall = 18.0;
