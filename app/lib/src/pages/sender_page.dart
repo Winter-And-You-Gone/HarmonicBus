@@ -723,7 +723,9 @@ class _SenderPageState extends State<SenderPage> {
                   ?.copyWith(color: c.textTertiary),
             ),
             const SizedBox(height: Dimens.md),
-            const DiagnosticsLogCard(),
+            // 桌面端的日志改为直接落盘（安装目录 logs\，只留最近一天），
+            // 界面上的「诊断日志（仅内存）」卡片只保留在移动端。
+            if (!Platform.isWindows) const DiagnosticsLogCard(),
           ],
         );
       },

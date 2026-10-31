@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
@@ -181,19 +183,17 @@ void main() {
     expect(button.onPressed, isNull);
   });
 
-  testWidgets('采集端：底部显示内存诊断日志卡片', (tester) async {
+  testWidgets('采集端：桌面端不再显示内存诊断日志卡片（改为落盘）', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.byKey(navCaptureKey));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    await tester.scrollUntilVisible(
-      find.byType(DiagnosticsLogCard),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(DiagnosticsLogCard), findsOneWidget);
-    expect(find.text('诊断日志（仅内存）'), findsOneWidget);
+    // 桌面端日志直接写文件（安装目录 logs\，只留最近一天），
+    // 界面上不再有「诊断日志（仅内存）」卡片；移动端仍保留。
+    if (Platform.isWindows) {
+      expect(find.byType(DiagnosticsLogCard), findsNothing);
+      expect(find.text('诊断日志（仅内存）'), findsNothing);
+    }
   });
 
   testWidgets('采集端：自动发现不可用时提示，手动输入仍可开始', (tester) async {

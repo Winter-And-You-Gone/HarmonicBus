@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
-import '../bridge/metrics_log.dart';
+import '../diagnostics/app_logs.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../settings/settings_store.dart';
@@ -81,7 +81,9 @@ class SettingsPage extends StatelessWidget {
                 description: s.logsDesc,
                 control: TextButton(
                   onPressed: () async {
-                    final dir = MetricsRecorder.logDirectory();
+                    // 日志统一写在软件安装目录的 logs\（AppLogs 负责，
+                    // 装到不可写目录时才退到 LOCALAPPDATA）。
+                    final dir = AppLogs.directory();
                     if (dir == null) return;
                     await dir.create(recursive: true);
                     await Process.run('explorer', [dir.path]);

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'app_logs.dart';
+
 /// 内存诊断日志（不落盘）：采集端每秒一行关键指标，供现场截图/复制。
 ///
 /// `dt` 是距上一行的时间间隔：正常约 1.00s；若整行明显变长（>1.2s），
@@ -34,7 +36,11 @@ class DiagnosticsLog {
     final ms = now.millisecond.toString().padLeft(3, '0');
     final gap = dt == 0.0 ? '' : ' dt=${dt.toStringAsFixed(2)}';
     final slow = dt > 1.2 ? ' !!GAP' : '';
-    _lines.add('$hh:$mm:$ss.$ms$gap$slow $message');
+    final line = '$hh:$mm:$ss.$ms$gap$slow $message';
+    _lines.add(line);
+    // 桌面端同时落盘：写在软件安装目录的 logs\ 下，只保留最近一天。
+    // 写失败由 AppLogs 内部静默停用，不影响这里的内存日志。
+    AppLogs.add(line);
     if (_lines.length > _capacity) {
       _lines.removeRange(0, _lines.length - _capacity);
     }

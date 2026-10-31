@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../diagnostics/app_logs.dart';
+
 import 'api.dart';
 
 /// 接收端指标记录器：把 1 Hz 的每源统计写成 CSV，便于事后看 RTT/水位/
@@ -58,15 +60,8 @@ class MetricsRecorder {
   }
 
   /// 日志目录（Windows：%LOCALAPPDATA%\HarmonicBus\logs）；不可用时 null。
-  static Directory? logDirectory() {
-    if (!Platform.isWindows) return null;
-    final base = Platform.environment['LOCALAPPDATA'];
-    if (base == null || base.isEmpty) return null;
-    return Directory(
-      '$base${Platform.pathSeparator}HarmonicBus'
-      '${Platform.pathSeparator}logs',
-    );
-  }
+  /// 指标 CSV 与诊断日志同目录：软件安装目录下的 logs\（不落 C 盘）。
+  static Directory? logDirectory() => AppLogs.directory();
 
   /// 记录一帧接收端快照（每源一行）。文件错误后自动停用。
   void record(ReceiverSnapshot snapshot) {
