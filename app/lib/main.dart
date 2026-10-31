@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import 'src/bridge/api.dart';
 import 'src/bridge/desktop_shell.dart';
 import 'src/bridge/real_bridge.dart';
+import 'src/diagnostics/app_logs.dart';
 import 'src/l10n/strings.dart';
 import 'src/pages/shell_page.dart';
 import 'src/settings/settings_controller.dart';
@@ -17,6 +18,15 @@ import 'src/theme/app_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // 启动即写一行日志：桌面端的日志是落盘的（软件安装目录 logs\，只留最近
+  // 一天），没有这行的话，用户只有在采集端真正发送时才会看到文件出现。
+  AppLogs.add(
+    'app start version=${Strings.of(AppLocale.zh).versionFooter} '
+    'exe=${Platform.resolvedExecutable} '
+    'logs=${AppLogs.currentFilePath()} '
+    'fallbackDir=${AppLogs.usingFallbackDirectory}',
+  );
+
   // seam：真桥加载失败走 BridgeInitErrorApp（不白屏）。错误界面也需要
   // 语言——设置控制器依赖桥，故这里直接读持久化语言（失败则回退中文）。
   HarmonicBusBridge bridge;
@@ -24,6 +34,7 @@ Future<void> main() async {
     await RealBridge.load();
     bridge = RealBridge();
   } on Object catch (error) {
+    AppLogs.add('bridge init failed: $error');
     runApp(BridgeInitErrorApp(error: error, locale: await _persistedLocale()));
     return;
   }
