@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
 import '../bridge/platform_channel.dart';
+import '../diagnostics/app_logs.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
@@ -288,6 +289,16 @@ class _SenderPageState extends State<SenderPage> {
 
   void _onHosts(List<DiscoveredHost> hosts) {
     if (!mounted) return;
+    // 只在"空↔非空"翻转时记一行：这正是"设备列表闪烁"的现场证据，
+    // 平时不刷屏（日志只保留一天）。instance 前缀区分通道来源：
+    // `bcast-<ip>` = UDP 广播/单播发现，其它 = mDNS。
+    if (hosts.isEmpty != _hosts.isEmpty) {
+      AppLogs.add(
+        'discovery ${hosts.isEmpty ? 'LIST EMPTY' : 'LIST OK'} '
+        'count=${hosts.length} group=${_settings.effectiveGroupName.isEmpty ? '<default>' : _settings.effectiveGroupName} '
+        'sources=${hosts.map((h) => h.instance.startsWith('bcast-') ? 'bcast' : 'mdns').toSet().join(',')}',
+      );
+    }
     setState(() {
       _hosts = hosts;
       // 刷新时 stop 推的空列表不是“接收端下线”，保留当前选择等新列表。

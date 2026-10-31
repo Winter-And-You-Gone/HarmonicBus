@@ -121,7 +121,7 @@ pub use control_server::{
 };
 pub use discovery_broadcast::{
     BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, local_ipv4_interfaces,
-    probe, probe_group, probe_sweep, subnet_hosts,
+    probe, probe_group, probe_sweep, probe_with_unicast, subnet_hosts,
 };
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
 pub use keepalive::{KeepaliveTracker, TickAction};

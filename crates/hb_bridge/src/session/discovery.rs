@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use hb_net::{
     BROADCAST_PORT, BroadcastEndpoint, Discovery, DiscoveryEvent, MdnsDiscovery, ReceiverEndpoint,
-    local_ipv4_interfaces, probe, probe_sweep,
+    local_ipv4_interfaces, probe_sweep, probe_with_unicast,
 };
 
 /// How often the sender re-probes via broadcast while browsing.
@@ -39,7 +39,7 @@ const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
 /// How long a broadcast-found receiver stays listed without a fresh answer.
 /// Must exceed a few probe intervals: a single lost reply must not blank the
 /// list (that caused a 1 Hz "found ↔ searching" flicker in group mode).
-const BCAST_TTL: Duration = Duration::from_secs(5);
+const BCAST_TTL: Duration = Duration::from_secs(12);
 
 /// How long a receiver stays listed after mDNS reports it gone.
 ///
@@ -260,12 +260,22 @@ impl DiscoveryCore {
             *last = Some(Instant::now());
         }
         let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
-        // 一个接收端都没发现时改用单播扫描（部分手机过滤入站广播/组播，但
-        // 不滤单播）。一旦发现就退回普通广播探测，避免持续 254 包/秒。
+        // 在册设备的 IP：本轮除了广播，还会对它们逐一单播续命。
+        // 手机/AP 会丢入站广播帧（单播扫描就是因为这个才存在），只靠广播时
+        // 连续丢几轮就会超过 BCAST_TTL 被淘汰，列表于是"消失几秒又出现"。
+        let known: Vec<SocketAddr> = self
+            .bcast
+            .lock()
+            .unwrap()
+            .keys()
+            .map(|ip| SocketAddr::new(*ip, BROADCAST_PORT))
+            .collect();
+        // 一个接收端都没发现时改用全量单播扫描；一旦有在册设备，就用
+        // "广播 + 定向单播"维持，避免持续 254 包/秒。
         let have_any =
             !self.bcast.lock().unwrap().is_empty() || !self.seen.lock().unwrap().is_empty();
         let probed = if have_any {
-            probe(target, BCAST_PROBE_WINDOW, self.gid)
+            probe_with_unicast(target, BCAST_PROBE_WINDOW, self.gid, &known)
         } else {
             probe_sweep(target, BCAST_PROBE_WINDOW, self.gid)
         };

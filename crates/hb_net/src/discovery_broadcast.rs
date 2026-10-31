@@ -366,6 +366,59 @@ pub fn probe(
     Ok(out)
 }
 
+/// 广播探测 + 对**已知设备**追加单播刷新（2026-10-31，列表闪烁修复）。
+///
+/// 动机：现场报告"设备一直在，但列表每隔几秒消失再出现"。根因是广播应答
+/// 不可靠——手机/AP 会丢入站广播帧（也正是 [`probe_sweep`] 存在的原因）。
+/// 只靠广播时，连续丢几轮就会超过 [`crate::discovery_broadcast`] 调用方的
+/// TTL，条目被淘汰、列表变空；随后退化到 254 包全量扫描又重新找到，于是
+/// 形成"消失几秒→出现→再消失"的循环。
+///
+/// 已知设备已经有 IP，直接对它单播 DISCOVER 即可：单播不经过广播过滤，
+/// 一个包就能拿到应答。这样在册设备靠单播持续续命，列表不再抖；全量扫描
+/// 只在真的一台都没有时才用得上。
+pub fn probe_with_unicast(
+    target: SocketAddr,
+    timeout: Duration,
+    want_gid: Option<[u8; GID_LEN]>,
+    known: &[SocketAddr],
+) -> io::Result<Vec<BroadcastEndpoint>> {
+    let socket = UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))?;
+    socket.set_broadcast(true)?;
+    socket.set_read_timeout(Some(Duration::from_millis(50)))?;
+    let discover = encode_discover(want_gid);
+    for addr in probe_targets(target) {
+        let _ = socket.send_to(&discover, addr);
+    }
+    // 已知设备：单播续命（一个设备一个包，代价可忽略）。
+    for addr in known {
+        let _ = socket.send_to(&discover, *addr);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut out = Vec::new();
+    let mut buf = [0u8; MAX_PACKET];
+    while Instant::now() < deadline {
+        if let Ok((n, peer)) = socket.recv_from(&mut buf)
+            && let Some(DiscoveryPacket::Announce {
+                gid,
+                name,
+                ctrl_port,
+            }) = decode(&buf[..n])
+            && gid == want_gid
+        {
+            let ctrl_addr = SocketAddr::new(peer.ip(), ctrl_port);
+            if !out
+                .iter()
+                .any(|e: &BroadcastEndpoint| e.ctrl_addr.ip() == peer.ip())
+            {
+                out.push(BroadcastEndpoint { name, ctrl_addr });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Convenience wrapper probing the group **by name** (`None`/`""` = 默认群组).
 pub fn probe_group(
     target: SocketAddr,
@@ -613,6 +666,32 @@ mod tests {
         responder.stop();
         assert_eq!(got.len(), 1, "单播扫描必须命中只应答单播的接收端");
         assert_eq!(got[0].name, "手机接收端");
+    }
+
+    /// 列表闪烁回归（2026-10-31 现场）：设备一直在，但列表每隔几秒消失再出现。
+    ///
+    /// 场景就是这台只应答单播的手机：广播应答时有时无（AP 丢广播帧、手机
+    /// 休眠）。若只发广播，连续丢几轮就会超过调用方 TTL 被淘汰；退化到全量
+    /// 扫描又重新找到 → "消失几秒又出现"。
+    ///
+    /// [`probe_with_unicast`] 对**已知设备 IP** 追加单播，所以即使广播全部丢失，
+    /// 在册设备也能持续续命。这里用「目标指向一段没有接收端的地址」模拟广播
+    /// 完全失效，仅靠 known 里的单播命中。
+    #[test]
+    fn unicast_refresh_keeps_a_known_receiver_alive_when_broadcast_is_lost() {
+        let (mut responder, addr) =
+            BroadcastResponder::bind_for_test("X200Pro", 46000, None).unwrap();
+        // 广播目标指向不可达地址：模拟广播帧被 AP 丢弃。
+        let dead_target: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let known = [addr];
+        let got = probe_with_unicast(dead_target, Duration::from_secs(2), None, &known).unwrap();
+        responder.stop();
+        assert_eq!(
+            got.len(),
+            1,
+            "广播不可达时，已知识别设备的单播续命必须仍收到应答"
+        );
+        assert_eq!(got[0].name, "X200Pro");
     }
 
     #[test]
