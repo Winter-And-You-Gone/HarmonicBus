@@ -41,6 +41,28 @@ const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
 /// list (that caused a 1 Hz "found ↔ searching" flicker in group mode).
 const BCAST_TTL: Duration = Duration::from_secs(5);
 
+/// How long a receiver stays listed after mDNS reports it gone.
+///
+/// `mdns-sd` emits `ServiceRemoved` when a cached record's TTL lapses, which
+/// also happens for a receiver that is perfectly alive but whose announcements
+/// were lost (AP multicast filtering, phone doze, Wi-Fi power save). Removing
+/// the entry on the first `Down` therefore blanked the list for a poll or two
+/// and made devices "disappear and come back" every few seconds — the same
+/// failure the broadcast path already guards with [`BCAST_TTL`].
+///
+/// A `Down` is treated as *pending*: the entry keeps rendering for this long
+/// and is dropped only if no fresh `Up` arrives meanwhile. A receiver that
+/// really went away still disappears, just [`SEEN_GRACE`] later.
+const SEEN_GRACE: Duration = Duration::from_secs(8);
+
+/// An mDNS-discovered receiver plus its pending-removal marker.
+#[derive(Clone, Debug)]
+struct SeenEntry {
+    ep: ReceiverEndpoint,
+    /// Set when mDNS reported the service gone; cleared by a fresh `Up`.
+    down_at: Option<Instant>,
+}
+
 /// Process-wide discovery health for the diagnostics panel (one browsing
 /// session at a time — the UI owns it).
 #[derive(Default, Clone)]
@@ -113,8 +135,9 @@ pub(crate) struct DiscoveryCore {
     /// other groups are never shown (docs/protocol.md §0「群组」).
     gid: Option<[u8; hb_net::GID_LEN]>,
     /// Last announced endpoints keyed by mDNS instance (BTreeMap keeps the
-    /// UI order stable across polls).
-    seen: Mutex<BTreeMap<String, ReceiverEndpoint>>,
+    /// UI order stable across polls). A `Down` only marks the entry pending —
+    /// see [`SEEN_GRACE`] for why it is not removed immediately.
+    seen: Mutex<BTreeMap<String, SeenEntry>>,
     /// Broadcast-discovery results keyed by source IP. Entries carry a
     /// last-seen time and expire only after [BCAST_TTL] of silence — a probe's
     /// reply window is lossy (300 ms), so replacing the table wholesale made
@@ -181,20 +204,47 @@ impl DiscoveryCore {
         for ev in self.mdns.poll() {
             match ev {
                 DiscoveryEvent::Up(ep) => {
-                    changed |= self
-                        .seen
-                        .lock()
-                        .unwrap()
-                        .insert(ep.instance.clone(), ep)
-                        .is_none();
+                    let mut seen = self.seen.lock().unwrap();
+                    match seen.get_mut(&ep.instance) {
+                        // 已有条目：刷新端点并撤销挂起的下线（出现了就说明还活着）。
+                        Some(entry) => {
+                            let was_pending = entry.down_at.take().is_some();
+                            if entry.ep != ep {
+                                entry.ep = ep;
+                                changed = true;
+                            }
+                            changed |= was_pending;
+                        }
+                        None => {
+                            seen.insert(ep.instance.clone(), SeenEntry { ep, down_at: None });
+                            changed = true;
+                        }
+                    }
                 }
                 DiscoveryEvent::Down { instance } => {
-                    changed |= self.seen.lock().unwrap().remove(&instance).is_some();
+                    // 不立即删除：mdns-sd 在缓存 TTL 到期时也会发 Down，
+                    // 而设备可能只是这一轮通告丢了。标记挂起，宽限期内没
+                    // 再 Up 才真正移除（见 SEEN_GRACE）。
+                    if let Some(entry) = self.seen.lock().unwrap().get_mut(&instance)
+                        && entry.down_at.is_none()
+                    {
+                        entry.down_at = Some(Instant::now());
+                        changed = true;
+                    }
                 }
             }
         }
+        changed |= self.reap_expired_seen();
         changed |= self.poll_broadcast();
         changed
+    }
+
+    /// 丢弃挂起超过 [`SEEN_GRACE`] 的 mDNS 条目（真正下线的设备）。
+    fn reap_expired_seen(&self) -> bool {
+        let mut seen = self.seen.lock().unwrap();
+        let before = seen.len();
+        seen.retain(|_, entry| entry.down_at.is_none_or(|at| at.elapsed() < SEEN_GRACE));
+        seen.len() != before
     }
 
     /// One broadcast probe, rate-limited to [`BCAST_PROBE_INTERVAL`]. The
@@ -304,7 +354,7 @@ impl Drop for DiscoveryCore {
 /// group are dropped (`want` = the browsed group, `None` = 默认群组).
 fn merge_snapshots(
     bcast: &BTreeMap<IpAddr, (BroadcastEndpoint, Instant)>,
-    seen: &BTreeMap<String, ReceiverEndpoint>,
+    seen: &BTreeMap<String, SeenEntry>,
     local_ips: &HashSet<IpAddr>,
     want: Option<[u8; hb_net::GID_LEN]>,
 ) -> Vec<ReceiverEndpoint> {
@@ -326,7 +376,8 @@ fn merge_snapshots(
             },
         );
     }
-    for ep in seen.values() {
+    for entry in seen.values() {
+        let ep = &entry.ep;
         if local_ips.contains(&ep.addr.ip()) || ep.gid != want {
             continue;
         }
@@ -341,6 +392,11 @@ fn merge_snapshots(
 mod tests {
     use super::*;
     use std::net::IpAddr;
+
+    /// 把一个端点包成「在册且未挂起下线」的 [`SeenEntry`]。
+    fn seened(ep: ReceiverEndpoint) -> SeenEntry {
+        SeenEntry { ep, down_at: None }
+    }
 
     fn mdns(instance: &str, name: &str, ip: [u8; 4]) -> ReceiverEndpoint {
         mdns_in_group(instance, name, ip, None)
@@ -377,7 +433,7 @@ mod tests {
         let mut seen = BTreeMap::new();
         seen.insert(
             "desk".to_owned(),
-            mdns("desk", "mDNS 名", [192, 168, 5, 14]),
+            seened(mdns("desk", "mDNS 名", [192, 168, 5, 14])),
         );
 
         let out = merge_snapshots(&bcast, &seen, &HashSet::new(), None);
@@ -412,7 +468,7 @@ mod tests {
         let mut seen = BTreeMap::new();
         seen.insert(
             "phone".to_owned(),
-            mdns("phone", "安卓接收端", [192, 168, 5, 30]),
+            seened(mdns("phone", "安卓接收端", [192, 168, 5, 30])),
         );
 
         let out = merge_snapshots(&bcast, &seen, &HashSet::new(), None);
@@ -437,8 +493,14 @@ mod tests {
             ),
         );
         let mut seen = BTreeMap::new();
-        seen.insert("self".to_owned(), mdns("self", "本机", [192, 168, 5, 14]));
-        seen.insert("peer".to_owned(), mdns("peer", "另一台", [192, 168, 5, 30]));
+        seen.insert(
+            "self".to_owned(),
+            seened(mdns("self", "本机", [192, 168, 5, 14])),
+        );
+        seen.insert(
+            "peer".to_owned(),
+            seened(mdns("peer", "另一台", [192, 168, 5, 30])),
+        );
 
         let local: HashSet<IpAddr> = [IpAddr::from([192, 168, 5, 14])].into_iter().collect();
         let out = merge_snapshots(&bcast, &seen, &local, None);
@@ -493,15 +555,25 @@ mod tests {
         let mut seen = BTreeMap::new();
         seen.insert(
             "default".to_owned(),
-            mdns("default", "默认接收端", [10, 0, 0, 1]),
+            seened(mdns("default", "默认接收端", [10, 0, 0, 1])),
         );
         seen.insert(
             "living".to_owned(),
-            mdns_in_group("living", "客厅接收端", [10, 0, 0, 2], Some("客厅")),
+            seened(mdns_in_group(
+                "living",
+                "客厅接收端",
+                [10, 0, 0, 2],
+                Some("客厅"),
+            )),
         );
         seen.insert(
             "study".to_owned(),
-            mdns_in_group("study", "书房接收端", [10, 0, 0, 3], Some("书房")),
+            seened(mdns_in_group(
+                "study",
+                "书房接收端",
+                [10, 0, 0, 3],
+                Some("书房"),
+            )),
         );
 
         // 浏览客厅组：只看到客厅接收端。
@@ -534,5 +606,55 @@ mod tests {
         let core = DiscoveryCore::with_mdns(mdns, "客厅".to_owned()).unwrap();
         assert_eq!(core.gid(), hb_net::optional_gid("客厅"));
         core.stop();
+    }
+
+    /// 列表抖动回归（现场：设备每几秒消失又出现）。
+    ///
+    /// `mdns-sd` 在缓存 TTL 到期时会为**仍然在线**的设备发 `ServiceRemoved`
+    /// （通告被 AP 过滤、手机休眠丢包都会触发）。旧实现收到 Down 立刻删除，
+    /// 快照随即变空 → 界面闪成「正在搜索接收端…」，下一轮查询解析回来又出现。
+    ///
+    /// 现在 Down 只挂起：宽限期内照常显示，收到新的 Up 就撤销；只有超时才真正
+    /// 移除。这里直接验证「挂起 → 仍可见 → 撤销」与「挂起 → 超时 → 移除」。
+    #[test]
+    fn mdns_down_is_pending_and_does_not_blank_the_list() {
+        let ep = mdns("phone", "X200Pro", [192, 168, 5, 16]);
+        let mut seen: BTreeMap<String, SeenEntry> = BTreeMap::new();
+        seen.insert(ep.instance.clone(), seened(ep.clone()));
+        let empty_bcast = BTreeMap::new();
+        let local = HashSet::new();
+
+        // 在线：可见。
+        assert_eq!(
+            merge_snapshots(&empty_bcast, &seen, &local, None).len(),
+            1,
+            "在线设备必须可见"
+        );
+
+        // 收到一次 Down：只标记挂起，宽限期内仍然可见（关键回归点）。
+        seen.get_mut("phone").unwrap().down_at = Some(Instant::now());
+        assert_eq!(
+            merge_snapshots(&empty_bcast, &seen, &local, None).len(),
+            1,
+            "单次 Down 不得让设备从列表消失（正是现场闪烁的成因）"
+        );
+
+        // 宽限期内又收到 Up：撤销挂起。
+        seen.get_mut("phone").unwrap().down_at = None;
+        assert_eq!(
+            merge_snapshots(&empty_bcast, &seen, &local, None).len(),
+            1,
+            "重新宣告后应继续可见"
+        );
+
+        // 挂起超过 SEEN_GRACE：真正移除（设备确实下线时仍会消失）。
+        seen.get_mut("phone").unwrap().down_at =
+            Some(Instant::now() - SEEN_GRACE - Duration::from_millis(1));
+        seen.retain(|_, e| e.down_at.is_none_or(|at| at.elapsed() < SEEN_GRACE));
+        assert_eq!(
+            merge_snapshots(&empty_bcast, &seen, &local, None).len(),
+            0,
+            "超过宽限期必须移除，不能永久占位"
+        );
     }
 }
