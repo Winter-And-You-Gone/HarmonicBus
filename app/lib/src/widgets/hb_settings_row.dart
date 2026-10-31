@@ -69,6 +69,7 @@ class HbSettingsGroup extends StatelessWidget {
               fontSize: TokText.headlineMedium,
               letterSpacing: AppTheme.trackingFor(TokText.headlineMedium),
               fontWeight: AppTheme.weightStrong,
+              fontFamily: AppTheme.fontFamilyStrong,
               color: c.foreground,
               height: 1.2,
             ),

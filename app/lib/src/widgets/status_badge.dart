@@ -69,6 +69,7 @@ class StatusBadge extends StatelessWidget {
           style: TextStyle(
             fontSize: TokBadge.font,
             fontWeight: AppTheme.weightStrong,
+            fontFamily: AppTheme.fontFamilyStrong,
             color: color,
             height: 1.2,
           ),

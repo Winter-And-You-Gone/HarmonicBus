@@ -565,6 +565,7 @@ class _SenderPageState extends State<SenderPage> {
                     style: TextStyle(
                       fontSize: TokText.headlineMedium,
                       fontWeight: AppTheme.weightStrong,
+                      fontFamily: AppTheme.fontFamilyStrong,
                       color: c.foreground,
                       height: 1.2,
                     ),

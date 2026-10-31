@@ -22,15 +22,32 @@ class AppTheme {
   /// ——它比 Segoe UI 更宽、更粗，这是"字体粗细和大小跟 ZCode 对不上"的
   /// 主要来源（同样的 14px，肉眼看着更重）。
   ///
-  /// 现在按 ZCode 的语义还原：主族 Segoe UI，CJK 回退雅黑。
+  /// 现在按 ZCode 的语义还原：主族 Segoe UI Semibold，CJK 回退雅黑。
   /// 只按名字查系统字体，不打包字体文件（不新增 pubspec assets）。
-  static const fontFamily = 'Segoe UI';
+  ///
+  /// **为什么是 Semibold 而不是 Segoe UI**：ZCode 的正文/控件字重是 CSS
+  /// `font-medium`(500)。Chromium 在 Windows 上把 500 解析成 **Segoe UI
+  /// Semibold**，而中文因为雅黑没有 500 字面，回退成 Regular —— 于是正文是
+  /// "拉丁半粗 + 中文常规"。
+  ///
+  /// Flutter 做不到这件事：实测 w500 被匹配成 400（和 Regular 逐像素相同），
+  /// w600 又会让中文直接变 Bold。没法用 fontWeight 表达"只让拉丁变粗"。
+  ///
+  /// 所以改用独立的族名 **Segoe UI Semibold**、字重仍写 400：
+  /// 拉丁拿到半粗字面，中文走回退拿 Regular，与 ZCode 的混合渲染一致。
+  static const fontFamily = 'Segoe UI Semibold';
+
+  /// 加粗（标题/徽章）用真正的 Segoe UI Bold，而不是对 Semibold 做合成加粗。
+  static const fontFamilyStrong = 'Segoe UI';
 
   /// 主族缺字时的回退顺序（顺序有意义：先中文系统字形，再 emoji）。
   /// ZCode 的字体栈是 CSS system-ui：Windows 下拉丁字母落 Segoe UI，
   /// 中文落 **Microsoft YaHei UI**（系统 UI 变体，字形比普通 YaHei 更紧凑）。
   /// 所以这里让 UI 变体优先——顺序写反会用上普通 YaHei，观感偏粗。
   static const fontFamilyFallback = <String>[
+    // 先兜一层 Segoe UI 常规：万一系统没把 `Segoe UI Semibold` 暴露成独立
+    // 族名，拉丁会降级成常规，而不是掉进雅黑的拉丁字形。
+    'Segoe UI',
     'Microsoft YaHei UI',
     'Microsoft YaHei',
     'Segoe UI Emoji',
@@ -506,6 +523,9 @@ class AppTheme {
       fontWeight: weight,
       height: height,
       letterSpacing: trackingFor(size),
+      // 加粗档换回真正的 Segoe UI Bold：主族是 Semibold（只有一份字面），
+      // 在它上面请求 w700 会走合成加粗，笔画会糊。
+      fontFamily: weight == weightStrong ? fontFamilyStrong : null,
     );
 
     return base.copyWith(

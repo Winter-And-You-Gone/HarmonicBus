@@ -25,19 +25,24 @@ void main() {
   });
 
   group('AppTheme', () {
-    test('字体族对齐 ZCode 的系统栈：Segoe UI 主族 + 中文回退雅黑', () {
+    test('字体族对齐 ZCode 的渲染：拉丁半粗 + 中文常规', () {
       final theme = AppTheme.light();
-      // ZCode 用 CSS 的 system-ui 一族：Windows 上拉丁走 Segoe UI、汉字回退
-      // 雅黑。此前整族设成雅黑，拉丁字母也用雅黑的拉丁字面（更宽更粗），
-      // 是"字体粗细和大小对不上"的主要来源。
-      expect(AppTheme.fontFamily, 'Segoe UI');
-      // Windows 上 CSS system-ui 的中文落点是 UI 变体（字形更紧凑），
-      // 所以 UI 变体排第一；普通 YaHei 作后备。
-      expect(AppTheme.fontFamilyFallback.first, 'Microsoft YaHei UI');
+      // ZCode 正文是 CSS font-medium(500)：Chromium 在 Windows 上把 500 解析
+      // 成 Segoe UI Semibold（拉丁半粗），中文因雅黑无 500 字面回退 Regular。
+      // Flutter 做不到（实测 w500→400、w600→中文 Bold），所以主族直接用独立
+      // 的 Semibold 族名 + 字重 400，得到同样的混合渲染。
+      expect(AppTheme.fontFamily, 'Segoe UI Semibold');
+      // 加粗档换回真正的 Segoe UI，避免在单字面的 Semibold 上合成加粗。
+      expect(AppTheme.fontFamilyStrong, 'Segoe UI');
+      // 回退链第一顺位是 Segoe UI 常规：万一系统没把 Semibold 暴露成独立族名，
+      // 拉丁降级成常规，而不是掉进雅黑的拉丁字形。
+      expect(AppTheme.fontFamilyFallback.first, 'Segoe UI');
+      expect(AppTheme.fontFamilyFallback, contains('Microsoft YaHei UI'));
       expect(AppTheme.fontFamilyFallback, contains('Microsoft YaHei'));
       // ThemeData.apply 会把 fontFamily 铺到每个 textTheme 样式上。
       expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
-      expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.fontFamily);
+      // 700 档用 strong 族（保证是真 Bold 而不是合成加粗）。
+      expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.fontFamilyStrong);
       expect(theme.textTheme.labelLarge?.fontFamily, AppTheme.fontFamily);
       // 回退族必须带上，否则汉字会落到引擎默认字体（宋体/思源）。
       expect(
@@ -88,7 +93,12 @@ void main() {
 
     test('AppBar 标题继承统一字体族（不自造 TextStyle 丢字体）', () {
       final theme = AppTheme.light();
-      expect(theme.appBarTheme.titleTextStyle?.fontFamily, AppTheme.fontFamily);
+      // 标题是 700 档，用 strong 族（真正的 Segoe UI Bold），
+      // 主族是单字面的 Segoe UI Semibold，在它上面请求 700 会合成加粗。
+      expect(
+        theme.appBarTheme.titleTextStyle?.fontFamily,
+        AppTheme.fontFamilyStrong,
+      );
       expect(theme.appBarTheme.titleTextStyle?.fontWeight, FontWeight.w700);
     });
 
