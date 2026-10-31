@@ -342,6 +342,7 @@ class TokNav {
 class TokText {
   TokText._();
 
+  static const double trackingEm = -0.01;
   static const double displayLarge = 24.0;
   static const double displayMedium = 20.0;
   static const double displaySmall = 18.0;

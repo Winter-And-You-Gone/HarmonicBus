@@ -486,6 +486,13 @@ class AppTheme {
 
   /// 字号阶梯全部来自令牌（`ui-contract/tokens.json` → `TokText`）。
   /// 字重只有 400（正文/标签/按钮）与 700（标题/卡片标题）两档。
+  ///
+  /// 字距统一收紧 `TokText.trackingEm`（-0.01em）：实拍比对我们这版中文比
+  /// ZCode 宽约 2%（同一串 14 字：我们 190px、ZCode 185px），把 14px 下的
+  /// letterSpacing 设为 -0.14 后宽度精确回到 185。凡是自建 TextStyle 都要
+  /// 用 [trackingFor] 带上这个值，否则跨控件的字距会不一致。
+  static double trackingFor(double fontSize) => fontSize * TokText.trackingEm;
+
   static TextTheme _textTheme(HbPalette c, TextTheme base) {
     TextStyle style(
       TextStyle? source,
@@ -498,6 +505,7 @@ class AppTheme {
       color: color ?? c.foreground,
       fontWeight: weight,
       height: height,
+      letterSpacing: trackingFor(size),
     );
 
     return base.copyWith(

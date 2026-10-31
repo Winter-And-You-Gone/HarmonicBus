@@ -89,6 +89,7 @@ class HbMetrics {
     fontWeight: AppTheme.weightRegular,
     color: context.palette.foreground,
     height: 1.2,
+    letterSpacing: AppTheme.trackingFor(fieldFont),
   );
 
   /// 控件内文字的光学补偿：**加在下内边距**上，居中后整体上移 1/2。
@@ -102,5 +103,6 @@ class HbMetrics {
     fontWeight: AppTheme.weightMedium,
     color: context.palette.foreground,
     height: 1.2,
+    letterSpacing: AppTheme.trackingFor(fieldLabelFont),
   );
 }

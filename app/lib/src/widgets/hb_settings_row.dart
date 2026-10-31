@@ -67,6 +67,7 @@ class HbSettingsGroup extends StatelessWidget {
             title,
             style: TextStyle(
               fontSize: TokText.headlineMedium,
+              letterSpacing: AppTheme.trackingFor(TokText.headlineMedium),
               fontWeight: AppTheme.weightStrong,
               color: c.foreground,
               height: 1.2,
@@ -79,6 +80,7 @@ class HbSettingsGroup extends StatelessWidget {
               description,
               style: TextStyle(
                 fontSize: TokText.bodyMedium,
+                letterSpacing: AppTheme.trackingFor(TokText.bodyMedium),
                 height: 24 / TokText.bodyMedium,
                 color: c.foregroundSubtle,
               ),
@@ -138,6 +140,7 @@ class HbSettingsRow extends StatelessWidget {
           title,
           style: TextStyle(
             fontSize: TokText.bodyMedium,
+            letterSpacing: AppTheme.trackingFor(TokText.bodyMedium),
             fontWeight: AppTheme.weightMedium,
             color: c.foreground,
             height: 1.2,
@@ -150,6 +153,7 @@ class HbSettingsRow extends StatelessWidget {
               description,
               style: TextStyle(
                 fontSize: TokText.bodyMedium,
+                letterSpacing: AppTheme.trackingFor(TokText.bodyMedium),
                 // ZCode: `leading-6` = 24px → 24/14 ≈ 1.714
                 height: 24 / TokText.bodyMedium,
                 color: c.foregroundSubtle,

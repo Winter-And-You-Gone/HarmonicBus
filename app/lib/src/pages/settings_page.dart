@@ -251,6 +251,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
                 s.diagnostics,
                 style: TextStyle(
                   fontSize: TokText.headlineMedium,
+                  letterSpacing: AppTheme.trackingFor(TokText.headlineMedium),
                   fontWeight: AppTheme.weightStrong,
                   color: c.foreground,
                   height: 1.2,
@@ -270,6 +271,7 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
             s.diagnosticsHint,
             style: TextStyle(
               fontSize: TokText.bodyMedium,
+              letterSpacing: AppTheme.trackingFor(TokText.bodyMedium),
               height: 24 / TokText.bodyMedium,
               color: c.foregroundSubtle,
             ),

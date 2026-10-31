@@ -710,6 +710,7 @@ class HbSelectItemTile extends StatelessWidget {
                   style: TextStyle(
                     fontSize: fontSize,
                     fontWeight: AppTheme.weightRegular,
+                    letterSpacing: AppTheme.trackingFor(fontSize),
                     // 与触发器同一个行盒（见 _openPanel 的对齐公式）：
                     // 行盒不同会让字形在盒内的基线位置不同，打开时肉眼可见跳动。
                     height: 1.2,

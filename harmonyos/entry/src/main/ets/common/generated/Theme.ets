@@ -307,6 +307,7 @@ export class NavSpec {
 
 /** TextSize: type scale. */
 export class TextSize {
+  static readonly trackingEm: number = -0.01;
   static readonly displayLarge: number = 24;
   static readonly displayMedium: number = 20;
   static readonly displaySmall: number = 18;
