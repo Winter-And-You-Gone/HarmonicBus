@@ -287,8 +287,28 @@ class _SenderPageState extends State<SenderPage> {
     if (!mounted || wanted.isEmpty) return;
     final target = wanted.last.address;
     if (_autoConnectedTo == target) return;
+    // 回环保护（2026-11-01）：如果这台设备正在给我们推流，我们再连上去给它
+    // 推流，就会形成 A↔B 互相采集对方播放声的正反馈 → 啸叫。
+    if (_peerIsSendingToUs(target)) {
+      _autoConnectedTo = target;
+      AppLogs.add(
+        'presence: skip auto-connect to $target (receiver is running; loopback guard)',
+      );
+      return;
+    }
     _autoConnectedTo = target;
     await _startSendingTo(target);
+  }
+
+  /// 回环保护：本机正在接收时不自动接管为发送端。
+  ///
+  /// 精确判断「对端 IP 是否正在向本机推流」在 Dart 侧拿不到（快照只有源名、
+  /// 没有 IP），所以用保守规则：接收端会话在跑时就不自动连接。代价是「边收
+  /// 边发」需要用户手动点一次，收益是避免 A↔B 互相采集对方播放声形成正反馈
+  /// 啸叫——系统采集采的是扬声器回环，没有回声消除。
+  bool _peerIsSendingToUs(String target) {
+    if (!_bridge.receiverRunning) return false;
+    return true;
   }
 
   /// 用邀请给的地址直接开始发送（不经过选设备）。

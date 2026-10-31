@@ -527,10 +527,14 @@ impl ReceiverCore {
     /// candidates, and the user can still rely on senders dialling in.
     pub(crate) fn senders(&self, ttl: std::time::Duration) -> Vec<hb_net::SenderBeacon> {
         let inner = self.inner.lock().unwrap();
+        // 排除本机自己的播报（2026-11-01 现场）：采集端页与接收端页在
+        // IndexedStack 里同时存活，本进程也在播报；不过滤就会出现「自己」，
+        // 多网卡（VirtualBox host-only 等）时还会重复出现两次。
+        let local = local_ip_set();
         inner
             .as_ref()
             .and_then(|r| r.bcast.as_ref())
-            .map(|b| b.senders(ttl))
+            .map(|b| drop_local_senders(b.senders(ttl), &local))
             .unwrap_or_default()
     }
 
@@ -783,4 +787,73 @@ fn open_playback(
         None => hb_audio_win::open_default_output(move |out| holder.mix(out)),
     };
     opened.map_err(anyhow::Error::from)
+}
+
+/// 本机所有 IPv4 地址的集合：用于把「自己」从设备列表里剔除。
+///
+/// 采集端页与接收端页在 IndexedStack 里同时存活，本进程也在播报；多网卡
+/// （VirtualBox host-only、Hyper-V 之类）时同一个自己还会出现两次。
+fn local_ip_set() -> std::collections::HashSet<std::net::IpAddr> {
+    hb_net::local_ipv4_interfaces()
+        .into_iter()
+        .map(|(ip, _)| ip)
+        .collect()
+}
+
+/// 过滤本机播报的纯逻辑（单测用；生产路径见 [`ReceiverCore::senders`]）。
+fn drop_local_senders(
+    senders: Vec<hb_net::SenderBeacon>,
+    local: &std::collections::HashSet<std::net::IpAddr>,
+) -> Vec<hb_net::SenderBeacon> {
+    senders
+        .into_iter()
+        .filter(|s| !local.contains(&s.ip))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn beacon(name: &str, ip: [u8; 4]) -> hb_net::SenderBeacon {
+        hb_net::SenderBeacon {
+            name: name.into(),
+            ip: std::net::IpAddr::from(ip),
+            from: std::net::SocketAddr::from((ip, 40000)),
+            stale: false,
+        }
+    }
+
+    /// 现场（2026-11-01）：设备列表里出现了本机自己，多网卡时还出现两次。
+    /// 本机播报必须被剔除，别的机器照常保留。
+    #[test]
+    fn local_beacons_are_dropped_from_the_sender_list() {
+        let local: std::collections::HashSet<_> = [
+            std::net::IpAddr::from([192, 168, 5, 14]),
+            std::net::IpAddr::from([192, 168, 56, 1]),
+        ]
+        .into_iter()
+        .collect();
+
+        let out = drop_local_senders(
+            vec![
+                beacon("Winter Desktop", [192, 168, 5, 14]), // 自己（真实网卡）
+                beacon("Winter Desktop", [192, 168, 56, 1]), // 自己（VirtualBox）
+                beacon("X200Pro", [192, 168, 5, 16]),        // 手机
+            ],
+            &local,
+        );
+
+        assert_eq!(out.len(), 1, "只应留下别的设备，实际 {out:?}");
+        assert_eq!(out[0].name, "X200Pro");
+    }
+
+    #[test]
+    fn no_local_address_means_nothing_is_dropped() {
+        let out = drop_local_senders(
+            vec![beacon("A", [10, 0, 0, 2]), beacon("B", [10, 0, 0, 3])],
+            &std::collections::HashSet::new(),
+        );
+        assert_eq!(out.len(), 2);
+    }
 }
