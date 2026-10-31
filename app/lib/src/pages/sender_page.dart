@@ -8,6 +8,7 @@ import '../bridge/api.dart';
 import '../bridge/platform_channel.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
@@ -15,6 +16,7 @@ import '../widgets/diagnostics_log_card.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
+import '../widgets/hb_settings_row.dart';
 import '../widgets/level_bar.dart';
 import '../widgets/status_badge.dart';
 
@@ -453,110 +455,79 @@ class _SenderPageState extends State<SenderPage> {
             const SizedBox(height: Dimens.md),
             // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
             // ——名字随会话握手已发出，采集设备在会话构造期固定。
-            HbCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.deviceSection,
-                    style: Theme.of(context).textTheme.titleSmall,
+            //
+            // 版式与设置页一致（ZCode SettingsRow）：标题在左、控件在右，
+            // 一项一行。设备名较长，用 wide 变体 280（ZCode 的 192 会截断）。
+            HbSettingsGroup(
+              title: s.deviceSection,
+              children: [
+                HbSettingsRow(
+                  isFirst: true,
+                  title: s.deviceName,
+                  controlWidth: TokSettings.controlWidthWide,
+                  control: HbTextField(
+                    fieldKey: deviceNameFieldKey,
+                    controller: _deviceNameCtrl,
+                    enabled: !running,
+                    hint: s.deviceNameHint,
+                    onChanged: (v) => settings.deviceName = v,
                   ),
-                  const SizedBox(height: Dimens.sm),
-                  // 两个控件同排：宽屏只占一行高度（列表尽量短），窄屏
-                  // （安卓 360dp）退回整宽，避免固定宽撑破卡片。
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final fieldWidth = constraints.maxWidth >= 664
-                          ? 320.0
-                          : constraints.maxWidth;
-                      return Wrap(
-                        spacing: Dimens.sm,
-                        runSpacing: Dimens.sm,
-                        children: [
-                          SizedBox(
-                            width: fieldWidth,
-                            child: HbTextField(
-                              fieldKey: deviceNameFieldKey,
-                              controller: _deviceNameCtrl,
-                              enabled: !running,
-                              label: s.deviceName,
-                              hint: s.deviceNameHint,
-                              onChanged: (v) => settings.deviceName = v,
-                            ),
-                          ),
-                          if (Platform.isWindows)
-                            SizedBox(
-                              width: fieldWidth,
-                              child: AudioDeviceDropdown(
-                                fieldKey: captureDeviceFieldKey,
-                                label: s.inputDevice,
-                                defaultLabel: s.defaultDevice,
-                                devices: _audioDevices,
-                                value: settings.captureDevice,
-                                // 运行中也可切换：只重开采集 worker，发送
-                                // 线程与网络会话继续跑。
-                                enabled:
-                                    _audioDevicesLoaded && !_switchingDevice,
-                                onChanged: _onCaptureDeviceChanged,
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                  if (!Platform.isWindows)
-                    Padding(
-                      padding: const EdgeInsets.only(top: Dimens.xs),
-                      child: Text(
-                        s.deviceUnsupported,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: c.textTertiary),
-                      ),
+                ),
+                if (Platform.isWindows)
+                  HbSettingsRow(
+                    title: s.inputDevice,
+                    controlWidth: TokSettings.controlWidthWide,
+                    control: AudioDeviceDropdown(
+                      fieldKey: captureDeviceFieldKey,
+                      defaultLabel: s.defaultDevice,
+                      devices: _audioDevices,
+                      value: settings.captureDevice,
+                      // 运行中也可切换：只重开采集 worker，发送
+                      // 线程与网络会话继续跑。
+                      enabled: _audioDevicesLoaded && !_switchingDevice,
+                      onChanged: _onCaptureDeviceChanged,
                     ),
-                ],
-              ),
+                  )
+                else
+                  HbSettingsRow(
+                    title: s.inputDevice,
+                    description: s.deviceUnsupported,
+                    controlWidth: TokSettings.controlWidthWide,
+                  ),
+              ],
             ),
             const SizedBox(height: Dimens.md),
             // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
-            // 会话不会因改名迁移到别的群组）。
-            HbCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(s.group, style: Theme.of(context).textTheme.titleSmall),
-                  const SizedBox(height: 2),
-                  Text(
-                    s.groupHint,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: c.textTertiary),
+            // 会话不会因改名迁移到别的群组）。版式同「本机」。
+            HbSettingsGroup(
+              title: s.group,
+              children: [
+                HbSettingsRow(
+                  isFirst: true,
+                  title: s.groupNameLabel,
+                  description: s.groupHint,
+                  controlWidth: TokSettings.controlWidthWide,
+                  control: HbTextField(
+                    fieldKey: groupNameFieldKey,
+                    controller: _groupCtrl,
+                    enabled: !running,
+                    hint: s.groupNameHint,
+                    onChanged: (v) => settings.groupName = v,
                   ),
-                  const SizedBox(height: Dimens.sm),
-                  SizedBox(
-                    width: 320,
-                    child: HbTextField(
-                      fieldKey: groupNameFieldKey,
-                      controller: _groupCtrl,
-                      enabled: !running,
-                      label: s.groupNameLabel,
-                      hint: s.groupNameHint,
-                      onChanged: (v) => settings.groupName = v,
-                    ),
+                ),
+                HbSettingsRow(
+                  title: s.groupPassword,
+                  controlWidth: TokSettings.controlWidthWide,
+                  control: HbTextField(
+                    fieldKey: groupPasswordFieldKey,
+                    controller: _passwordCtrl,
+                    enabled: !running,
+                    obscureText: true,
+                    hint: s.groupPasswordHint,
+                    onChanged: settings.setGroupPassword,
                   ),
-                  const SizedBox(height: Dimens.sm),
-                  SizedBox(
-                    width: 320,
-                    child: HbTextField(
-                      fieldKey: groupPasswordFieldKey,
-                      controller: _passwordCtrl,
-                      enabled: !running,
-                      obscureText: true,
-                      label: s.groupPassword,
-                      hint: s.groupPasswordHint,
-                      onChanged: settings.setGroupPassword,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
             const SizedBox(height: Dimens.md),
             HbCard(

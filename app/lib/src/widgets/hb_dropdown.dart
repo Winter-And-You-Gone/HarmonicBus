@@ -66,7 +66,7 @@ class AudioDeviceDropdown extends StatelessWidget {
   const AudioDeviceDropdown({
     super.key,
     this.fieldKey,
-    required this.label,
+    this.label = '',
     required this.defaultLabel,
     required this.devices,
     required this.value,

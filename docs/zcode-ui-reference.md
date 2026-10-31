@@ -347,3 +347,19 @@ ZCode 设置页的设置项一律用 `Select`，不用分段控件。改过来�
 `filledButtonTheme`、`segmentedButtonTheme`；另外 `valueIndicatorTextStyle`、
 `tooltipTheme.textStyle`、`snackBarTheme.contentTextStyle` 原来只写了
 `fontFamily` 没写回退，也一并改掉。已加回归测试守住。
+### 9.4 运行页也统一（v1.7.3）
+
+行式布局不能只落在设置页——采集端的「本机」「群组」原来是「卡片标题 + 标签在上、
+控件在下、多个控件 320 宽并排」，和设置页两套观感。已改成同一套：
+
+* `HbSettingsGroup(title: …)` 新增卡片标题参数（ZCode 卡片顶部的分组标题，
+  下边框分隔）；
+* 采集端「本机」= 设备名 / 采集设备 两行；「群组」= 群组名称 / 群组口令 两行；
+* 这两处控件列用 `controlWidthWide`（280）而不是 192——设备友好名
+  （「扬声器 (FxSound Audio Enhancer)」）在 192 下会被截断，280 是 ZCode 的
+  wide 变体，仍在同一套规格内；
+* `AudioDeviceDropdown.label` 改为可选（行式布局里标签由行标题承担）。
+
+**副作用**：行式布局比原来的横排高约 40px，1120×780 下「开始发送」按钮被推到
+视口外。页面本来就是可滚动的，真实用户会滚动；测试里的 `tester.tap` 不会自动
+滚动，所以相关用例补了 `ensureVisible`。这是测试写法问题，不是布局缺陷。

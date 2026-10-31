@@ -9,13 +9,17 @@ import '../theme/palette.dart';
 /// 版式照 ZCode `SettingsGroupCard` + `SettingsRow`：
 /// 卡片 `rounded-xl border bg-card py-0`，每行 `px-4 py-3`。
 class HbSettingsGroup extends StatelessWidget {
-  const HbSettingsGroup({super.key, required this.children});
+  const HbSettingsGroup({super.key, this.title, required this.children});
+
+  /// 卡片标题（ZCode 里是卡片顶部的分组标题）。为空则不画标题行。
+  final String? title;
 
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     final c = context.palette;
+    final title = this.title;
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -26,7 +30,28 @@ class HbSettingsGroup extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
-        children: children,
+        children: [
+          if (title != null && title.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: TokSettings.rowPadX,
+                vertical: TokSettings.rowPadY,
+              ),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: c.border, width: 1)),
+              ),
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: TokText.bodyMedium,
+                  fontWeight: AppTheme.weightStrong,
+                  color: c.foreground,
+                  height: 1.2,
+                ),
+              ),
+            ),
+          ...children,
+        ],
       ),
     );
   }

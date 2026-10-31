@@ -84,6 +84,8 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byKey(manualHostFieldKey), 'bad host');
     await tester.pump();
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pumpAndSettle();
 

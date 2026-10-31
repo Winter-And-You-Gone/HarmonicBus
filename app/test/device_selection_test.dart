@@ -346,6 +346,8 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pump();
 
@@ -432,6 +434,8 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pump();
 

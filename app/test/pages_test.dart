@@ -117,6 +117,8 @@ void main() {
     await tester.pump();
     expect(find.byKey(manualHostFieldKey), findsNothing); // 手动输入框不显示
 
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pump(); // connecting
     expect(find.text('连接中'), findsOneWidget);
@@ -148,6 +150,8 @@ void main() {
     expect(find.byKey(manualHostFieldKey), findsOneWidget);
     await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pump(); // connecting
     expect(find.text('连接中'), findsOneWidget);
@@ -205,6 +209,8 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pump();
     expect(find.text('连接中'), findsOneWidget);
@@ -361,6 +367,8 @@ void main() {
     await tester.pump();
     await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
+    await tester.ensureVisible(find.text('开始发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('开始发送'));
     await tester.pump();
 
