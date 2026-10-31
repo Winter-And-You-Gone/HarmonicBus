@@ -97,10 +97,36 @@ class _SenderPageState extends State<SenderPage> {
     final s = _settings.strings;
     final previous = _settings.captureDevice;
     _settings.setCaptureDevice(device);
-    if (!_senderRunning) return; // 未运行：下次启动生效即可
+    // 未运行：只落盘，下次开始发送才生效。**必须给出明确反馈**——否则用户
+    // 选完既听不出变化、界面也只是标签换了个字，会以为"点了没生效"。
+    if (!_senderRunning) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              s.deviceSwitchSaved.replaceFirst('{role}', s.roleCapture),
+            ),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
     setState(() => _switchingDevice = true);
     try {
       await bridge.switchCaptureDevice(device);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(s.deviceSwitchDone),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
     } on Object catch (error) {
       if (!mounted) return;
       _settings.setCaptureDevice(previous);

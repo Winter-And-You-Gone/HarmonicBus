@@ -474,6 +474,35 @@ void main() {
       isTrue,
     );
   });
+
+  testWidgets('采集端：未运行时切换采集设备——落盘 + 明确提示「下次生效」', (tester) async {
+    // 用户反馈“选了没生效”：未运行时只落盘，界面上只有标签换字、听起来也没变化，
+    // 很容易以为点了没反应。这里守住两件事：值确实存下来了，并且给出可见反馈。
+    final bridge = _DeviceBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+    useDesktopSurface(tester);
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.tap(find.byKey(navCaptureKey));
+    await tester.pumpAndSettle();
+
+    if (!Platform.isWindows) return;
+
+    expect(settings.captureDevice, isNull, reason: '初始为系统默认设备');
+    await tester.tap(find.byKey(captureDeviceFieldKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('耳机 (USB)').last);
+    await tester.pumpAndSettle();
+
+    expect(settings.captureDevice, '耳机 (USB)');
+    expect(
+      find.textContaining('下次开始'),
+      findsOneWidget,
+      reason: '未运行时必须明确告知「下次开始才生效」',
+    );
+  });
 }
 
 /// 固定设备列表 + 记录启动参数的桥（模拟 WASAPI 端点枚举）。

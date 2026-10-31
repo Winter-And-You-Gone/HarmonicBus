@@ -73,6 +73,9 @@ class Strings {
     required this.generalGroup,
     required this.generalGroupDesc,
     required this.deviceGroupDesc,
+    required this.deviceSwitchSaved,
+    required this.deviceSwitchDone,
+    required this.deviceSwitchFailed,
     required this.language,
     required this.languageDesc,
     required this.languageZh,
@@ -257,6 +260,13 @@ class Strings {
   final String generalGroup;
   final String generalGroupDesc;
   final String deviceGroupDesc;
+
+  /// 切换采集/播放设备的即时反馈。未运行时只落盘，必须明确告诉用户
+  /// 「下次开始才生效」——否则看起来就像点了没反应。
+  final String deviceSwitchSaved;
+  final String deviceSwitchDone;
+  final String deviceSwitchFailed;
+
   final String language;
   final String languageDesc;
   final String languageZh;
@@ -416,6 +426,9 @@ class Strings {
     generalGroup: '通用',
     generalGroupDesc: '设备名、启动行为与日志。',
     deviceGroupDesc: '这台设备在网络里对其他设备显示的名字。',
+    deviceSwitchSaved: '已保存，下次开始{role}时生效',
+    deviceSwitchDone: '已切换设备',
+    deviceSwitchFailed: '切换失败，已恢复原来的设备',
     language: '界面语言',
     languageDesc: '选择应用界面显示的语言。',
     languageZh: '中文',
@@ -431,7 +444,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.7.7',
+    versionFooter: 'HarmonicBus v1.7.8',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -547,6 +560,9 @@ class Strings {
     generalGroup: 'General',
     generalGroupDesc: 'Device name, startup behaviour and logs.',
     deviceGroupDesc: 'The name this device shows to others on the network.',
+    deviceSwitchSaved: 'Saved; applies the next time you start {role}',
+    deviceSwitchDone: 'Device switched',
+    deviceSwitchFailed: 'Switch failed — reverted to the previous device',
     language: 'Language',
     languageDesc: 'Choose the language used by the app UI.',
     languageZh: '中文',
@@ -562,7 +578,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.7.7',
+    versionFooter: 'HarmonicBus v1.7.8',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

@@ -146,10 +146,35 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     final s = _settings.strings;
     final previous = _settings.outputDevice;
     _settings.setOutputDevice(device);
-    if (!_widgetRuns) return; // 未运行：下次启动生效即可
+    // 未运行：只落盘。必须给明确反馈，否则看起来像"点了没生效"。
+    if (!_widgetRuns) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              s.deviceSwitchSaved.replaceFirst('{role}', s.roleReceive),
+            ),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
     setState(() => _switchingDevice = true);
     try {
       await bridge.switchOutputDevice(device);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(s.deviceSwitchDone),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
     } on Object catch (error) {
       if (!mounted) return;
       _settings.setOutputDevice(previous);
