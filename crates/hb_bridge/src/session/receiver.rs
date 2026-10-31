@@ -31,8 +31,8 @@ use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
 use hb_net::{
-    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, ServerConfig,
-    ServerEvent, StreamFilter,
+    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, ReceiverInviter,
+    ServerConfig, ServerEvent, StreamFilter,
 };
 
 #[cfg(target_os = "android")]
@@ -130,8 +130,10 @@ struct Running {
     udp_thread: JoinHandle<()>,
     owner_thread: JoinHandle<()>,
     pull_thread: Option<JoinHandle<()>>,
-    /// Dropping stops the UDP-broadcast discovery responder (§0.1).
-    _bcast: Option<BroadcastResponder>,
+    /// Dropping stops the UDP-broadcast discovery responder (§0.1) and the
+    /// inviter that asks the selected senders to connect.
+    bcast: Option<BroadcastResponder>,
+    _inviter: Option<ReceiverInviter>,
 }
 
 /// Receiver session (non-RT side). All methods are `&self` and thread-safe:
@@ -151,6 +153,9 @@ pub(crate) struct ReceiverCore {
     /// here on drop) and opens the new one from the same slot — the engine,
     /// its jitter buffers and the network session are never rebuilt.
     rt_slot: Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>,
+    /// Sender beacon source addresses the inviter keeps pulling. Written by
+    /// [`ReceiverCore::set_invite_targets`] whenever the selection changes.
+    invite_targets: Arc<Mutex<Vec<SocketAddr>>>,
     /// Serializes output-device switches against `stop` (both own the
     /// playback worker). Never taken while holding `inner` (order:
     /// switch_lock → inner).
@@ -198,6 +203,23 @@ impl ReceiverCore {
                 Ok(r) => Some(r),
                 Err(e) => {
                     eprintln!("hb_bridge rx: broadcast discovery unavailable ({e})");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // 邀请发射器（2026-11-01，接收端设备列表）：把「被勾选的设备」从
+        // 名单变成"请你连我"。目标地址由 `set_invite_targets` 在每次勾选变化
+        // 时写入——邀请必须发到发送端播报的源端口，不是 46002。
+        let invite_targets: Arc<Mutex<Vec<SocketAddr>>> = Arc::new(Mutex::new(Vec::new()));
+        let core_targets = Arc::clone(&invite_targets);
+        let inviter = if opts.advertise {
+            match ReceiverInviter::start(ctrl_addr.port(), group, Arc::clone(&invite_targets)) {
+                Ok(i) => Some(i),
+                Err(e) => {
+                    eprintln!("hb_bridge rx: invite broadcaster unavailable ({e})");
                     None
                 }
             }
@@ -416,9 +438,11 @@ impl ReceiverCore {
                 udp_thread,
                 owner_thread,
                 pull_thread,
-                _bcast: bcast,
+                bcast,
+                _inviter: inviter,
             })),
             rt_slot,
+            invite_targets: core_targets,
             switch_lock: Mutex::new(()),
         })
     }
@@ -495,6 +519,35 @@ impl ReceiverCore {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn ctrl_addr(&self) -> SocketAddr {
         self.ctrl_addr
+    }
+
+    /// Devices that are currently beaconing on this segment (接收端设备列表).
+    ///
+    /// Empty when the responder failed to bind — the UI then simply shows no
+    /// candidates, and the user can still rely on senders dialling in.
+    pub(crate) fn senders(&self, ttl: std::time::Duration) -> Vec<hb_net::SenderBeacon> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .as_ref()
+            .and_then(|r| r.bcast.as_ref())
+            .map(|b| b.senders(ttl))
+            .unwrap_or_default()
+    }
+
+    /// Replace the per-device admission policy (全部接收 / 仅勾选).
+    pub(crate) fn set_admission(&self, policy: hb_net::AdmissionPolicy) {
+        if let Some(r) = self.inner.lock().unwrap().as_ref() {
+            r.server.set_admission(policy);
+        }
+    }
+
+    /// Addresses the inviter should keep asking to connect.
+    ///
+    /// The caller derives them from the current selection (name → beacon source
+    /// address). Passing an empty list stops inviting, which is what
+    /// 全部接收 relies on: senders dial in on their own, nobody is pulled.
+    pub(crate) fn set_invite_targets(&self, addrs: Vec<SocketAddr>) {
+        *self.invite_targets.lock().unwrap() = addrs;
     }
 
     /// Snapshot state handle for FRB stream pushers.

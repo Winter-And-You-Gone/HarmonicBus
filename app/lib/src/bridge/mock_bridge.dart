@@ -158,6 +158,40 @@ class MockBridge implements HarmonicBusBridge {
     _emitReceiver();
   }
 
+  /// 测试用：接收端设备列表的假数据（页面与勾选用例直接注入）。
+  final List<DiscoveredSender> mockSenders = [];
+
+  /// 测试用：最近一次 `setReceiverSelection` 的参数，断言用。
+  ({bool acceptAll, List<String> names, List<String> invite})? lastSelection;
+
+  @override
+  Future<List<DiscoveredSender>> receiverSenders() async =>
+      List.of(mockSenders);
+
+  @override
+  Future<void> setReceiverSelection({
+    required bool acceptAll,
+    required List<String> names,
+    required List<String> invite,
+  }) async {
+    lastSelection = (acceptAll: acceptAll, names: names, invite: invite);
+  }
+
+  /// 测试用：注入"接收端邀请本机连接"的列表。
+  final List<WantedReceiver> mockWanted = [];
+
+  @override
+  Future<void> startPresence({
+    required String deviceName,
+    required String group,
+  }) async {}
+
+  @override
+  Future<List<WantedReceiver>> presenceWanted() async => List.of(mockWanted);
+
+  @override
+  Future<void> stopPresence() async {}
+
   @override
   void setJitterTargetNow(double jitterMs) {
     if (!jitterMs.isFinite) return;

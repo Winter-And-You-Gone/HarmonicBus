@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
 import '../l10n/strings.dart';
+import '../settings/sender_selection_store.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
 import '../theme/generated/tokens.g.dart';
@@ -63,6 +64,16 @@ class ReceiverPage extends StatelessWidget {
         return CustomScrollView(
           slivers: [
             SliverToBoxAdapter(child: _BluetoothWarning(running: rs.running)),
+            // 设备列表（2026-11-01）：接收端常开，先把"谁可以发给我"摆出来。
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                Dimens.lg,
+                Dimens.lg,
+                Dimens.lg,
+                0,
+              ),
+              sliver: SliverToBoxAdapter(child: const _DeviceListCard()),
+            ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(
                 Dimens.lg,
@@ -780,6 +791,223 @@ class _SourceCard extends StatelessWidget {
     return StatusBadge(
       label: '${s.buffer} ${fmtMs(source.bufferedMs)}',
       tone: tone,
+    );
+  }
+}
+
+/// 接收端设备列表（2026-11-01）。
+///
+/// 接收端常开：进入页面即开始监听，这里展示"谁可以发给我"，每台设备可单独
+/// 勾选，另有一个「全部接收」开关放行所有已知与之后新出现的设备。
+///
+/// 勾选状态按**设备名**持久化，改名即失效（用户裁定）。勾选=允许它接入；
+/// 勾上的同时会对它发邀请（接收端主动叫它连过来），否则设备自己不知道要连。
+class _DeviceListCard extends StatefulWidget {
+  const _DeviceListCard();
+
+  @override
+  State<_DeviceListCard> createState() => _DeviceListCardState();
+}
+
+class _DeviceListCardState extends State<_DeviceListCard> {
+  static const _store = SenderSelectionStore();
+
+  List<DiscoveredSender> _senders = const [];
+  bool _acceptAll = true;
+  Set<String> _selected = {};
+  Set<String> _invite = {};
+  Timer? _poll;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadPrefs());
+    // 2 秒一轮：和发送端播报周期一致，不会更快也不会更慢。
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadPrefs() async {
+    final saved = await _store.load();
+    if (!mounted) return;
+    setState(() {
+      _acceptAll = saved.acceptAll;
+      _selected = saved.selected.toSet();
+      _invite = saved.invite.toSet();
+      _loaded = true;
+    });
+    await _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final bridge = context.read<HarmonicBusBridge>();
+    List<DiscoveredSender> senders;
+    try {
+      senders = await bridge.receiverSenders();
+    } on Object {
+      senders = const [];
+    }
+    if (!mounted) return;
+    setState(() => _senders = senders);
+    await _apply(bridge);
+  }
+
+  /// 把当前勾选推给 Rust：准入策略 + 邀请目标。
+  Future<void> _apply(HarmonicBusBridge bridge) async {
+    // 只有当前真的在播报的设备才能被邀请（离线设备先勾着，等它回来）。
+    final live = _senders.where((s) => !s.stale).map((s) => s.name).toSet();
+    final invite = _invite.where(live.contains).toList();
+    try {
+      await bridge.setReceiverSelection(
+        acceptAll: _acceptAll,
+        names: _selected.toList(),
+        invite: invite,
+      );
+    } on Object {
+      // 会话还没起来时调用会被忽略，下一轮再推。
+    }
+  }
+
+  Future<void> _toggleAcceptAll(bool value) async {
+    setState(() => _acceptAll = value);
+    await _store.saveAcceptAll(value);
+    if (!mounted) return;
+    await _apply(context.read<HarmonicBusBridge>());
+  }
+
+  Future<void> _toggleDevice(String name, bool on) async {
+    setState(() {
+      if (on) {
+        _selected.add(name);
+        _invite.add(name);
+      } else {
+        _selected.remove(name);
+        _invite.remove(name);
+      }
+    });
+    await _store.saveSelected(_selected);
+    await _store.saveInvite(_invite);
+    if (!mounted) return;
+    await _apply(context.read<HarmonicBusBridge>());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.palette;
+    final s = context.watch<SettingsController>().strings;
+    return HbCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  s.receiverDevicesTitle,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              // 全部接收：一键放行所有已知与之后新出现的设备。
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.receiverAcceptAll,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(width: Dimens.sm),
+                  Switch(
+                    key: const Key('receiver.acceptAll'),
+                    value: _acceptAll,
+                    onChanged: _loaded ? _toggleAcceptAll : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: Dimens.xs),
+          if (_senders.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Dimens.sm),
+              child: Text(
+                s.receiverNoSenders,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: c.textTertiary),
+              ),
+            )
+          else
+            for (final sender in _senders)
+              _SenderRow(
+                sender: sender,
+                // 全部接收时勾选框统一显示为开（实际准入由 acceptAll 决定）。
+                checked: _acceptAll || _selected.contains(sender.name),
+                enabled: !_acceptAll && _loaded,
+                onChanged: (v) => _toggleDevice(sender.name, v),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SenderRow extends StatelessWidget {
+  const _SenderRow({
+    required this.sender,
+    required this.checked,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final DiscoveredSender sender;
+  final bool checked;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.palette;
+    final s = context.watch<SettingsController>().strings;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Checkbox(
+            key: Key('receiver.sender.${sender.name}'),
+            value: checked,
+            onChanged: enabled ? (v) => onChanged(v ?? false) : null,
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  sender.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: sender.stale ? c.textTertiary : c.foreground,
+                  ),
+                ),
+                Text(
+                  sender.stale
+                      ? '${sender.host} · ${s.deviceMaybeOffline}'
+                      : sender.host,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall
+                      ?.copyWith(fontSize: 11, color: c.textTertiary),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -167,6 +167,41 @@ class SenderSnapshot {
 /// [instance] 是 mDNS 实例名，接收端在线期间稳定，UI 用它作为选中标识；
 /// [name] 是 TXT 记录里的展示名（缺失时回退 instance）；[address] 已带控制
 /// 端口，可直接交给 [HarmonicBusBridge.startSender]。
+/// 接收端设备列表里的一台**可发送**设备（2026-11-01）。
+///
+/// 身份就是设备名：勾选状态按名字持久化，所以设备改名后旧勾选自然失效。
+class DiscoveredSender {
+  const DiscoveredSender({
+    required this.name,
+    required this.host,
+    this.stale = false,
+  });
+
+  /// 设备名（也是白名单的键）。
+  final String name;
+
+  /// 播报来源 IP。
+  final String host;
+
+  /// 很久没播报：可能已离线，界面灰显但仍在列表里。
+  final bool stale;
+}
+
+/// 邀请本机连接的接收端（接收端在设备列表里点了这台设备）。
+class WantedReceiver {
+  const WantedReceiver({
+    required this.host,
+    required this.port,
+    required this.address,
+  });
+
+  final String host;
+  final int port;
+
+  /// `host:port`，可直接交给 `startSender`。
+  final String address;
+}
+
 class DiscoveredHost {
   const DiscoveredHost({
     required this.instance,
@@ -224,6 +259,36 @@ abstract class HarmonicBusBridge {
   });
 
   Future<void> stopReceiver();
+
+  /// 当前在网段上播报「可以发送音频」的设备（接收端设备列表）。
+  ///
+  /// 只有接收端会话在跑时才有数据；[stale] 为真的设备仍在列表里（灰显），
+  /// 只是很久没播报了。
+  Future<List<DiscoveredSender>> receiverSenders();
+
+  /// 设置接收端的设备准入（2026-11-01）。
+  ///
+  /// [acceptAll] 为真 = 全部接收（所有已知与之后新出现的设备都放行）；
+  /// 否则只放行 [names] 里的设备。[invite] 里列出的设备会被主动邀请连上来
+  /// （单台勾选要立即生效时用；全部接收时传空，等设备自己连）。
+  Future<void> setReceiverSelection({
+    required bool acceptAll,
+    required List<String> names,
+    required List<String> invite,
+  });
+
+  /// 开始发送端的存在播报（进入采集端页面即调用）。失败只是不能被发现，
+  /// 仍可手填地址发送，所以调用方按警告处理。
+  Future<void> startPresence({
+    required String deviceName,
+    required String group,
+  });
+
+  /// 最近邀请本机连接的接收端（接收端点了这台设备）。
+  Future<List<WantedReceiver>> presenceWanted();
+
+  /// 停止存在播报。
+  Future<void> stopPresence();
 
   /// 一次性覆盖抖动目标水位（毫秒），在下一次 `startReceiver` 生效。
   /// 引擎在会话构造期固定水位，运行中的会话不会被热改。

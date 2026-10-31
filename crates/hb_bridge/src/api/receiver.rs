@@ -17,6 +17,35 @@ use crate::session;
 /// the next [`ReceiverSession::start`]; see [`set_jitter_target_now`].
 static JITTER_TARGET_OVERRIDE: AtomicU32 = AtomicU32::new(0);
 
+/// How long a beaconed sender stays listed without a fresh beacon.
+///
+/// Five beacon intervals: a device that misses two or three broadcasts stays
+/// put. `stale` is reported at a third of this, so the row greys out well
+/// before it disappears.
+const SENDER_TTL: Duration = Duration::from_secs(10);
+
+/// One device that could send audio to this receiver (接收端设备列表的一行).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoveredSender {
+    /// Device display name — also the identity the whitelist keys on, so a
+    /// rename deliberately invalidates an old selection.
+    pub name: String,
+    /// Source IP of the beacon.
+    pub host: String,
+    /// No beacon for a while: probably gone, show it greyed out.
+    pub stale: bool,
+}
+
+impl From<hb_net::SenderBeacon> for DiscoveredSender {
+    fn from(s: hb_net::SenderBeacon) -> Self {
+        Self {
+            name: s.name,
+            host: s.ip.to_string(),
+            stale: s.stale,
+        }
+    }
+}
+
 /// Engine watermark limits (hb_core clamps to the same range).
 const JITTER_MIN_MS: f32 = 2.0;
 const JITTER_MAX_MS: f32 = 250.0;
@@ -136,6 +165,50 @@ impl ReceiverSession {
     /// Mute/unmute one source (unknown ids are ignored).
     pub fn set_source_mute(&self, stream_id: u32, muted: bool) -> Result<()> {
         self.0.blocking_read().set_source_mute(stream_id, muted);
+        Ok(())
+    }
+
+    /// Devices currently beaconing on this segment (接收端设备列表).
+    ///
+    /// `stale` marks a device that stopped beaconing a while ago: still listed
+    /// (so the row does not jump) but shown greyed out.
+    pub fn senders(&self) -> Result<Vec<DiscoveredSender>> {
+        Ok(self
+            .0
+            .blocking_read()
+            .senders(SENDER_TTL)
+            .into_iter()
+            .map(DiscoveredSender::from)
+            .collect())
+    }
+
+    /// Which devices may join: `None` = 全部接收, `Some(names)` = only these.
+    ///
+    /// `invite` lists the device names the receiver should actively ask to
+    /// connect (单台勾选). Names not currently beaconing are ignored; passing
+    /// an empty list (or 全部接收) relies on senders dialling in on their own.
+    pub fn set_selection(
+        &self,
+        accept_all: bool,
+        names: Vec<String>,
+        invite: Vec<String>,
+    ) -> Result<()> {
+        let core = self.0.blocking_read();
+        let policy = if accept_all {
+            hb_net::AdmissionPolicy::All
+        } else {
+            hb_net::AdmissionPolicy::Selected(names.into_iter().collect())
+        };
+        core.set_admission(policy);
+        // 邀请目标 = 被勾选设备的播报源地址；不是 46002，而是它自己的端口。
+        let wanted: std::collections::HashSet<String> = invite.into_iter().collect();
+        let targets: Vec<std::net::SocketAddr> = core
+            .senders(SENDER_TTL)
+            .into_iter()
+            .filter(|s| wanted.contains(&s.name))
+            .map(|s| s.from)
+            .collect();
+        core.set_invite_targets(targets);
         Ok(())
     }
 

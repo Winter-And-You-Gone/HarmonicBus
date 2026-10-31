@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
 // These functions are ignored because they are not marked as `pub`: `clear_jitter_override`, `jitter_override`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `fmt`, `from`
 
 /// Set the jitter-buffer target used by the **next** receiver start.
 ///
@@ -24,12 +24,66 @@ import 'types.dart';
 void setJitterTargetNow({required double jitterMs}) =>
     RustLib.instance.api.crateApiReceiverSetJitterTargetNow(jitterMs: jitterMs);
 
-/// 接收端会话：绑定 TCP 控制 + UDP 音频（mDNS 广播），混音播放走本机默认
+/// One device that could send audio to this receiver (接收端设备列表的一行).
+class DiscoveredSender {
+  /// Device display name — also the identity the whitelist keys on, so a
+  /// rename deliberately invalidates an old selection.
+  final String name;
+
+  /// Source IP of the beacon.
+  final String host;
+
+  /// No beacon for a while: probably gone, show it greyed out.
+  final bool stale;
+
+  const DiscoveredSender({
+    required this.name,
+    required this.host,
+    required this.stale,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ host.hashCode ^ stale.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiscoveredSender &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          host == other.host &&
+          stale == other.stale;
+}
+
+/// 接收端会话：绑定 TCP 控制 + UDP 音频（UDP 广播应答发现），混音播放走本机默认
 /// 输出设备（音频数据不过桥）。
 class ReceiverSession {
   final ArcReceiverCore field0;
 
   const ReceiverSession({required this.field0});
+
+  /// Devices currently beaconing on this segment (接收端设备列表).
+  ///
+  /// `stale` marks a device that stopped beaconing a while ago: still listed
+  /// (so the row does not jump) but shown greyed out.
+  Future<List<DiscoveredSender>> senders() =>
+      RustLib.instance.api.crateApiReceiverReceiverSessionSenders(that: this);
+
+  /// Which devices may join: `None` = 全部接收, `Some(names)` = only these.
+  ///
+  /// `invite` lists the device names the receiver should actively ask to
+  /// connect (单台勾选). Names not currently beaconing are ignored; passing
+  /// an empty list (or 全部接收) relies on senders dialling in on their own.
+  Future<void> setSelection({
+    required bool acceptAll,
+    required List<String> names,
+    required List<String> invite,
+  }) => RustLib.instance.api.crateApiReceiverReceiverSessionSetSelection(
+    that: this,
+    acceptAll: acceptAll,
+    names: names,
+    invite: invite,
+  );
 
   /// Set one source's gain in dB (applied by the engine; unknown ids are
   /// ignored, matching the engine contract).
@@ -54,7 +108,7 @@ class ReceiverSession {
   Stream<ReceiverSnapshot> snapshotStream() => RustLib.instance.api
       .crateApiReceiverReceiverSessionSnapshotStream(that: this);
 
-  /// Start a receiver: bind control 46000 + audio 46001, advertise mDNS,
+  /// Start a receiver: bind control 46000 + audio 46001, answer discovery probes,
   /// open the default output device. Fails synchronously on bind/device
   /// errors.
   ///

@@ -165,7 +165,7 @@ pub fn encode_discover(gid: Option<[u8; GID_LEN]>) -> Vec<u8> {
 /// Encode an ANNOUNCE reply (name truncated/DNS-safe by the caller if needed).
 /// `None` = legacy v1 layout; `Some(gid)` = v2 layout with the group id.
 pub fn encode_announce(name: &str, ctrl_port: u16, gid: Option<[u8; GID_LEN]>) -> Vec<u8> {
-    let name = &name.as_bytes()[..name.len().min(MAX_NAME_LEN)];
+    let name = truncate_name(name);
     let mut buf = Vec::with_capacity(MAX_PACKET);
     buf.extend_from_slice(MAGIC);
     buf.push(KIND_ANNOUNCE);
@@ -190,7 +190,7 @@ pub fn encode_announce(name: &str, ctrl_port: u16, gid: Option<[u8; GID_LEN]>) -
 /// No port field: the receiver already knows its own control port, and the
 /// sender's UDP source address is what the receiver records.
 pub fn encode_sender_beacon(name: &str, gid: Option<[u8; GID_LEN]>) -> Vec<u8> {
-    let name = &name.as_bytes()[..name.len().min(MAX_NAME_LEN)];
+    let name = truncate_name(name);
     let mut buf = Vec::with_capacity(6 + GID_LEN + 1 + MAX_NAME_LEN);
     buf.extend_from_slice(MAGIC);
     buf.push(KIND_SENDER_BEACON);
@@ -902,6 +902,23 @@ pub fn local_ipv4_interfaces() -> Vec<(IpAddr, String)> {
         .collect()
 }
 
+/// Clamp a display name to [`MAX_NAME_LEN`] bytes **without splitting a UTF-8
+/// character**.
+///
+/// Slicing by raw bytes cuts a multi-byte Chinese character in half; the
+/// receiver's `from_utf8` then rejects the whole datagram and drops it
+/// silently, so that device never shows up — found in review 2026-11-01.
+fn truncate_name(name: &str) -> &[u8] {
+    if name.len() <= MAX_NAME_LEN {
+        return name.as_bytes();
+    }
+    let mut end = MAX_NAME_LEN;
+    while end > 0 && !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name.as_bytes()[..end]
+}
+
 fn probe_targets(target: SocketAddr) -> Vec<SocketAddr> {
     let mut out = vec![target];
     for (ip, _) in local_ipv4_interfaces() {
@@ -1232,6 +1249,48 @@ mod tests {
         // 截断：不能 panic。
         assert_eq!(decode(&v2[..v2.len() - 1]), None);
         assert_eq!(decode(&v1[..5]), None);
+    }
+
+    /// 回归（代码审查 2026-11-01 发现）：超长**中文**设备名曾按字节截断，
+    /// 切在多字节字符中间 → 接收端 `from_utf8` 失败后整包丢弃，那台设备永远
+    /// 不出现在列表里且无日志。截断必须落在字符边界上。
+    #[test]
+    fn long_chinese_name_is_truncated_on_a_char_boundary() {
+        // 1 个 ASCII + 30 个汉字 = 1 + 90 字节。偏移 63 对应汉字内的
+        // (63-1)=62，62 不是 3 的倍数 → 正好切在汉字中间，这正是旧实现
+        // 产生非法 UTF-8 的情形。
+        let name = format!("X{}", "客".repeat(30));
+        assert!(name.len() > MAX_NAME_LEN);
+        assert!(
+            !name.is_char_boundary(MAX_NAME_LEN),
+            "测试前提：截断点落在字符中间"
+        );
+
+        for packet in [
+            encode_sender_beacon(&name, None),
+            encode_announce(&name, 46000, None),
+        ] {
+            match decode(&packet) {
+                Some(DiscoveryPacket::SenderBeacon { name: got, .. }) => {
+                    assert!(!got.is_empty(), "截断后不能为空");
+                    assert!(got.len() <= MAX_NAME_LEN);
+                    // 能解码成合法 UTF-8 就说明没有切在字符中间。
+                    assert!(name.starts_with(&got), "必须是原名的前缀");
+                }
+                Some(DiscoveryPacket::Announce { name: got, .. }) => {
+                    assert!(!got.is_empty());
+                    assert!(got.len() <= MAX_NAME_LEN);
+                    assert!(name.starts_with(&got));
+                }
+                other => panic!("超长中文名必须仍可解码，实际 {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn short_name_is_not_truncated() {
+        assert_eq!(truncate_name("X200Pro"), b"X200Pro");
+        assert_eq!(truncate_name("客厅"), "客厅".as_bytes());
     }
 
     /// 群组隔离契约：默认群组与命名群组互不回答、互不采信。

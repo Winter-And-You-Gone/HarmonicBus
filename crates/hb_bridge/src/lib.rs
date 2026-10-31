@@ -39,4 +39,7 @@ pub mod ohos_api;
 
 // The codegen emits `use crate::*;` in frb_generated.rs and resolves the
 // opaque inner types by bare name; keep them reachable at the crate root.
+/// flutter_rust_bridge 的 rb_generated_moi_arc_impl_value! 按裸名引用
+/// opaque 内部类型，所以这里也重导出一次（与 DiscoveryCore/ReceiverCore 同）。
+pub(crate) use api::presence::PresenceInner;
 pub(crate) use session::{DiscoveryCore, ReceiverCore, SenderCore};

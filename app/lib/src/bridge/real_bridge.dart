@@ -9,6 +9,7 @@ import '../diagnostics/diagnostics_log.dart';
 import 'api.dart';
 import 'gen/api/discovery.dart' as gen;
 import 'gen/api/diagnostics.dart' as gen;
+import 'gen/api/presence.dart' as gen;
 import 'gen/api/quality.dart' as gen;
 import 'gen/api/receiver.dart' as gen;
 import 'gen/api/sender.dart' as gen;
@@ -84,6 +85,10 @@ class RealBridge implements HarmonicBusBridge {
   final _discoveryCtrl = StreamController<List<DiscoveredHost>>.broadcast();
 
   gen.ReceiverSession? _receiver;
+
+  /// 发送端存在播报会话（采集端页面打开期间有效）。与推流会话解耦：
+  /// 播报失败只影响"能否被接收端发现"，不影响发送。
+  gen.PresenceSession? _presence;
   StreamSubscription<gen.ReceiverSnapshot>? _receiverSub;
 
   gen.DiscoverySession? _discovery;
@@ -291,6 +296,74 @@ class RealBridge implements HarmonicBusBridge {
   Future<void> stopReceiver() {
     _receiverGeneration++;
     return _teardownReceiver();
+  }
+
+  @override
+  Future<List<DiscoveredSender>> receiverSenders() async {
+    final session = _receiver;
+    if (session == null) return const [];
+    final rows = await session.senders();
+    return [
+      for (final r in rows)
+        DiscoveredSender(name: r.name, host: r.host, stale: r.stale),
+    ];
+  }
+
+  @override
+  Future<void> setReceiverSelection({
+    required bool acceptAll,
+    required List<String> names,
+    required List<String> invite,
+  }) async {
+    await _receiver?.setSelection(
+      acceptAll: acceptAll,
+      names: names,
+      invite: invite,
+    );
+  }
+
+  @override
+  Future<void> startPresence({
+    required String deviceName,
+    required String group,
+  }) async {
+    await _teardownPresence();
+    try {
+      _presence = await gen.PresenceSession.start(
+        name: deviceName,
+        group: group,
+      );
+    } on Object catch (error) {
+      // 播报失败不致命：手填地址仍可发送。
+      debugPrint('RealBridge: presence start failed: $error');
+      _presence = null;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<WantedReceiver>> presenceWanted() async {
+    final presence = _presence;
+    if (presence == null) return const [];
+    final rows = await presence.wanted();
+    return [
+      for (final w in rows)
+        WantedReceiver(host: w.host, port: w.port, address: w.address),
+    ];
+  }
+
+  @override
+  Future<void> stopPresence() => _teardownPresence();
+
+  Future<void> _teardownPresence() async {
+    final presence = _presence;
+    _presence = null;
+    if (presence == null) return;
+    try {
+      await presence.stop();
+    } on Object catch (error) {
+      debugPrint('RealBridge: presence stop failed: $error');
+    }
   }
 
   @override
