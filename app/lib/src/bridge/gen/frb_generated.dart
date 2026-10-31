@@ -1511,8 +1511,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SourceSnapshot dco_decode_source_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return SourceSnapshot(
       streamId: dco_decode_u_32(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -1526,6 +1526,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       underruns: dco_decode_CastedPrimitive_u_64(arr[9]),
       overruns: dco_decode_CastedPrimitive_u_64(arr[10]),
       driftPpm: dco_decode_f_32(arr[11]),
+      host: dco_decode_String(arr[12]),
     );
   }
 
@@ -1988,6 +1989,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_underruns = sse_decode_CastedPrimitive_u_64(deserializer);
     var var_overruns = sse_decode_CastedPrimitive_u_64(deserializer);
     var var_driftPpm = sse_decode_f_32(deserializer);
+    var var_host = sse_decode_String(deserializer);
     return SourceSnapshot(
       streamId: var_streamId,
       name: var_name,
@@ -2001,6 +2003,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       underruns: var_underruns,
       overruns: var_overruns,
       driftPpm: var_driftPpm,
+      host: var_host,
     );
   }
 
@@ -2476,6 +2479,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_CastedPrimitive_u_64(self.underruns, serializer);
     sse_encode_CastedPrimitive_u_64(self.overruns, serializer);
     sse_encode_f_32(self.driftPpm, serializer);
+    sse_encode_String(self.host, serializer);
   }
 
   @protected

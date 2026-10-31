@@ -228,7 +228,16 @@ impl ReceiverSession {
                             .lock()
                             .unwrap()
                             .iter()
-                            .map(SourceSnapshot::from)
+                            .map(|s| {
+                                let mut snap = SourceSnapshot::from(s);
+                                // 回环判定需要源 IP：从桥层记录里补上。
+                                if let Some(ip) =
+                                    shared.source_peers.lock().unwrap().get(&s.stream_id)
+                                {
+                                    snap.host = ip.to_string();
+                                }
+                                snap
+                            })
                             .collect(),
                         max_arrival_gap_ms: shared.max_arrival_gap_us.load(Ordering::Relaxed)
                             as f32

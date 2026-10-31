@@ -129,7 +129,10 @@ fn handshake_hello_welcome_and_events() {
             session_id,
             name,
             resumed,
+            peer,
         } => {
+            // 回环判定依赖这个地址：必须是对端的真实来源端口。
+            assert_eq!(peer.ip().to_string(), "127.0.0.1");
             assert_eq!(session_id, 1);
             assert_eq!(name, "desk-a");
             assert!(!resumed);

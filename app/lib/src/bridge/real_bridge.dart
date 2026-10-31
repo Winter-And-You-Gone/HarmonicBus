@@ -726,6 +726,7 @@ class RealBridge implements HarmonicBusBridge {
         underruns: s.underruns,
         overruns: s.overruns,
         driftPpm: s.driftPpm,
+        host: s.host,
       );
 
   @visibleForTesting

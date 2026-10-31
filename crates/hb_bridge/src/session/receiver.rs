@@ -353,7 +353,14 @@ impl ReceiverCore {
                                     session_id,
                                     name,
                                     resumed,
+                                    peer,
                                 } => {
+                                    // 记下对端 IP：回环判定要用（A↔B 互推会啸叫）。
+                                    shared
+                                        .source_peers
+                                        .lock()
+                                        .unwrap()
+                                        .insert(session_id, peer.ip());
                                     live.insert(session_id, name.clone());
                                     filter.insert(session_id);
                                     engine.set_source_name(session_id, &name);

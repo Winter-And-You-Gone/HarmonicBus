@@ -64,6 +64,8 @@ pub enum ServerEvent {
         name: String,
         /// True when an in-grace slot with the same name was resumed.
         resumed: bool,
+        /// 对端 TCP 地址（2026-11-01 加：用于识别 A↔B 互推的回环链路）。
+        peer: std::net::SocketAddr,
     },
     /// The client's TCP connection ended. The slot stays reserved for the
     /// grace period (resumable) regardless of the reason.
@@ -246,6 +248,8 @@ enum SlotState {
 struct Slot {
     id: SourceId,
     name: String,
+    /// 最近一次 hello 的对端地址：加入事件要把它带给宿主（回环判定）。
+    peer: Option<std::net::SocketAddr>,
     state: SlotState,
 }
 
@@ -292,13 +296,19 @@ impl ServerShared {
         self.admission.lock().unwrap().permits(name)
     }
 
-    fn admit(&self, name: &str, tx: Sender<OutMsg>) -> Result<(SourceId, bool), String> {
+    fn admit(
+        &self,
+        name: &str,
+        tx: Sender<OutMsg>,
+        peer: std::net::SocketAddr,
+    ) -> Result<(SourceId, bool), String> {
         let mut reg = self.registry.lock().unwrap();
         for slot in reg.slots.iter_mut().flatten() {
             if let SlotState::Grace { .. } = slot.state
                 && slot.name == name
             {
                 slot.state = SlotState::Live { tx };
+                slot.peer = Some(peer);
                 return Ok((slot.id, true));
             }
         }
@@ -313,6 +323,7 @@ impl ServerShared {
                 reg.slots[idx] = Some(Slot {
                     id,
                     name: name.to_owned(),
+                    peer: Some(peer),
                     state: SlotState::Live { tx },
                 });
                 Ok((id, false))
@@ -489,7 +500,7 @@ impl ServerShared {
                         self.emit(ServerEvent::Rejected { name, reason });
                         return;
                     }
-                    match self.admit(&name, tx.clone()) {
+                    match self.admit(&name, tx.clone(), peer) {
                         Ok((id, resumed)) => {
                             let welcome = self.send_to(
                                 &tx,
@@ -508,6 +519,7 @@ impl ServerShared {
                                 session_id: id,
                                 name: name.clone(),
                                 resumed,
+                                peer,
                             });
                             break;
                         }

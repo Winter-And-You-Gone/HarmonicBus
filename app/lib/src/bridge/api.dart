@@ -42,6 +42,7 @@ class SourceSnapshot {
     required this.underruns,
     required this.overruns,
     required this.driftPpm,
+    this.host = '',
   });
 
   /// SourceStats.stream_id（= welcome.session_id）
@@ -79,6 +80,10 @@ class SourceSnapshot {
 
   /// SourceStats.drift_ppm（PI 控制器输出的重采样微调）
   final double driftPpm;
+
+  /// 该源的 TCP 对端 IP（空串 = 未知）。回环判定用：本机若正要向同一 IP
+  /// 推流，就是 A↔B 互推，会啸叫，必须拒绝。
+  final String host;
 }
 
 /// 接收端快照。

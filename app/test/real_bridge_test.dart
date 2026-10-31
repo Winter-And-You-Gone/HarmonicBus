@@ -23,6 +23,7 @@ void main() {
         underruns: 7,
         overruns: 2,
         driftPpm: -12.5,
+        host: '192.168.5.16',
       );
       final ui = RealBridge.mapSourceSnapshot(genSnapshot);
       expect(ui.streamId, 3);
@@ -58,6 +59,7 @@ void main() {
             underruns: 0,
             overruns: 0,
             driftPpm: 0,
+            host: '',
           ),
           gen.SourceSnapshot(
             streamId: 2,
@@ -72,6 +74,7 @@ void main() {
             underruns: 0,
             overruns: 0,
             driftPpm: 0,
+            host: '',
           ),
         ],
       );

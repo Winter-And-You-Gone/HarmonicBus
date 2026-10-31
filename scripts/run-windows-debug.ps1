@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Rebuild + relaunch the Windows *debug* build, stopping only that build's own
     previous instance.
@@ -75,6 +75,18 @@ if (-not $NoBuild) {
     Write-Step 'Building debug bundle'
     if (-not $env:PUB_HOSTED_URL) { $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn' }
     if (-not $env:FLUTTER_STORAGE_BASE_URL) { $env:FLUTTER_STORAGE_BASE_URL = 'https://storage.flutter-io.cn' }
+    # 必须先重建 Rust 动态库：CMake 只检查 hb_bridge.dll 是否存在、不负责编译
+    # Rust，改了 Rust 代码后 DLL 仍是旧的，启动会报
+    # "Content hash on Dart side ... is different from Rust side"。
+    Write-Step 'Building Rust bridge (release DLL)'
+    Push-Location $RepoRoot
+    try {
+        & cargo build --release -p hb_bridge
+        if ($LASTEXITCODE -ne 0) { throw "cargo build --release -p hb_bridge failed with exit code $LASTEXITCODE." }
+    } finally {
+        Pop-Location
+    }
+
     Push-Location $AppDir
     try {
         & 'X:\flutter\bin\flutter.bat' build windows --debug

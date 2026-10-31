@@ -147,6 +147,7 @@ pub fn run(
                     session_id,
                     name: src,
                     resumed,
+                    peer: _,
                 } => {
                     live.insert(session_id, src.clone());
                     filter.insert(session_id);

@@ -18,6 +18,9 @@ pub struct SourceSnapshot {
     pub underruns: u64,
     pub overruns: u64,
     pub drift_ppm: f32,
+    /// 该源的 TCP 对端 IP（空串 = 未知）。回环判定用：如果本机正准备向这个
+    /// IP 推流，就是 A↔B 互推，必须拒绝（会啸叫）。
+    pub host: String,
 }
 
 impl From<&SourceStats> for SourceSnapshot {
@@ -35,6 +38,8 @@ impl From<&SourceStats> for SourceSnapshot {
             underruns: s.underruns,
             overruns: s.overruns,
             drift_ppm: s.drift_ppm,
+            // 由 receiver 会话在组装快照时按 source_peers 填入；这里给空串。
+            host: String::new(),
         }
     }
 }

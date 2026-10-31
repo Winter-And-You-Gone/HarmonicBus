@@ -63,6 +63,13 @@ class _SenderPageState extends State<SenderPage> {
   /// 本页发起的发送是否在跑：邀请轮询据此避开"正在发送"的情形。
   bool _sending = false;
 
+  /// 本机接收端当前所有源的 IP（回环强制拦截用）。
+  ///
+  /// 采集端页与接收端页同时存活，所以这里订阅接收端快照流来维护；源 IP 来自
+  /// `SourceSnapshot.host`。
+  final Set<String> _receiverSourceHosts = {};
+  StreamSubscription<ReceiverSnapshot>? _receiverSub;
+
   String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
@@ -184,6 +191,8 @@ class _SenderPageState extends State<SenderPage> {
     _settings.addListener(_onSettingsChanged);
     // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
     _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
+    // 同时盯着接收端源 IP：回环强制拦截要知道本机正在收谁。
+    _receiverSub = _bridge.receiverSnapshotStream.listen(_onReceiverSnapshot);
     _browsedGroup = _settings.effectiveGroupName;
     unawaited(_startDiscovery());
     // 存在播报（2026-11-01）：让接收端的设备列表能看见本机，并接收它的邀请。
@@ -211,6 +220,8 @@ class _SenderPageState extends State<SenderPage> {
     _discoverySub?.cancel();
     unawaited(_bridge.stopPresence());
     _discoverySub = null;
+    _receiverSub?.cancel();
+    _receiverSub = null;
     // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
     unawaited(_bridge.stopDiscovery());
     _manualCtrl.dispose();
@@ -287,33 +298,51 @@ class _SenderPageState extends State<SenderPage> {
     if (!mounted || wanted.isEmpty) return;
     final target = wanted.last.address;
     if (_autoConnectedTo == target) return;
-    // 回环保护（2026-11-01）：如果这台设备正在给我们推流，我们再连上去给它
-    // 推流，就会形成 A↔B 互相采集对方播放声的正反馈 → 啸叫。
-    if (_peerIsSendingToUs(target)) {
-      _autoConnectedTo = target;
-      AppLogs.add(
-        'presence: skip auto-connect to $target (receiver is running; loopback guard)',
-      );
-      return;
-    }
+    // 回环拦截在 _startSendingTo 里统一做（自动/手动同一条路），这里不重复。
     _autoConnectedTo = target;
     await _startSendingTo(target);
   }
 
-  /// 回环保护：本机正在接收时不自动接管为发送端。
+  /// 回环强制拦截：目标 IP 是否正在向本机推流。
   ///
-  /// 精确判断「对端 IP 是否正在向本机推流」在 Dart 侧拿不到（快照只有源名、
-  /// 没有 IP），所以用保守规则：接收端会话在跑时就不自动连接。代价是「边收
-  /// 边发」需要用户手动点一次，收益是避免 A↔B 互相采集对方播放声形成正反馈
-  /// 啸叫——系统采集采的是扬声器回环，没有回声消除。
-  bool _peerIsSendingToUs(String target) {
-    if (!_bridge.receiverRunning) return false;
-    return true;
+  /// A 收 B、同时 B 也收 A 时，A 的「系统声音采集」采的是扬声器回环（不是
+  /// 麦克风、没有回声消除），会把 B 的声音连同自己的再采回来发出去，形成
+  /// 正反馈啸叫。所以只要本机正在收某个 IP 的音频，就**禁止**向该 IP 推流
+  /// ——手动选择也不放行（安全约束，不是提示）。
+  ///
+  /// 源 IP 来自 `SourceSnapshot.host`（2026-11-01 为此新增的 FFI 字段）。
+  bool _loopbackBlocked(String address) {
+    final peerHost = address.split(':').first;
+    if (peerHost.isEmpty) return false;
+    return _receiverSourceHosts.contains(peerHost);
+  }
+
+  /// 告诉用户为什么被拦下：这不是网络故障，继续试也没用。
+  void _showLoopbackBlocked([String address = '']) {
+    if (!mounted) return;
+    final s = _settings.strings;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(s.loopbackBlocked),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+      ),
+    );
+    AppLogs.add(
+      'loopback blocked: refuse to send to $address (already receiving it)',
+    );
   }
 
   /// 用邀请给的地址直接开始发送（不经过选设备）。
   Future<void> _startSendingTo(String address) async {
     final s = _settings.strings;
+    if (_loopbackBlocked(address)) {
+      _autoConnectedTo = address;
+      _showLoopbackBlocked(address);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await _bridge.startSender(
@@ -374,6 +403,24 @@ class _SenderPageState extends State<SenderPage> {
         });
       }
     }
+  }
+
+  /// 维护「本机正在收哪些 IP」：回环强制拦截的唯一数据来源。
+  void _onReceiverSnapshot(ReceiverSnapshot snap) {
+    if (!mounted) return;
+    final hosts = <String>{
+      for (final s in snap.sources)
+        if (s.host.isNotEmpty) s.host,
+    };
+    if (hosts.length == _receiverSourceHosts.length &&
+        hosts.every(_receiverSourceHosts.contains)) {
+      return;
+    }
+    setState(() {
+      _receiverSourceHosts
+        ..clear()
+        ..addAll(hosts);
+    });
   }
 
   void _onHosts(List<DiscoveredHost> hosts) {
@@ -459,6 +506,12 @@ class _SenderPageState extends State<SenderPage> {
     final s = settings.strings;
     final host = _chosenHost;
     if (!running && host == null) return;
+    // 回环强制拦截：本机正在收这个 IP 的音频时，不允许向它推流（会啸叫）。
+    // 手动选择同样拦截——这是安全约束，不是可选项。
+    if (!running && _loopbackBlocked(host!)) {
+      _showLoopbackBlocked(host);
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (running) {

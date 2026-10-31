@@ -1438,6 +1438,7 @@ impl SseDecode for crate::api::types::SourceSnapshot {
         let mut var_underruns = <u64>::sse_decode(deserializer);
         let mut var_overruns = <u64>::sse_decode(deserializer);
         let mut var_driftPpm = <f32>::sse_decode(deserializer);
+        let mut var_host = <String>::sse_decode(deserializer);
         return crate::api::types::SourceSnapshot {
             stream_id: var_streamId,
             name: var_name,
@@ -1451,6 +1452,7 @@ impl SseDecode for crate::api::types::SourceSnapshot {
             underruns: var_underruns,
             overruns: var_overruns,
             drift_ppm: var_driftPpm,
+            host: var_host,
         };
     }
 }
@@ -1864,6 +1866,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SourceSnapshot {
             self.underruns.into_into_dart().into_dart(),
             self.overruns.into_into_dart().into_dart(),
             self.drift_ppm.into_into_dart().into_dart(),
+            self.host.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2216,6 +2219,7 @@ impl SseEncode for crate::api::types::SourceSnapshot {
         <u64>::sse_encode(self.underruns, serializer);
         <u64>::sse_encode(self.overruns, serializer);
         <f32>::sse_encode(self.drift_ppm, serializer);
+        <String>::sse_encode(self.host, serializer);
     }
 }
 

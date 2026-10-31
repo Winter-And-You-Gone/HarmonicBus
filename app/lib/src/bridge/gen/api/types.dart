@@ -116,6 +116,10 @@ class SourceSnapshot {
   final int overruns;
   final double driftPpm;
 
+  /// 该源的 TCP 对端 IP（空串 = 未知）。回环判定用：如果本机正准备向这个
+  /// IP 推流，就是 A↔B 互推，必须拒绝（会啸叫）。
+  final String host;
+
   const SourceSnapshot({
     required this.streamId,
     required this.name,
@@ -129,6 +133,7 @@ class SourceSnapshot {
     required this.underruns,
     required this.overruns,
     required this.driftPpm,
+    required this.host,
   });
 
   @override
@@ -144,7 +149,8 @@ class SourceSnapshot {
       lossPct.hashCode ^
       underruns.hashCode ^
       overruns.hashCode ^
-      driftPpm.hashCode;
+      driftPpm.hashCode ^
+      host.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -162,5 +168,6 @@ class SourceSnapshot {
           lossPct == other.lossPct &&
           underruns == other.underruns &&
           overruns == other.overruns &&
-          driftPpm == other.driftPpm;
+          driftPpm == other.driftPpm &&
+          host == other.host;
 }

@@ -11,6 +11,11 @@ use hb_core::types::SourceStats;
 pub(crate) struct RxShared {
     /// False until `start` finishes, false again after stop / owner exit.
     pub running: AtomicBool,
+    /// 每个源的 TCP 对端 IP（2026-11-01）：用于识别 A↔B 互推的回环链路。
+    /// 由 `SourceJoined` 写入，源离开后保留（grace 期间还能对上）。
+    pub source_peers:
+        std::sync::Mutex<std::collections::HashMap<hb_core::types::SourceId, std::net::IpAddr>>,
+
     /// Latest `ReceiverEngine::stats()` (1 Hz; empty before the first tick).
     pub sources: std::sync::Mutex<Vec<SourceStats>>,
     /// 逐包到达间隔统计（UDP 线程更新，AudioRelay 式“延迟”指标）：
