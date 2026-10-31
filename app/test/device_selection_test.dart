@@ -31,7 +31,10 @@ void main() {
       // 雅黑。此前整族设成雅黑，拉丁字母也用雅黑的拉丁字面（更宽更粗），
       // 是"字体粗细和大小对不上"的主要来源。
       expect(AppTheme.fontFamily, 'Segoe UI');
-      expect(AppTheme.fontFamilyFallback.first, 'Microsoft YaHei');
+      // Windows 上 CSS system-ui 的中文落点是 UI 变体（字形更紧凑），
+      // 所以 UI 变体排第一；普通 YaHei 作后备。
+      expect(AppTheme.fontFamilyFallback.first, 'Microsoft YaHei UI');
+      expect(AppTheme.fontFamilyFallback, contains('Microsoft YaHei'));
       // ThemeData.apply 会把 fontFamily 铺到每个 textTheme 样式上。
       expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
       expect(theme.textTheme.titleLarge?.fontFamily, AppTheme.fontFamily);

@@ -239,19 +239,21 @@ void main() {
 
   test('侧栏几何对齐 ZCode 设置页实拍（2x 截图量得）', () {
     // 截图量得（逻辑值）：栏宽 270、项 9..246（237 宽）、高 32、行距 36、
-    // 圆角 12、图标 14（x 20..34）、文字 left 43。
+    // 圆角 12、图标墨迹 14（x 20..34）、文字 left 43。
     expect(TokControl.sidebarWidth, 270);
     expect(TokNav.itemHeight, 32);
     expect(TokNav.itemGap, 4);
     expect(TokNav.radius, 12);
     expect(TokNav.listPadLeft, 9);
-    expect(TokNav.itemPadLeft, 11);
-    expect(TokNav.iconSize, 14);
-    expect(TokNav.iconGap, 9);
+    expect(TokNav.itemPadLeft, 10);
+    // 图标盒是 16（lucide `size-4`），不是量到的墨迹 14：lucide 图标在 24
+    // 视口内自身留白约 1/12，14 的墨迹对应 16 的盒子。第一版把盒子设成 14，
+    // 结果整个侧栏的图标偏小一圈。
+    expect(TokNav.iconSize, 16);
+    expect(TokNav.iconGap, 8);
     expect(TokNav.labelFont, 14);
-    // 一行推导：itemPadLeft + iconSize + iconGap = 11 + 14 + 9 = 34？
-    // 实测文字起点是 43 —— 因为图标盒 14 之外还有 Row 的 9 间距，
-    // 加上列表左距 9：9 + 11 + 14 + 9 = 43 ✓
+    // 文字起点恒等式：列表左距 + 项内左距 + 图标盒 + 图标间距 = 43
+    // 9 + 10 + 16 + 8 = 43 ✓（盒 16、墨迹 14，两侧各留 1）
     final textLeft =
         TokNav.listPadLeft +
         TokNav.itemPadLeft +

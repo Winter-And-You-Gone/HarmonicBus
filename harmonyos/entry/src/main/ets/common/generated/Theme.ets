@@ -292,15 +292,15 @@ export class NavSpec {
   static readonly itemHeight: number = 32;
   static readonly itemHeightMobile: number = 56;
   static readonly itemGap: number = 4;
-  static readonly iconSize: number = 14;
+  static readonly iconSize: number = 16;
   static readonly iconSizeMobile: number = 22;
   static readonly labelFont: number = 14;
   static readonly labelFontMobile: number = 11;
   static readonly listPadLeft: number = 9;
   static readonly listPadRight: number = 24;
-  static readonly itemPadLeft: number = 11;
+  static readonly itemPadLeft: number = 10;
   static readonly itemPadRight: number = 8;
-  static readonly iconGap: number = 9;
+  static readonly iconGap: number = 8;
   static readonly radius: number = 12;
   static readonly sectionFont: number = 12;
 }

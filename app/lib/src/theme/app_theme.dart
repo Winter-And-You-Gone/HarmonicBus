@@ -27,9 +27,12 @@ class AppTheme {
   static const fontFamily = 'Segoe UI';
 
   /// 主族缺字时的回退顺序（顺序有意义：先中文系统字形，再 emoji）。
+  /// ZCode 的字体栈是 CSS system-ui：Windows 下拉丁字母落 Segoe UI，
+  /// 中文落 **Microsoft YaHei UI**（系统 UI 变体，字形比普通 YaHei 更紧凑）。
+  /// 所以这里让 UI 变体优先——顺序写反会用上普通 YaHei，观感偏粗。
   static const fontFamilyFallback = <String>[
-    'Microsoft YaHei',
     'Microsoft YaHei UI',
+    'Microsoft YaHei',
     'Segoe UI Emoji',
   ];
 
