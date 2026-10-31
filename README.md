@@ -57,6 +57,8 @@
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-android.ps1
+# 本机调试：只重启自己构建的 debug 包（不会动你另外安装的那份）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-windows-debug.ps1
 ```
 
 产物在 `dist\`。
