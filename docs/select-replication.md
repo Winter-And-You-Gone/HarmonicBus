@@ -458,3 +458,35 @@ ZCode 全站是 lucide 线性图标（`stroke-width: 2`，尺寸只用 `size-4`(
 terminal / bluetooth / groups / folder_open / waterfall_chart`
 
 尺寸维持 16（主）/ 12（辅）两档，与 ZCode 一致。
+## 16. 真 bug：弹层没加入 TapRegion 组（v1.7.9）
+
+**现象**：真实鼠标点开下拉、点另一个选项 → 什么都没发生，触发器文字不变、勾也不动。
+但所有单测都是绿的。
+
+**根因**：触发器用 `TapRegion(groupId: _tapGroup, onTapOutside: _close)` 实现
+"点外面关闭"，但**弹层没有加入同一个组**。于是弹层里的每一次指针按下都被判成
+"点在外面"：
+
+```
+鼠标按下（落在选项上）
+  → TapRegion 认为在组外 → _close() → _removeEntry() 移除 OverlayEntry
+  → 面板消失
+  → 抬起事件落空 → GestureDetector.onTap 不触发 → _commit 从未执行
+```
+
+**为什么单测没抓到**：`tester.tap()` 的按下与抬起在**同一帧**完成，中间不 pump，
+弹层还没被真正移除，抬起仍然命中选项，于是"测试通过、真机失败"。真实鼠标的
+按下与抬起之间隔了几十毫秒、跨了帧，弹层先消失。
+
+**修法**：弹层外面套同一组的 `TapRegion`：
+
+```dart
+child: TapRegion(groupId: _tapGroup, child: _HbSelectPanel(...)),
+```
+
+**回归测试**：`hb_form_test.dart` 里新增一条手工跨帧的点击用例——
+`startGesture(center)` → `pump(80ms)` → `gesture.up()`，断言必须选中。
+去掉修复后这条用例立刻红（`Expected 'c', Actual null`），加上后绿，能真正守住。
+
+**教训**：涉及指针的交互，"点得到"要用跨帧的 gesture 测，`tester.tap` 只验证
+"同一帧内点得到"。同理适用于所有 Overlay + TapRegion 组合的弹层。

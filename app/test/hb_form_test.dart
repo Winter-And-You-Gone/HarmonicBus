@@ -471,4 +471,28 @@ void main() {
     expect(TokSelect.checkSize, 16);
     expect(TokSelect.checkStrokeWidth, closeTo(2 * 16 / 24, 0.01));
   });
+
+  testWidgets('真实鼠标点击（按下与抬起跨帧）必须真的选中，而不是只有按下', (tester) async {
+    // 回归：弹层没有加入触发器的 TapRegion 组时，指针按下会被判成“点在外面”
+    // → 弹层先关闭 → 抬起落不到选项上。tester.tap 的按下/抬起在同一帧完成，
+    // 所以老的单测一直是绿的；这里手动跨一帧，复现真实鼠标的时序。
+    String? picked;
+    await tester.pumpWidget(
+      host(dropdown(value: 'a', onChanged: (v) => picked = v)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(HbSelect<String>));
+    await tester.pumpAndSettle();
+    expect(find.byType(HbSelectItemTile), findsWidgets);
+
+    final target = find.text('耳机 C').last;
+    final center = tester.getCenter(target);
+    final gesture = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 80)); // 真实鼠标会跨帧
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(picked, 'c', reason: '跨帧点击也必须提交选择');
+  });
 }

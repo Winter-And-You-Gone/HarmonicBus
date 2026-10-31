@@ -573,10 +573,20 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
             targetAnchor: Alignment.topLeft,
             followerAnchor: Alignment.topLeft,
             offset: Offset(0, _panelTopDelta),
-            child: _HbSelectPanel(
-              width: _triggerWidth,
-              maxHeight: _panelMaxHeight,
-              child: _buildList(metrics),
+            // 弹层**必须**和触发器同属一个 TapRegion 组，否则它的每一次
+            // 指针按下都会被触发器的 onTapOutside 判成"点在外面"：按下先
+            // 关闭弹层，抬起就落不到选项上，等于什么都没选中。
+            //
+            // 这个 bug 只在真实鼠标下暴露——`tester.tap` 的按下与抬起在同一
+            // 帧完成，弹层还没来得及被移除，所以单测一直是绿的。真实点击
+            // 中间隔了几十毫秒、跨了帧，弹层先消失，选择自然丢了。
+            child: TapRegion(
+              groupId: _tapGroup,
+              child: _HbSelectPanel(
+                width: _triggerWidth,
+                maxHeight: _panelMaxHeight,
+                child: _buildList(metrics),
+              ),
             ),
           ),
         ),
