@@ -707,7 +707,7 @@ class _BottomNavItem extends StatelessWidget {
           vertical: Dimens.xs,
         ),
         child: Material(
-          color: selected ? c.accent : Colors.transparent,
+          color: selected ? c.selected : Colors.transparent,
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
           child: InkWell(
             key: itemKey,
@@ -799,7 +799,7 @@ class _NavItem extends StatelessWidget {
           vertical: 1,
         ),
         child: Material(
-          color: selected ? c.accent : Colors.transparent,
+          color: selected ? c.selected : Colors.transparent,
           borderRadius: BorderRadius.circular(Dimens.radiusMd),
           child: InkWell(
             key: itemKey,

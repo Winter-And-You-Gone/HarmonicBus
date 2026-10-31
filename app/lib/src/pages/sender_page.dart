@@ -732,7 +732,7 @@ class _HostTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
-        color: selected ? c.accent : Colors.transparent,
+        color: selected ? c.selected : Colors.transparent,
         borderRadius: BorderRadius.circular(Dimens.radiusMd),
         child: InkWell(
           borderRadius: BorderRadius.circular(Dimens.radiusMd),

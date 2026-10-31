@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/theme/app_theme.dart';
+import 'package:harmonic_bus/src/theme/palette.dart';
 import 'package:harmonic_bus/src/theme/generated/tokens.g.dart';
 import 'package:harmonic_bus/src/theme/metrics.dart';
 import 'package:harmonic_bus/src/widgets/hb_dropdown.dart';
@@ -218,5 +219,21 @@ void main() {
     // 2x 截图量：分组标题墨迹高 31px ≈ 16px 字号；描述 28px ≈ 14px。
     expect(TokText.headlineMedium, 16);
     expect(TokText.bodyMedium, 14);
+  });
+
+  test('列表选中底色用中性 selected，不用 accent（暗色 accent 是海军蓝）', () {
+    // accent 是「强调色」（浅色 #EBF4FF / 暗色 #001D3D），拿它当列表选中底色
+    // 在暗色下会渲染成一块深海军蓝，观感突兀。列表选中一律用中性 selected。
+    expect(HbPalette.light.selected, isNot(HbPalette.light.accent));
+    expect(HbPalette.dark.selected, isNot(HbPalette.dark.accent));
+    // 中性：R=G=B（没有色相偏移）。
+    for (final p in [HbPalette.light.selected, HbPalette.dark.selected]) {
+      final argb = p.toARGB32();
+      final r = (argb >> 16) & 0xFF;
+      final g = (argb >> 8) & 0xFF;
+      final b = argb & 0xFF;
+      expect(r, g, reason: '选中底色不应带蓝色偏移');
+      expect(g, b, reason: '选中底色不应带蓝色偏移');
+    }
   });
 }

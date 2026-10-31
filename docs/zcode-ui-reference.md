@@ -403,3 +403,20 @@ v1.7.2 我把分组标题做进了卡片里（卡内标题 + 下边框）——*
 所以 `HbSettingsRow` 加了 `LayoutBuilder`：当可用宽度 < `controlWidth + 16 + 140`
 时改为上下堆叠（标题在上、控件在下占满整宽）。默认变体（192）阈值 348、
 wide 变体（280）阈值 436。
+### 9.7 列表选中底色：用中性 selected，不要用 accent（v1.7.5）
+
+目标主机的选中主机、侧栏导航、底部导航原来都用 `c.accent` 铺底。浅色下
+`accent = #EBF4FF`（很淡的蓝）还行，**暗色下 `accent = #001D3D`（深海军蓝）**
+就成了一大块蓝底，和目标主机的整体中性灰调性格格不入。
+
+`accent` 是强调色（ZCode 里用于 focus/个别强调场景），不是列表选中底色。
+ZCode 的列表项强调一律用中性 `bg-menu-hover`。这里改成中性的 `selected`：
+
+| | 浅色 | 暗色 |
+|---|---|---|
+| `accent`（弃用） | `#EBF4FF` | `#001D3D` |
+| `selected`（改用） | `#0D0D0D0D`（5% 黑 ≈ `#F2F2F2`） | `#FFFFFF1A`（10% 白 ≈ `#424242`） |
+
+改动点三处：`sender_page` 的主机行、`shell_page` 的侧栏项与底部导航项。
+文字/图标本来就是 `selected ? foreground : textSecondary`，换底色后对比度没问题。
+回归测试断言"选中底色 R=G=B（无色相偏移）且不等于 accent"。
