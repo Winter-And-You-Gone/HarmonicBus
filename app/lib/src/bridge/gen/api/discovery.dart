@@ -12,10 +12,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 /// One receiver found by discovery, shaped for the UI.
 class DiscoveredReceiver {
-  /// mDNS instance name (stable identity while the receiver is up).
+  /// Stable identity while the receiver keeps answering (`bcast-<ip>`).
   final String instance;
 
-  /// Display name from TXT `name` (falls back to the instance).
+  /// Display name reported by the receiver (falls back to the instance).
   final String name;
 
   /// Resolved IP address (no port).
@@ -27,12 +27,20 @@ class DiscoveredReceiver {
   /// `host:port`, ready to pass to `SenderSession::start`.
   final String address;
 
+  /// No reply for a few probes: probably gone, shown greyed out.
+  ///
+  /// The entry stays in the list on purpose (a device that misses a few
+  /// broadcast rounds is usually still there, and dropping it made the list
+  /// jump). The UI greys it out and retries/removes on a failed connect.
+  final bool stale;
+
   const DiscoveredReceiver({
     required this.instance,
     required this.name,
     required this.host,
     required this.port,
     required this.address,
+    required this.stale,
   });
 
   @override
@@ -41,7 +49,8 @@ class DiscoveredReceiver {
       name.hashCode ^
       host.hashCode ^
       port.hashCode ^
-      address.hashCode;
+      address.hashCode ^
+      stale.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -52,7 +61,8 @@ class DiscoveredReceiver {
           name == other.name &&
           host == other.host &&
           port == other.port &&
-          address == other.address;
+          address == other.address &&
+          stale == other.stale;
 }
 
 /// Sender-side discovery session. `stop` is deterministic; `Drop` is the
@@ -68,10 +78,11 @@ class DiscoverySession {
   Stream<List<DiscoveredReceiver>> snapshotStream() => RustLib.instance.api
       .crateApiDiscoveryDiscoverySessionSnapshotStream(that: this);
 
-  /// Open the mDNS daemon and start browsing for `group`'s receivers
-  /// (`""` = 默认群组). Fails only when the daemon or browse setup fails
-  /// (e.g. no network stack); no receivers found is an empty stream, not
-  /// an error.
+  /// Start probing for `group`'s receivers (`""` = 默认群组).
+  ///
+  /// Infallible in practice: the probe socket is opened per poll and its
+  /// failure is reported through the diagnostics text. No receivers found is
+  /// an empty stream, not an error.
   static Future<DiscoverySession> start({required String group}) =>
       RustLib.instance.api.crateApiDiscoveryDiscoverySessionStart(group: group);
 

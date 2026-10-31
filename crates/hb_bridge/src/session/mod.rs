@@ -28,6 +28,6 @@ pub(crate) mod ohos_feed;
 #[cfg(test)]
 mod loopback;
 
-pub(crate) use discovery::DiscoveryCore;
+pub(crate) use discovery::{DiscoveryCore, SnapshotEntry};
 pub(crate) use receiver::{ReceiverCore, ReceiverOptions};
 pub(crate) use sender::{CaptureMode, SenderCore, SenderOptions};

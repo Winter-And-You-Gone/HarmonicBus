@@ -1,21 +1,23 @@
-//! UDP-broadcast discovery fallback (docs/protocol.md §0.1, 2026-10-27 裁定;
-//! 群组隔离 2026-10-28 裁定).
+//! UDP-broadcast discovery (docs/protocol.md §0.1, 2026-10-27 裁定;
+//! 群组隔离 2026-10-28 裁定; mDNS 移除 2026-11-01).
 //!
-//! mDNS covers standard networks, but real LANs vary: APs filter multicast,
-//! some phones need a MulticastLock (and vendors ignore it), and corporate
-//! Wi-Fi often blocks 224.0.0.251 entirely. Broadcast on the local L2 segment
-//! survives all of that (broadcast is flooded like ARP, not snooped like
-//! multicast), so the receiver ALSO answers a one-shot discovery probe here:
+//! This is now the **only** discovery channel. mDNS was tried first and
+//! removed after field measurement showed it never resolved a single receiver
+//! on the target networks: APs filter multicast, some phones need a
+//! MulticastLock (and vendors ignore it), corporate Wi-Fi blocks 224.0.0.251
+//! entirely. Broadcast on the local L2 segment survives all of that
+//! (broadcast is flooded like ARP, not snooped like multicast), so the
+//! receiver answers a one-shot discovery probe here:
 //!
 //! ```text
 //! sender ── DISCOVER (UDP broadcast 255.255.255.255:46002) ──▶ receivers
 //! sender ◀── ANNOUNCE (unicast to the sender's source address) ── receivers
 //! ```
 //!
-//! Deterministic and traffic-free while idle: nothing is broadcast unless a
-//! sender asks. The reply carries the receiver's control TCP port so the UI
-//! can connect without any other discovery channel. mDNS results stay
-//! authoritative — the host merges both sources and dedups by address.
+//! The reply carries the receiver's control TCP port so the UI can connect
+//! without any other channel. Senders additionally unicast the probe to
+//! receivers they already know ([probe_with_unicast]): that keeps an
+//! already-discovered device alive even when every broadcast round is lost.
 //!
 //! # Group isolation (docs/protocol.md §0.1「群组」)
 //!
@@ -55,7 +57,7 @@ const KIND_ANNOUNCE: u8 = 2;
 /// Format tag carried in the first reserved byte: 0 = v1 (默认群组), 1 = v2.
 const FMT_V1: u8 = 0;
 const FMT_V2: u8 = 1;
-/// Name longer than one DNS label is not useful; matches mDNS host_label.
+/// Name longer than one DNS label is not useful (probe replies stay tiny).
 const MAX_NAME_LEN: usize = 63;
 /// One v2 announcement datagram bound: magic+kind+port+fmt+gid+len+name.
 const MAX_PACKET: usize = 4 + 1 + 2 + 1 + GID_LEN + 1 + MAX_NAME_LEN;
@@ -195,7 +197,7 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
 
 /// Receiver-side responder: replies to DISCOVER with the receiver's name and
 /// control port. Binds `0.0.0.0:BROADCAST_PORT`; bind failure is degraded by
-/// the caller (mDNS remains). The announce name is fixed per session, matching
+/// the caller. The announce name is fixed per session, matching
 /// the engine's per-session device name.
 ///
 /// Group isolation: `group = None`/`""` (默认群组) answers only legacy v1
@@ -537,7 +539,7 @@ fn probe_targets(target: SocketAddr) -> Vec<SocketAddr> {
     out
 }
 
-/// A group's gid rendered as the mDNS TXT value (16 lowercase hex chars).
+/// A group's gid rendered as 16 lowercase hex chars.
 pub fn group_txt_gid(group: &str) -> Option<String> {
     optional_gid(group).map(|g| gid_hex(&g))
 }
@@ -765,7 +767,7 @@ mod tests {
         h_rx.stop();
     }
 
-    /// 直接探一个 v2 群组 gid：返回端点，且 gid_hex 可用于 mDNS TXT 对齐。
+    /// 直接探一个 v2 群组 gid：返回端点，且 gid_hex 与群组指纹一致。
     #[test]
     fn probe_by_gid_matches_txt_hex() {
         let (mut responder, addr) =

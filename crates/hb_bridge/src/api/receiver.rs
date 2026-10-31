@@ -56,13 +56,13 @@ fn clear_jitter_override() {
     JITTER_TARGET_OVERRIDE.store(0, Ordering::SeqCst);
 }
 
-/// 接收端会话：绑定 TCP 控制 + UDP 音频（mDNS 广播），混音播放走本机默认
+/// 接收端会话：绑定 TCP 控制 + UDP 音频（UDP 广播应答发现），混音播放走本机默认
 /// 输出设备（音频数据不过桥）。
 #[derive(Clone)]
 pub struct ReceiverSession(pub(crate) RustAutoOpaque<Arc<session::ReceiverCore>>);
 
 impl ReceiverSession {
-    /// Start a receiver: bind control 46000 + audio 46001, advertise mDNS,
+    /// Start a receiver: bind control 46000 + audio 46001, answer discovery probes,
     /// open the default output device. Fails synchronously on bind/device
     /// errors.
     ///

@@ -1,4 +1,4 @@
-//! Network I/O layer: TCP control, UDP audio, mDNS discovery, reconnection.
+//! Network I/O layer: TCP control, UDP audio, UDP-broadcast discovery, reconnection.
 //! Contract: docs/protocol.md; engine state machines live in hb_core and are
 //! only *fed* from here.
 //!
@@ -6,9 +6,9 @@
 //!
 //! * Receiver = server: [`ControlServer`] listens on TCP 46000
 //!   ([`CTRL_PORT`]), [`AudioSocket`] binds UDP 46001 ([`AUDIO_PORT`]),
-//!   [`MdnsDiscovery::advertise`] announces `_harmonicbus._tcp`.
-//! * Sender = client: [`ControlClient`] connects (found via
-//!   [`MdnsDiscovery::browse`] or typed in), then streams UDP audio packets
+//!   [`BroadcastResponder`] answers UDP discovery probes on 46002.
+//! * Sender = client: [`ControlClient`] connects (found via UDP broadcast
+//!   probe or typed in), then streams UDP audio packets
 //!   produced by `SenderEngine::push_pcm` with [`AudioSocket::send_to`].
 //!
 //! # Threading model
@@ -25,7 +25,9 @@
 //!   writer thread.
 //! * [`AudioSocket`] is unthreaded: the host calls `recv_filtered` from its
 //!   receive thread and `send_to` from its send thread.
-//! * `mdns-sd` runs its own daemon thread behind [`MdnsDiscovery`].
+//! * [`BroadcastResponder`] runs one reply thread with a 100 ms poll slice
+//!   (mDNS was removed 2026-11-01: the multicast path never worked on the
+//!   target networks, so it only cost a daemon thread and port 5353).
 //!
 //! Everything here may block; nothing here may be called from an audio RT
 //! callback (hb_audio_win discipline).
@@ -101,9 +103,9 @@ pub mod clock;
 pub mod control_client;
 pub mod control_server;
 pub mod discovery_broadcast;
+pub mod endpoint;
 pub mod frame;
 pub mod keepalive;
-pub mod mdns;
 
 pub use hb_core::types::MAX_SOURCES;
 
@@ -123,19 +125,15 @@ pub use discovery_broadcast::{
     BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket, local_ipv4_interfaces,
     probe, probe_group, probe_sweep, probe_with_unicast, subnet_hosts,
 };
+pub use endpoint::ReceiverEndpoint;
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
 pub use keepalive::{KeepaliveTracker, TickAction};
-pub use mdns::{
-    Discovery, DiscoveryEvent, FakeDiscovery, MDNS_SERVICE_TYPE, MdnsDiscovery, ReceiverEndpoint,
-    TXT_KEY_GID, TXT_KEY_NAME, TXT_KEY_VERSION, next_receiver,
-};
 
 /// TCP control port (receiver listens).
 pub const CTRL_PORT: u16 = 46000;
 /// UDP audio port (receiver binds; sent to clients in `welcome`).
 pub const AUDIO_PORT: u16 = 46001;
-/// mDNS service type in short form (docs/protocol.md §0).
-pub const MDNS_SERVICE: &str = "_harmonicbus._tcp";
+
 /// Idle seconds before a side sends a keepalive ping.
 pub const KEEPALIVE_SECS: u64 = 10;
 /// Seconds without any inbound message before the peer is declared dead.

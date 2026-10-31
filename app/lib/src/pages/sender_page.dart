@@ -383,6 +383,18 @@ class _SenderPageState extends State<SenderPage> {
     } on Object catch (error) {
       if (!mounted) return;
       showBridgeError(context, s, error, receiver: false, stopping: running);
+      // 连不上且这台设备本来就被标成"可能已离线"：直接把它从列表剔除，
+      // 免得灰显的行一直挂着、用户反复点同一个已离线的设备。
+      if (!running) {
+        final instance = _selectedInstance;
+        if (instance != null &&
+            _hosts.any((h) => h.instance == instance && h.stale)) {
+          setState(() {
+            _hosts = _hosts.where((h) => h.instance != instance).toList();
+            _selectedInstance = null;
+          });
+        }
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -662,6 +674,10 @@ class _SenderPageState extends State<SenderPage> {
                       _HostTile(
                         title: host.name,
                         subtitle: host.address,
+                        // 丢了几轮应答：灰显提示，但不从列表移除——
+                        // 直接移除会让列表跳（现场报告的核心问题）。
+                        stale: host.stale,
+                        staleLabel: s.deviceMaybeOffline,
                         selected: _selectedInstance == host.instance,
                         enabled: !running,
                         onTap: () => _selectHost(host.instance),
@@ -755,6 +771,8 @@ class _HostTile extends StatelessWidget {
   const _HostTile({
     required this.title,
     this.subtitle,
+    this.stale = false,
+    this.staleLabel = '',
     required this.selected,
     required this.enabled,
     required this.onTap,
@@ -762,6 +780,14 @@ class _HostTile extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+
+  /// 长时间没应答：可能已离线。这一行灰显，但仍可点（设备也可能只是丢了几轮
+  /// 广播，连接还能成功）。
+  final bool stale;
+
+  /// [stale] 为真时显示在地址下面的提示文案。
+  final String staleLabel;
+
   final bool selected;
   final bool enabled;
   final VoidCallback onTap;
@@ -803,12 +829,22 @@ class _HostTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           fontSize: 13,
-                          color: enabled ? c.foreground : c.disabledText,
+                          color: !enabled
+                              ? c.disabledText
+                              : (stale ? c.textTertiary : c.foreground),
                         ),
                       ),
                       if (subtitle != null)
                         Text(
                           subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(fontSize: 11, color: c.textTertiary),
+                        ),
+                      if (stale)
+                        Text(
+                          staleLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.labelSmall

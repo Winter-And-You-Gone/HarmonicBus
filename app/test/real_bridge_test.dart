@@ -180,19 +180,22 @@ void main() {
       );
     });
 
-    test('mapDiscovered：gen 发现项 → UI 字段一一对应', () {
+    test('mapDiscovered：gen 发现项 → UI 字段一一对应（含 stale）', () {
       const genDiscovered = gen.DiscoveredReceiver(
         instance: 'living-room',
         name: '客厅接收端',
         host: '192.168.1.20',
         port: 46000,
         address: '192.168.1.20:46000',
+        stale: true,
       );
       final ui = RealBridge.mapDiscovered(genDiscovered);
       expect(ui.instance, 'living-room');
       expect(ui.name, '客厅接收端');
       expect(ui.host, '192.168.1.20');
       expect(ui.address, '192.168.1.20:46000');
+      // 丢了几轮应答的设备仍出现在列表里，只是标记为可能已离线。
+      expect(ui.stale, isTrue);
     });
 
     test('mapLinkQuality：Rust 分档一一映射', () {

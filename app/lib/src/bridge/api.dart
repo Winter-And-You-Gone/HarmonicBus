@@ -173,12 +173,13 @@ class DiscoveredHost {
     required this.name,
     required this.host,
     required this.address,
+    this.stale = false,
   });
 
-  /// mDNS 实例名（接收端在线期间稳定的身份）。
+  /// 稳定身份（接收端持续应答期间不变）。
   final String instance;
 
-  /// 展示名（TXT `name`，缺失时为 instance）。
+  /// 展示名（接收端上报的名字，缺失时为 instance）。
   final String name;
 
   /// 解析后的 IP（不含端口）。
@@ -186,6 +187,12 @@ class DiscoveredHost {
 
   /// `host:port`，可直接作为发送目标。
   final String address;
+
+  /// 连续几轮探测都没应答：可能已离线。
+  ///
+  /// 仍然留在列表里（单轮丢应答不代表设备走了，直接移除会让列表跳），
+  /// 界面灰显提示；点连接失败时才剔除。
+  final bool stale;
 }
 
 /// 桥抽象：页面只依赖本接口，不接触具体实现。

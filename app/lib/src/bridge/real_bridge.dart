@@ -615,7 +615,7 @@ class RealBridge implements HarmonicBusBridge {
 
   // —— gen → UI 快照映射（纯函数，供单测覆盖） ——
 
-  /// Rust mDNS 发现项 → UI 类型（字段一一对应，端口已并入 address）。
+  /// Rust 发现项 → UI 类型（字段一一对应，端口已并入 address）。
   @visibleForTesting
   static DiscoveredHost mapDiscovered(gen.DiscoveredReceiver receiver) =>
       DiscoveredHost(
@@ -623,6 +623,7 @@ class RealBridge implements HarmonicBusBridge {
         name: receiver.name,
         host: receiver.host,
         address: receiver.address,
+        stale: receiver.stale,
       );
 
   /// Rust `LinkQuality` → UI 分档（字段语义一致，仅解耦生成代码）。

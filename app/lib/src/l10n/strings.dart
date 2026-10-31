@@ -32,6 +32,7 @@ class Strings {
     required this.discoveredHosts,
     required this.discoverySearching,
     required this.discoveryEmpty,
+    required this.deviceMaybeOffline,
     required this.discoveryUnavailable,
     required this.discoveryRetry,
     required this.hostManual,
@@ -179,6 +180,9 @@ class Strings {
 
   /// 搜索中列表仍为空时的补充说明。
   final String discoveryEmpty;
+
+  /// 设备连续几轮探测没应答时的灰显提示。
+  final String deviceMaybeOffline;
 
   /// mDNS 浏览启动失败（回退手动输入）。
   final String discoveryUnavailable;
@@ -385,6 +389,7 @@ class Strings {
     discoveredHosts: '自动发现',
     discoverySearching: '正在搜索接收端…',
     discoveryEmpty: '暂未发现接收端，请确认接收端已启动并处于同一局域网',
+    deviceMaybeOffline: '可能已离线',
     discoveryUnavailable: '自动发现不可用，请手动输入接收端 IP',
     discoveryRetry: '重新搜索',
     hostManual: '手动输入',
@@ -444,7 +449,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.8.2',
+    versionFooter: 'HarmonicBus v1.9.0',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -518,6 +523,7 @@ class Strings {
     discoveredHosts: 'Discovered',
     discoverySearching: 'Searching for receivers…',
     discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
+    deviceMaybeOffline: 'Maybe offline',
     discoveryUnavailable:
         'Auto-discovery unavailable. Enter the receiver IP manually.',
     discoveryRetry: 'Search again',
@@ -579,7 +585,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.8.2',
+    versionFooter: 'HarmonicBus v1.9.0',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

@@ -1001,12 +1001,14 @@ impl SseDecode for crate::api::discovery::DiscoveredReceiver {
         let mut var_host = <String>::sse_decode(deserializer);
         let mut var_port = <u16>::sse_decode(deserializer);
         let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_stale = <bool>::sse_decode(deserializer);
         return crate::api::discovery::DiscoveredReceiver {
             instance: var_instance,
             name: var_name,
             host: var_host,
             port: var_port,
             address: var_address,
+            stale: var_stale,
         };
     }
 }
@@ -1367,6 +1369,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::discovery::DiscoveredReceiver
             self.host.into_into_dart().into_dart(),
             self.port.into_into_dart().into_dart(),
             self.address.into_into_dart().into_dart(),
+            self.stale.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -1652,6 +1655,7 @@ impl SseEncode for crate::api::discovery::DiscoveredReceiver {
         <String>::sse_encode(self.host, serializer);
         <u16>::sse_encode(self.port, serializer);
         <String>::sse_encode(self.address, serializer);
+        <bool>::sse_encode(self.stale, serializer);
     }
 }
 

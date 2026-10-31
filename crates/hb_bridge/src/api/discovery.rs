@@ -1,11 +1,12 @@
-//! Sender-side receiver discovery (docs/protocol.md §0): browse
-//! `_harmonicbus._tcp` and stream the visible receivers to the UI.
+//! Sender-side receiver discovery (docs/protocol.md §0.1): probe UDP
+//! broadcast and stream the visible receivers to the UI.
 //!
 //! The stream pushes the **full current list** every poll tick (initially
-//! empty, then as mDNS resolves). A `Down` event removes the entry; the UI
-//! treats the list as authoritative while the session is running. Discovery
-//! is best effort: an mDNS daemon failure surfaces as a Dart exception and
-//! the UI falls back to manual host entry.
+//! empty, then as receivers answer). Each entry carries `stale` when it has
+//! stopped answering for a few probes; those stay in the list (greying out)
+//! until the TTL expires, because dropping them on the first missed reply made
+//! the list jump. Discovery is best effort: no receivers found is an empty
+//! list, and the UI can always fall back to a typed address.
 
 use std::sync::Arc;
 use std::thread;
@@ -16,16 +17,16 @@ use anyhow::Result;
 use crate::frb_generated::{RustAutoOpaque, StreamSink};
 use crate::session;
 
-/// Poll cadence of the pusher thread. mDNS announcements are asynchronous;
-/// 500 ms keeps the list responsive without busy-looping.
+/// Poll cadence of the pusher thread. Probes run at most once a second (see
+/// `DiscoveryCore`); 500 ms keeps the UI responsive without busy-looping.
 const POLL_PERIOD: Duration = Duration::from_millis(500);
 
 /// One receiver found by discovery, shaped for the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscoveredReceiver {
-    /// mDNS instance name (stable identity while the receiver is up).
+    /// Stable identity while the receiver keeps answering (`bcast-<ip>`).
     pub instance: String,
-    /// Display name from TXT `name` (falls back to the instance).
+    /// Display name reported by the receiver (falls back to the instance).
     pub name: String,
     /// Resolved IP address (no port).
     pub host: String,
@@ -33,16 +34,24 @@ pub struct DiscoveredReceiver {
     pub port: u16,
     /// `host:port`, ready to pass to `SenderSession::start`.
     pub address: String,
+    /// No reply for a few probes: probably gone, shown greyed out.
+    ///
+    /// The entry stays in the list on purpose (a device that misses a few
+    /// broadcast rounds is usually still there, and dropping it made the list
+    /// jump). The UI greys it out and retries/removes on a failed connect.
+    pub stale: bool,
 }
 
-impl From<hb_net::ReceiverEndpoint> for DiscoveredReceiver {
-    fn from(ep: hb_net::ReceiverEndpoint) -> Self {
+impl From<session::SnapshotEntry> for DiscoveredReceiver {
+    fn from(entry: session::SnapshotEntry) -> Self {
+        let ep = entry.ep;
         Self {
             instance: ep.instance,
             name: ep.name,
             host: ep.addr.ip().to_string(),
             port: ep.addr.port(),
             address: ep.addr.to_string(),
+            stale: entry.stale,
         }
     }
 }
@@ -54,10 +63,11 @@ impl From<hb_net::ReceiverEndpoint> for DiscoveredReceiver {
 pub struct DiscoverySession(pub(crate) RustAutoOpaque<Arc<session::DiscoveryCore>>);
 
 impl DiscoverySession {
-    /// Open the mDNS daemon and start browsing for `group`'s receivers
-    /// (`""` = 默认群组). Fails only when the daemon or browse setup fails
-    /// (e.g. no network stack); no receivers found is an empty stream, not
-    /// an error.
+    /// Start probing for `group`'s receivers (`""` = 默认群组).
+    ///
+    /// Infallible in practice: the probe socket is opened per poll and its
+    /// failure is reported through the diagnostics text. No receivers found is
+    /// an empty stream, not an error.
     pub fn start(group: String) -> Result<DiscoverySession> {
         let core = session::DiscoveryCore::start(group)?;
         Ok(Self(RustAutoOpaque::new(core)))
@@ -112,12 +122,13 @@ mod tests {
             name: "客厅接收端".into(),
             gid: None,
         };
-        let d = DiscoveredReceiver::from(ep);
+        let d = DiscoveredReceiver::from(session::SnapshotEntry { ep, stale: false });
         assert_eq!(d.instance, "living-room");
         assert_eq!(d.name, "客厅接收端");
         assert_eq!(d.host, "192.168.1.20");
         assert_eq!(d.port, 46000);
         assert_eq!(d.address, "192.168.1.20:46000");
+        assert!(!d.stale, "刚应答的设备不是 stale");
     }
 
     #[test]
@@ -131,7 +142,7 @@ mod tests {
             name: "v6".into(),
             gid: None,
         };
-        let d = DiscoveredReceiver::from(ep);
+        let d = DiscoveredReceiver::from(session::SnapshotEntry { ep, stale: false });
         assert_eq!(d.host, "fe80::1");
         assert_eq!(d.address, "[fe80::1]:46000");
     }

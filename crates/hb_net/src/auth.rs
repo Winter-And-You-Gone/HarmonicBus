@@ -123,7 +123,7 @@ pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Wire-format gid as 16 lowercase hex chars (mDNS TXT `gid` value).
+/// Wire-format gid as 16 lowercase hex chars (group fingerprint).
 pub fn gid_hex(gid: &[u8; GID_LEN]) -> String {
     hex_encode(gid)
 }

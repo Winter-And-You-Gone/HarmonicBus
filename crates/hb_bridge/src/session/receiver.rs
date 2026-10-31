@@ -1,5 +1,5 @@
 //! Receiver-side session for the Flutter app: assembles `ControlServer` +
-//! `AudioSocket` + mDNS + `ReceiverEngine` into one start/stop object.
+//! `AudioSocket` + UDP discovery + `ReceiverEngine` into one start/stop object.
 //! Wiring mirrors `crates/hb_host/src/receiver.rs` (第 2 期接线裁定): a UDP
 //! thread forwards datagrams to an engine-owner thread that polls
 //! `events()`/`stats()` at 1 Hz and re-applies source names idempotently;
@@ -31,8 +31,8 @@ use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
 use hb_net::{
-    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, Discovery,
-    MdnsDiscovery, ServerConfig, ServerEvent, StreamFilter,
+    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, ServerConfig,
+    ServerEvent, StreamFilter,
 };
 
 #[cfg(target_os = "android")]
@@ -67,7 +67,7 @@ pub(crate) enum PlaybackMode {
 
 /// Everything `ReceiverCore::start` needs. Production callers use
 /// [`ReceiverOptions::production`]; tests bind ephemeral loopback ports and
-/// switch off mDNS.
+/// switch discovery off.
 pub(crate) struct ReceiverOptions {
     pub name: String,
     /// Jitter buffer target watermark in ms (engine clamps to 2..=250).
@@ -80,7 +80,7 @@ pub(crate) struct ReceiverOptions {
     pub ctrl_bind: SocketAddr,
     /// UDP audio bind address (production: `0.0.0.0:46001`).
     pub audio_bind: SocketAddr,
-    /// mDNS advertise `_harmonicbus._tcp` (best effort; failure is a warning).
+    /// Answer UDP discovery probes (best effort; failure is a warning).
     pub advertise: bool,
     /// Render endpoint friendly name for playback; `None` = default device.
     /// Windows-only (Android/HarmonyOS pick the system output themselves).
@@ -130,9 +130,7 @@ struct Running {
     udp_thread: JoinHandle<()>,
     owner_thread: JoinHandle<()>,
     pull_thread: Option<JoinHandle<()>>,
-    /// Dropping stops the mDNS advertise.
-    _mdns: Option<MdnsDiscovery>,
-    /// Dropping stops the UDP-broadcast discovery responder (§0.1 fallback).
+    /// Dropping stops the UDP-broadcast discovery responder (§0.1).
     _bcast: Option<BroadcastResponder>,
 }
 
@@ -190,28 +188,11 @@ impl ReceiverCore {
         let ctrl_addr = server.local_addr();
 
         let group = (!opts.group.is_empty()).then_some(opts.group.as_str());
-        let mdns = if opts.advertise {
-            match MdnsDiscovery::new() {
-                Ok(m) => {
-                    if let Err(e) = m.advertise(ctrl_addr.port(), &opts.name, group) {
-                        eprintln!("hb_bridge rx: mDNS advertise failed: {e}");
-                    }
-                    Some(m)
-                }
-                Err(e) => {
-                    eprintln!(
-                        "hb_bridge rx: mDNS unavailable ({e}); senders must use the direct address"
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
 
-        // UDP-broadcast discovery responder (protocol.md §0.1 fallback): the
-        // mDNS path can be filtered by APs / phone multicast locks; broadcast
-        // is not. Bind failure degrades to mDNS-only with a warning.
+        // UDP-broadcast discovery responder (protocol.md §0.1): the only
+        // discovery channel since mDNS was removed (2026-11-01 — the multicast
+        // path never resolved a receiver on the target networks). A bind
+        // failure only degrades to "type the address by hand".
         let bcast = if opts.advertise {
             match BroadcastResponder::bind(opts.name.clone(), ctrl_addr.port(), group) {
                 Ok(r) => Some(r),
@@ -232,7 +213,7 @@ impl ReceiverCore {
         let filter = Arc::new(StreamFilter::new());
 
         // Playback driver. On failure: nothing has been spawned yet except
-        // the server/mDNS, so a mini-cleanup suffices. The rt handle goes
+        // the server/discovery, so a mini-cleanup suffices. The rt handle goes
         // through a parking slot so a later device switch can reuse it.
         let rt_slot = Arc::new(Mutex::new(Some(rt)));
         let playback = start_playback(&opts, &stop, &rt_slot);
@@ -240,7 +221,6 @@ impl ReceiverCore {
             Ok(v) => v,
             Err(e) => {
                 server.shutdown();
-                drop(mdns);
                 drop(bcast);
                 return Err(e);
             }
@@ -436,7 +416,6 @@ impl ReceiverCore {
                 udp_thread,
                 owner_thread,
                 pull_thread,
-                _mdns: mdns,
                 _bcast: bcast,
             })),
             rt_slot,
@@ -446,7 +425,8 @@ impl ReceiverCore {
 
     /// Switch the playback endpoint **while the session keeps running**
     /// (2026-10-29). The engine, its jitter buffers, the TCP/UDP session and
-    /// the mDNS advertisement are untouched: only the platform playback
+    /// the UDP session and the discovery responder are untouched: only the
+    /// platform playback
     /// worker is replaced. Dropping the old worker stops it and its callback
     /// hands `ReceiverRt` back through the parking slot, so the new worker
     /// picks up the very same mixer state (no reset, no re-buffer).
@@ -548,7 +528,6 @@ impl ReceiverCore {
             r.audio.stop(); // unblocks recv_filtered; the UDP thread exits
             let _ = r.udp_thread.join();
             r.server.shutdown();
-            drop(r._mdns); // stop_advertise
         }
         self.shared.running.store(false, Ordering::SeqCst);
 

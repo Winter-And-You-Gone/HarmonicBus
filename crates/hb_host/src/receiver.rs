@@ -1,4 +1,4 @@
-//! `hb_host receiver`: TCP control server + mDNS advertise + UDP audio into
+//! `hb_host receiver`: TCP control server + UDP discovery + UDP audio into
 //! `ReceiverEngine`, mixed to the default output through `ReceiverRt`.
 //!
 //! Threading (docs/ffi.md split-engine contract): the main thread owns the
@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{DEFAULT_NAME, EngineConfig, EngineEvent, MAX_SOURCES, SourceId};
 use hb_net::{
-    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, Discovery, GroupConfig,
-    MdnsDiscovery, ServerConfig, ServerEvent, StreamFilter,
+    AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, GroupConfig,
+    ServerConfig, ServerEvent, StreamFilter,
 };
 
 /// Max UDP audio datagram: 24 B header + 120 frames × 2ch × 4 B.
@@ -59,22 +59,9 @@ pub fn run(
         }
     );
 
-    let mdns = match MdnsDiscovery::new() {
-        Ok(m) => Some(m),
-        Err(e) => {
-            eprintln!("warning: mDNS unavailable ({e}); senders must use --peer");
-            None
-        }
-    };
-    if let Some(m) = &mdns
-        && let Err(e) = m.advertise(CTRL_PORT, &name, group_opt)
-    {
-        eprintln!("warning: mDNS advertise failed: {e}");
-    }
-
-    // Broadcast discovery responder (protocol.md §0.1): survives APs that
-    // filter multicast; bind failure just means mDNS-only discovery. Kept in
-    // scope so the responder lives until the receiver shuts down.
+    // Broadcast discovery responder (protocol.md §0.1): the only discovery
+    // channel (mDNS removed 2026-11-01). Bind failure just means senders must
+    // pass --peer. Kept in scope so the responder lives until shutdown.
     let _bcast = match BroadcastResponder::bind(name.clone(), CTRL_PORT, group_opt) {
         Ok(r) => Some(r),
         Err(e) => {
@@ -268,7 +255,6 @@ pub fn run(
     audio.stop(); // unblocks recv_filtered; the UDP thread exits
     let _ = udp_thread.join();
     server.shutdown();
-    drop(mdns); // stop_advertise
     eprintln!("receiver stopped");
     Ok(())
 }

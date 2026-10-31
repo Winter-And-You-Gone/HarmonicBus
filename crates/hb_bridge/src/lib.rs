@@ -6,7 +6,7 @@
 //! 第 2 期接线裁定): UDP thread → engine-owner thread with 1 Hz
 //! `events()`/`stats()` polling and idempotent source-name re-application,
 //! `drop_session` + 50 ms flush before shutdown, control/keepalive/reconnect
-//! on TCP, audio on UDP. Discovery browses mDNS and streams the receiver
+//! on TCP, audio on UDP. Discovery probes UDP broadcast and streams the receiver
 //! list (第 6 期).
 //!
 //! Iron rule (docs/architecture.md): **audio data never crosses the FFI.**

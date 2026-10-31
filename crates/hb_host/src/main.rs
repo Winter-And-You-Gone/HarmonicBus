@@ -66,7 +66,7 @@ struct Cli {
 enum Command {
     /// Aggregate senders' audio to this machine's default output.
     Receiver {
-        /// Display name (mDNS TXT `name`, engine source label).
+        /// Display name (announced by the receiver, engine source label).
         #[arg(long)]
         name: Option<String>,
         /// Jitter-buffer target preset (protocol §3).
@@ -124,7 +124,7 @@ enum Command {
         #[arg(long, default_value_t = 10, requires = "soak")]
         minutes: u64,
     },
-    /// mDNS diagnostic: browse `_harmonicbus._tcp` and print Up/Down events
+    /// Discovery diagnostic: probe UDP broadcast and print what answers
     /// (checks whether a running receiver is discoverable from this machine).
     Browse {
         /// How long to browse before exiting (seconds).
