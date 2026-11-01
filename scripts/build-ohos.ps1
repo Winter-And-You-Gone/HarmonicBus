@@ -103,6 +103,36 @@ try {
 $hap = Join-Path $HarmonyDir 'entry\build\default\outputs\default\entry-default-unsigned.hap'
 if (-not (Test-Path $hap)) { throw "HAP not produced at $hap" }
 Write-Host "`nHAP: $hap" -ForegroundColor Green
+
+# .app 包：AppGallery 上架要的是这个格式（内含 HAP + pack.info + pac.json），
+# 不是单个 HAP。用 assembleApp 产出，注意**不能**加 --mode module，
+# 否则 hvigor 报 "Task 'assembleApp' was not found"。
+Write-Step 'Packing .app bundle (AppGallery upload format)'
+Push-Location $HarmonyDir
+try {
+    # assembleApp 会拒绝覆盖已存在的产物，先清掉旧的。
+    $appOutDir = Join-Path $HarmonyDir 'build\outputs\default'
+    if (Test-Path $appOutDir) {
+        Get-ChildItem $appOutDir -Filter '*.app' -ErrorAction SilentlyContinue | Remove-Item -Force
+    }
+    & $hvigor assembleApp -p product=default --no-daemon
+    if ($LASTEXITCODE -ne 0) { throw "hvigor assembleApp failed ($LASTEXITCODE)" }
+} finally {
+    Pop-Location
+}
+$appBundle = Get-ChildItem (Join-Path $HarmonyDir 'build\outputs\default') -Filter '*.app' -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if ($appBundle) {
+    # 同步拷一份到 dist\，方便上传 AppGallery。
+    $distDir = Join-Path $RepoRoot 'dist'
+    New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+    $distApp = Join-Path $distDir 'HarmonicBus-HarmonyOS.app'
+    Copy-Item $appBundle.FullName $distApp -Force
+    Write-Host "APP: $($appBundle.FullName)" -ForegroundColor Green
+    Write-Host "APP (dist): $distApp" -ForegroundColor Green
+} else {
+    Write-Host 'WARN: no .app bundle produced (assembleApp skipped?)' -ForegroundColor Yellow
+}
 Write-Host 'Signing: the HAP above is UNSIGNED. Sign it with your own certificate:'
 Write-Host '  scripts\sign-ohos.ps1 -StoreFile <your.p12> -StorePassword *** -KeyAlias <alias> -KeyPassword *** -CertFile <your.cer> -ProfileFile <your.p7b>'
 Write-Host '  scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid>   # ad-hoc, for your own device/emulator only'

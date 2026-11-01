@@ -158,14 +158,64 @@ AppGallery Connect 当前套餐）；且每加一台都要重签。人多就不�
 
 ### 路线 2：发布证书 + AppGallery（正式分发）
 
-1. AppGallery Connect → 证书、APP ID 和 Profile → 申请**发布证书**与
-   **发布 Profile**（无需 udid）
-2. 用它签 HAP：`scripts\sign-ohos.ps1 -StoreFile ... -ProfileFile <release.p7b> ...`
-3. 打成 `.app` 包（AppGallery 要求）：SDK 自带 `app_packing_tool.jar`
-4. 上传 AppGallery Connect → 审核 → 用户从应用市场安装
+目标：审核后任意设备都能从应用市场安装。**这是唯一能给不特定用户的路**。
 
-审核通过后任何设备都能装。不想公开上架可以用
-**内部测试 / 邀请测试**：同样上传到 AppGallery，但只对邀请名单可见。
+#### 第 1 步：准备账号与实名认证
+
+- 注册华为开发者账号（developer.huawei.com）
+- 完成**企业或个人实名认证** —— 未认证账号发不了应用
+- 在 AppGallery Connect 创建应用，填入包名 `dev.harmonicbus.harmony`
+  （必须与 `harmonyos/AppScope/app.json5` 完全一致，创建后不能改）
+
+#### 第 2 步：申请发布证书与发布 Profile
+
+AppGallery Connect → 「证书、APP ID 和 Profile」：
+
+1. **新增证书** → 下载 `.cer`（证书链）与 `.p12`（密钥库）
+2. **新增 Profile** → 选发布类型（release），绑定刚才的证书与应用
+   → 得到 `.p7b`
+
+发布 Profile 的关键字段是 `app-distribution-type`，**没有 `device-ids`**
+（对比 debug Profile 有）—— 这就是不绑设备的原因。
+
+#### 第 3 步：配置 signingConfigs 并打包
+
+**必须用 DevEco Studio 配，命令行做不了** —— 原因见下方「密码必须是加密串」。
+
+1. DevEco 打开 `harmonyos/` → File → Project Structure → Signing Configs
+2. 取消勾选 *Automatically generate signature*（否则它会生成调试签名）
+3. 手动填：Store File（`.p12`）、Store Password、Key Alias、Key Password、
+   Profile File（`.p7b`）、Certpath（`.cer`）
+4. DevEco 会把配置写进 `harmonyos/build-profile.json5` 的 `signingConfigs`
+5. 打包：`scripts\build-ohos.ps1`（它现在同时产出 HAP 与 `.app`）
+
+> **密码必须是加密串**（长度 ≥ 32），不是明文。直接在 json 里填明文会报
+> `The length of the storePassword or keyPassword field in the signature
+> configuration is less than 32`。加密由 DevEco 完成，命令行无法生成。
+
+#### 第 4 步：上传应用市场
+
+`scripts\build-ohos.ps1` 会产出：
+
+- `dist\HarmonicBus-HarmonyOS.app` —— **上传用这个**
+- `dist\HarmonicBus-HarmonyOS.hap` —— 单模块 HAP，本地测试用
+
+`.app` 包里是 `entry-default.hap` + `pack.info` + `pac.json`。
+
+AppGallery Connect → 应用信息 → 版本管理 → 上传 `.app` → 填商店信息
+（截图、描述、隐私政策）→ 提交审核。
+
+不想公开上架：用 **内部测试** 或 **邀请测试** —— 同样上传到 AppGallery，
+但只对测试名单可见，不需要公开审核。
+
+#### 常见报错
+
+| 报错 | 含义 | 处理 |
+|---|---|---|
+| `storePassword ... less than 32` | 填了明文密码 | 用 DevEco 配置，不要手写 json |
+| `--out-path file already existed` | `.app` 已存在 | 删掉旧产物（脚本已自动清） |
+| `Task 'assembleApp' was not found` | 加了 `--mode module` | `assembleApp` 不能带 `--mode module` |
+| `grant request permissions failed` | Profile 与设备不匹配 | 发布 Profile 不应绑 udid，检查是否拿错了调试 Profile |
 
 ### 路线 3：企业内部应用
 
