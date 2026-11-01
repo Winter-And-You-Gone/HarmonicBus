@@ -102,7 +102,14 @@ try {
 
 $hap = Join-Path $HarmonyDir 'entry\build\default\outputs\default\entry-default-unsigned.hap'
 if (-not (Test-Path $hap)) { throw "HAP not produced at $hap" }
+# 同步到 dist：之前只同步了 .app，导致 dist 里的 HAP 长期是旧包
+# （实际发生过：dist 里残留了两代前、包名还是被拒那个的 HAP）。
+$distDir = Join-Path $RepoRoot 'dist'
+New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+$distHap = Join-Path $distDir 'HarmonicBus-HarmonyOS.hap'
+Copy-Item $hap $distHap -Force
 Write-Host "`nHAP: $hap" -ForegroundColor Green
+Write-Host "HAP (dist): $distHap" -ForegroundColor Green
 
 # .app 包：AppGallery 上架要的是这个格式（内含 HAP + pack.info + pac.json），
 # 不是单个 HAP。用 assembleApp 产出，注意**不能**加 --mode module，
