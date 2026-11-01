@@ -167,7 +167,7 @@ AppGallery Connect 当前套餐）；且每加一台都要重签。人多就不�
 1. **不能含保留字 `harmony`** —— 会被拒：
    `应用包名中包含敏感词或者保留字符 "harmony"`
 2. **不能与 Android 包名相同** —— 官方明确要求（本项目 Android 是
-   `dev.harmonicbus.harmonic_bus`）
+   `xyz.haoea.harmonicbus`）
 3. **全球唯一**
 
 本项目当前用：**`xyz.haoea.harmonicbus`**
@@ -190,7 +190,7 @@ xyz . haoea . harmonicbus
 > 注意区分：**`harmonic`（产品名）不是保留字，`harmony`（系统名）是**。
 > `harmonicbus` 不含 `harmony` 子串，所以合规。
 >
-> 另：`dev.` 开头的旧包名（Android 仍在用 `dev.harmonicbus.harmonic_bus`）
+> 另：`dev.` 开头的旧包名（Android 仍在用 `xyz.haoea.harmonicbus`）
 > 并不对应作者真实拥有的域名，严格说不合反写域名规范。
 
 改包名需同时改这些地方（全仓共 3 处）：
@@ -295,7 +295,7 @@ AppGallery Connect → 应用信息 → 版本管理 → 上传 `.app` → 填�
   无 BOM 时 Windows PowerShell 5.1 会按 ANSI 读取，解析错乱并报
   `The variable '$xxx' cannot be retrieved`——看上去像变量问题，实际是编码问题。
 - 自签名 HAP 的包名以 `AppScope/app.json5` 为准（本项目是
-  `xyz.haoea.harmonicbus`，与 Android 的 `dev.harmonicbus.harmonic_bus` 不同）——
+  `xyz.haoea.harmonicbus`，与 Android 的 `xyz.haoea.harmonicbus` 不同）——
   用错包名 `aa start` 会报 `The specified ability does not exist`
 
 ### 验证签名是否有效

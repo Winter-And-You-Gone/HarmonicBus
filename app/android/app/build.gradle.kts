@@ -19,7 +19,7 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-    namespace = "dev.harmonicbus.harmonic_bus"
+    namespace = "xyz.haoea.harmonicbus"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -31,7 +31,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.harmonicbus.harmonic_bus"
+        applicationId = "xyz.haoea.harmonicbus"
         // minSdk 29：AudioPlaybackCapture 自 Android 10 (API 29) 起才可用，
         // 采集端系统声音采集依赖它（docs/architecture.md）。
         // targetSdk 36：Android 16 基线；compileSdk 随 Flutter 插件（36）。

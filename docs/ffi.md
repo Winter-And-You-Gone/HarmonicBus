@@ -56,7 +56,7 @@ fn stats(&self) -> SenderStats
   - `stop()`：停止浏览并结束推送线程；幂等。
   - 发现不到接收端是空列表，不是错误；daemon 启动失败才抛异常，UI 回退手动输入。
   - Android 需要 `WifiManager.MulticastLock` 才能稳定收到组播；Dart 通过平台通道
-    `dev.harmonicbus/platform#setMulticastLock(bool)` 申请/释放（Kotlin 侧引用计数）。
+    `xyz.haoea.harmonicbus/platform#setMulticastLock(bool)` 申请/释放（Kotlin 侧引用计数）。
 
 ### 群组（2026-10-28）
 

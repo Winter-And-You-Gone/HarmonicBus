@@ -1,0 +1,248 @@
+package xyz.haoea.harmonicbus
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import xyz.haoea.harmonicbus.capture.ActivityCaptureEffects
+import xyz.haoea.harmonicbus.capture.CaptureAuthStateMachine
+import xyz.haoea.harmonicbus.capture.CaptureBridge
+import xyz.haoea.harmonicbus.capture.CaptureForegroundService
+import xyz.haoea.harmonicbus.capture.ConsentGrant
+import xyz.haoea.harmonicbus.playback.MulticastLockController
+import xyz.haoea.harmonicbus.playback.ReceiverBridge
+import xyz.haoea.harmonicbus.playback.ReceiverForegroundService
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Flutter host + capture-flow wiring (采集通路第 4 期). The Dart UI never
+ * touches capture: the Kotlin side polls the Rust session (isSenderActive)
+ * and drives the MediaProjection authorization state machine — consent
+ * dialog → foreground service → AudioRecord → JNI feed (docs/ffi.md
+ * 「Android JNI」; audio never crosses Dart).
+ *
+ * Host is FlutterFragmentActivity (not FlutterActivity): the modern Activity
+ * Result API (registerForActivityResult, 任务 1) needs androidx
+ * ComponentActivity, which only the FragmentActivity flavor provides.
+ */
+class MainActivity : FlutterFragmentActivity() {
+
+    private lateinit var machine: CaptureAuthStateMachine
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            machine.onNotificationPermissionResult(granted)
+        }
+
+    private val consentLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            machine.onConsentResult(
+                result.resultCode == Activity.RESULT_OK,
+                ConsentGrant(result.resultCode, result.data),
+            )
+        }
+
+    private var poller: java.util.concurrent.ScheduledExecutorService? = null
+
+    /** Last poller snapshot pushed to logcat (state-change logging only). */
+    private var lastLoggedState: String? = null
+
+    /** Poller results hop here; service start/stop must run on the main thread. */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var platformChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        machine = CaptureAuthStateMachine(
+            effects = ActivityCaptureEffects(
+                appContext = applicationContext,
+                activity = this,
+                notificationPermissionLauncher = notificationPermissionLauncher,
+                consentLauncher = consentLauncher,
+            ),
+            stopper = CaptureBridge,
+            permissionGate = {
+                // Android 13+: FGS notification needs the runtime permission
+                // to be visible; denial must not block capture.
+                Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+            },
+        )
+        CaptureForegroundService.setListener(machine)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        // mDNS needs a MulticastLock on Android; Dart toggles it through this
+        // channel (the UI is the only discovery lifecycle owner).
+        platformChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLATFORM_CHANNEL,
+        ).apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setMulticastLock" -> {
+                        val held = call.arguments as? Boolean
+                        if (held == null) {
+                            result.error("bad_args", "setMulticastLock expects a Boolean argument", null)
+                        } else {
+                            MulticastLockController.setHeld(applicationContext, held)
+                            result.success(null)
+                        }
+                    }
+                    "diagnostics" -> result.success(buildDiagnostics())
+                    "captureStatus" -> result.success(
+                        "${machine.state} frames=${CaptureForegroundService.framesRead.get()} " +
+                            "bridge=${CaptureBridge.available} active=${CaptureBridge.isSenderActive()}",
+                    )
+                    "senderActive" -> {
+                        val active = call.arguments as? Boolean
+                        if (active == null) {
+                            result.error("bad_args", "senderActive expects a Boolean argument", null)
+                        } else {
+                            // Authoritative Dart-side trigger (the poller is
+                            // diagnostics-only): a fresh start must not be
+                            // swallowed by a stale dialog state, and a false
+                            // poll tick must not cancel it.
+                            android.util.Log.i("hb-host", "senderActive channel: $active")
+                            mainHandler.post { machine.onSenderActiveChanged(active) }
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    /**
+     * Kotlin half of the in-app diagnostics panel: capture authorization
+     * state, notification permission, multicast lock and receiver keep-alive.
+     * Rust appends interfaces/session/discovery; together they explain
+     * "connected but silent" and "discovery empty" field reports.
+     */
+    private fun buildDiagnostics(): String {
+        val notifications =
+            androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+        return buildString {
+            appendLine("android:")
+            appendLine("  captureAuth=${machine.state}")
+            appendLine("  bridgeAvailable=${CaptureBridge.available}")
+            appendLine("  captureService=${CaptureForegroundService.isRunning}")
+            appendLine("  captureFrames=${CaptureForegroundService.framesRead.get()}")
+            appendLine("  notificationsEnabled=$notifications")
+            appendLine("  multicastLock=${MulticastLockController.isHeld()}")
+            appendLine("  receiverService=${ReceiverForegroundService.isRunning}")
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startPoller()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        machine.onHostResumed()
+    }
+
+    override fun onPause() {
+        machine.onHostPaused()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        stopPoller()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        machine.onHostDestroyed()
+        CaptureForegroundService.setListener(null)
+        platformChannel?.setMethodCallHandler(null)
+        platformChannel = null
+        MulticastLockController.releaseAll()
+        super.onDestroy()
+    }
+
+    /**
+     * Polls the Rust session flags for diagnostics and the receiver keep-alive
+     * decision. The capture authorization flow is driven by the Dart
+     * `senderActive` channel instead: the JNI probe can legitimately return
+     * false on devices where System.loadLibrary and Dart's dlopen disagree,
+     * and a false poll tick would otherwise cancel a just-started consent
+     * request (observed as "IDLE while connected").
+     */
+    private fun startPoller() {
+        if (poller != null) return
+        val executor = Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "hb-capture-poll").apply { isDaemon = true }
+        }
+        executor.scheduleWithFixedDelay(
+            {
+                // One bad tick (e.g. a missing JNI symbol on an old .so) must
+                // not kill the poller: scheduleWithFixedDelay suppresses every
+                // later run after an uncaught throw, which would silently
+                // disable the whole capture flow.
+                try {
+                    val senderActive = CaptureBridge.isSenderActive()
+                    val receiverActive = ReceiverBridge.isReceiverActive()
+                    logStateChange(senderActive, receiverActive)
+                    mainHandler.post {
+                        // A posted tick can outlive the activity; applicationContext
+                        // keeps the sync safe and the service is process-scoped.
+                        if (!isFinishing && !isDestroyed) {
+                            ReceiverForegroundService.sync(applicationContext, receiverActive)
+                        }
+                    }
+                } catch (t: Throwable) {
+                    android.util.Log.w("hb-host", "poll tick failed", t)
+                }
+            },
+            POLL_DELAY_MS,
+            POLL_DELAY_MS,
+            TimeUnit.MILLISECONDS,
+        )
+        poller = executor
+    }
+
+    /**
+     * One logcat line per (sender, receiver, auth-state) transition — the
+     * "connected but zero packets sent" class of field reports is otherwise
+     * undiagnosable (a stuck authorization flow is invisible to the UI).
+     */
+    private fun logStateChange(senderActive: Boolean, receiverActive: Boolean) {
+        val snapshot = "sender=$senderActive receiver=$receiverActive auth=${machine.state}"
+        if (snapshot != lastLoggedState) {
+            lastLoggedState = snapshot
+            android.util.Log.i("hb-host", snapshot)
+        }
+    }
+
+    private fun stopPoller() {
+        poller?.shutdownNow()
+        poller = null
+    }
+
+    private companion object {
+        /** Session start → consent dialog latency budget (one poll tick). */
+        const val POLL_DELAY_MS = 150L
+
+        /** Flutter platform channel for Android-only helpers (mDNS multicast lock). */
+        const val PLATFORM_CHANNEL = "xyz.haoea.harmonicbus/platform"
+    }
+}

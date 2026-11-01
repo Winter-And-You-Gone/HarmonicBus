@@ -3,12 +3,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Android 平台通道（与 Kotlin 侧约定：通道名 `dev.harmonicbus/platform`，
+/// Android 平台通道（与 Kotlin 侧约定：通道名 `xyz.haoea.harmonicbus/platform`，
 /// 方法 `setMulticastLock`，位置参数 bool）。
 ///
 /// 只负责按契约调用；引用计数在 Kotlin 侧维护。Dart 侧另有独立布尔状态
 /// 保证 acquire/release 严格配对，避免重复 acquire 泄漏引用计数。
-const MethodChannel platformChannel = MethodChannel('dev.harmonicbus/platform');
+const MethodChannel platformChannel = MethodChannel(
+  'xyz.haoea.harmonicbus/platform',
+);
 
 /// 申请/释放 Android WifiManager.MulticastLock。
 ///

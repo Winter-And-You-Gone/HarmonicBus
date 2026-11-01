@@ -57,7 +57,7 @@ disappearing is a `Down` event (entry removed), not a stream error; only
 daemon/browse setup failures raise. `session::discovery::DiscoveryCore` is
 FFI-free so the polling/mapping logic stays unit-testable. On Android the
 UI acquires a `WifiManager.MulticastLock` through the
-`dev.harmonicbus/platform#setMulticastLock` channel while browsing.
+`xyz.haoea.harmonicbus/platform#setMulticastLock` channel while browsing.
 
 ## Android receiver keep-alive (第 6 期)
 
@@ -92,8 +92,8 @@ never crosses Dart):
 - `CaptureBridge.nativeRequestStopSession()` — full stop (bye) for the
   consent-denied / projection-revoked fallbacks.
 
-The Kotlin side lives in `app/android/app/src/main/kotlin/dev/harmonicbus/
-harmonic_bus/capture/` (authorization state machine, mediaProjection
+The Kotlin side lives in `app/android/app/src/main/kotlin/xyz/haoea/
+harmonicbus/capture/` (authorization state machine, mediaProjection
 foreground service, AudioRecord 48 kHz stereo float-with-16-bit-fallback,
 WifiLock pairing) with JVM unit tests under `app/android/app/src/test/`.
 The `jni = "0.21"` dependency is Android-target-only.
