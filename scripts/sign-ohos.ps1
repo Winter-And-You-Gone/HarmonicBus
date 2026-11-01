@@ -43,8 +43,10 @@ param(
     # --- 方式 2：现生成自签名材料 ---
     [Parameter(ParameterSetName = 'SelfSigned', Mandatory = $true)]
     [switch]$SelfSigned,
+    # 可传多个：-DdeviceUdid a,b,c 或 -DeviceUdid @(a,b,c)。
+    # debug profile 的 device-ids 是数组，把要装的设备 udid 都列上。
     [Parameter(ParameterSetName = 'SelfSigned', Mandatory = $true)]
-    [string]$DeviceUdid,
+    [string[]]$DeviceUdid,
     [Parameter(ParameterSetName = 'SelfSigned')]
     [string]$BundleName = 'dev.harmonicbus.harmony',
 
@@ -121,12 +123,13 @@ if ($SelfSigned) {
         'd["bundle-info"]["bundle-name"] = bundle',
         'd["validity"]["not-before"] = int(time.time()) - 86400',
         'd["validity"]["not-after"] = int(time.time()) + 86400 * 365',
-        'd["debug-info"]["device-ids"] = [udid]',
+        'd["debug-info"]["device-ids"] = [u for u in udid.split(",") if u]',
         'json.dump(d, io.open(out, "w", encoding="utf-8"), ensure_ascii=False, indent=2)',
         'print("profile.json written")'
     )
     Set-Content -Path $pyFile -Value $pyLines -Encoding utf8
-    python $pyFile $tpl $profileJson $BundleName $DeviceUdid
+    $udidArg = ($DeviceUdid -join ',')
+    python $pyFile $tpl $profileJson $BundleName $udidArg
     if ($LASTEXITCODE -ne 0) { throw 'failed to render profile.json' }
 
     Write-Step 'Signing the profile'

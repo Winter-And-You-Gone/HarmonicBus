@@ -125,6 +125,67 @@ scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid>
 用 OHOS SDK 自带的 OpenHarmony 调试证书现生成一套。**profile 绑定 udid**，
 换设备就得重新生成；不能分发。
 
+## 2.3 装到别人的设备：三条路
+
+HarmonyOS 不像 Android 可以随便装 APK。能不能装，取决于 **profile 里有没有那台设备**。
+
+两种 profile 的本质差别（看模板就能看出来）：
+
+| | debug profile | release profile |
+|---|---|---|
+| 关键字段 | `debug-info.device-ids: [udid, ...]` | `app-distribution-type: os_integration` |
+| 是否绑设备 | **绑**，只能装列表里的 | **不绑** |
+| 适合 | 自己和少数测试机 | 分发 |
+
+### 路线 1：把对方 udid 加进 debug profile（少量测试最快）
+
+1. 对方设备开启开发者模式 + USB 调试，连上你的电脑
+2. 取 udid：`hdc shell bm get -u`
+3. 把 udid 加进 profile 重签（脚本支持多个，逗号分隔）：
+
+```powershell
+scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid1>,<udid2>,<udid3>
+```
+
+4. 对方装：`hdc install -r dist\HarmonicBus-HarmonyOS-signed.hap`
+
+限制：每个 profile 的设备数有上限（华为账号下通常几十台，具体看
+AppGallery Connect 当前套餐）；且每加一台都要重签。人多就不合适了。
+
+> 用 SDK 自带的 OpenHarmony 调试证书签的包，在普通零售机上大概率仍被拒
+> （证书链不被系统信任）。路线 1 真正可用的前提是：用**你自己账号**在
+> AppGallery Connect 申请的调试证书，并在同一账号下注册那些 udid。
+
+### 路线 2：发布证书 + AppGallery（正式分发）
+
+1. AppGallery Connect → 证书、APP ID 和 Profile → 申请**发布证书**与
+   **发布 Profile**（无需 udid）
+2. 用它签 HAP：`scripts\sign-ohos.ps1 -StoreFile ... -ProfileFile <release.p7b> ...`
+3. 打成 `.app` 包（AppGallery 要求）：SDK 自带 `app_packing_tool.jar`
+4. 上传 AppGallery Connect → 审核 → 用户从应用市场安装
+
+审核通过后任何设备都能装。不想公开上架可以用
+**内部测试 / 邀请测试**：同样上传到 AppGallery，但只对邀请名单可见。
+
+### 路线 3：企业内部应用
+
+需企业开发者账号。profile 的 `app-distribution-type` 改为企业分发类型，
+可在企业内部 MDM/发布平台推送。个人开发者做不了。
+
+### 一句话选择
+
+- 只是自己和几个朋友试 → 路线 1（需要你自己账号的调试证书）
+- 给不特定的人用 → 路线 2（AppGallery，不二之选）
+- 企业内部 → 路线 3
+
+### 常见报错对照
+
+| 报错 | 含义 |
+|---|---|
+| `install failed due to grant request permissions failed` | profile 与设备 udid 不匹配 |
+| `9568289 error code:9568347` | 证书链不被设备信任（自签名常见） |
+| `The specified ability does not exist` | 包名写错（本项目是 `dev.harmonicbus.harmony`） |
+
 ### 几个必知的坑
 
 - `sign-app` 要求**证书链**，传单张证书会报
