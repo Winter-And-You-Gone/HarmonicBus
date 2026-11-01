@@ -15,12 +15,20 @@ hb_net = { path = "../hb_net" }
 hb_audio_win = { path = "../hb_audio_win" }
 # Pinned to the installed codegen CLI version (flutter_rust_bridge_codegen
 # 2.13.0); codegen rejects mismatched rust/dart pairs.
-flutter_rust_bridge = "=2.13.0"
+#
+# NOT for HarmonyOS: flutter_rust_bridge pulls in `dart-sys`, whose
+# `dart_api_dl.c` needs the Dart VM symbol `Dart_InitializeApiDL` at load
+# time. OHOS has no Dart runtime, so linking it in makes libhb_bridge.so
+# fail to relocate on device ("Dart_InitializeApiDL: symbol not found").
+# The ArkTS build talks to the flat C ABI in ohos_api.rs instead.
 # Error type crossing the FFI (FRB maps anyhow::Error onto Dart exceptions).
 anyhow = "1"
 # SPSC PCM ring between the capture callback (RT thread) and the sender
 # thread — same discipline as hb_host (docs/ffi.md RT rules).
 rtrb = "0.3"
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+flutter_rust_bridge = "=2.13.0"
 
 # Android-only: JNI exports for the Kotlin capture host (platform-supplied
 # PCM seam, docs/ffi.md「Android JNI」) and the Oboe playback backend

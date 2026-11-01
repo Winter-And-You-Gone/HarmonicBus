@@ -26,7 +26,14 @@
 //!
 //! (run from the repository root; the config pins every path).
 
+// The FRB glue pulls in `dart-sys`, which needs the Dart VM symbol
+// `Dart_InitializeApiDL` at load time. HarmonyOS has no Dart runtime, so on
+// OHOS the whole bridged surface is compiled out and only the flat C ABI
+// (`ohos_api`) remains. Without this split the HAP's libhb_bridge.so fails
+// to relocate on device: "Dart_InitializeApiDL: symbol not found".
+#[cfg(not(target_env = "ohos"))]
 pub mod api;
+#[cfg(not(target_env = "ohos"))]
 mod frb_generated;
 pub(crate) mod session;
 
@@ -41,5 +48,7 @@ pub mod ohos_api;
 // opaque inner types by bare name; keep them reachable at the crate root.
 /// flutter_rust_bridge 的 rb_generated_moi_arc_impl_value! 按裸名引用
 /// opaque 内部类型，所以这里也重导出一次（与 DiscoveryCore/ReceiverCore 同）。
+#[cfg(not(target_env = "ohos"))]
 pub(crate) use api::presence::PresenceInner;
+#[cfg(not(target_env = "ohos"))]
 pub(crate) use session::{DiscoveryCore, ReceiverCore, SenderCore};

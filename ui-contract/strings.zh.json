@@ -127,7 +127,7 @@
   "trayShow": "显示主窗口",
   "underrunsFmt": "欠载 {n}",
   "unmute": "取消静音",
-  "versionFooter": "HarmonicBus v1.15.0",
+  "versionFooter": "HarmonicBus v1.16.0",
   "waitingSources": "等待采集端接入…",
   "waitingSourcesHint": "本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现",
   "wifi": "Wi-Fi",

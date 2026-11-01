@@ -34,3 +34,9 @@ app/test/failures/
 
 # 本机渲染预览（golden 快照，仅供人工比对，不进仓库）
 app/test/preview/
+
+# DevEco Studio 生成物（每个开发者机器一份，不该进仓库）
+harmonyos/.idea/
+harmonyos/.clangd
+harmonyos/.clang-tidy
+harmonyos/local.properties

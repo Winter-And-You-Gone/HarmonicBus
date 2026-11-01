@@ -4,7 +4,6 @@
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
         "compatibleSdkVersion": "5.0.0(12)",
         "targetSdkVersion": "6.0.1(21)",
         "runtimeOS": "HarmonyOS",
@@ -17,14 +16,21 @@
             "path": "./entry/src/main/cpp/CMakeLists.txt",
             "arguments": "",
             "cppFlags": "",
-            "abiFilters": ["arm64-v8a", "x86_64"]
+            "abiFilters": [
+              "arm64-v8a",
+              "x86_64"
+            ]
           }
         }
       }
     ],
     "buildModeSet": [
-      { "name": "debug" },
-      { "name": "release" }
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
     ]
   },
   "modules": [
@@ -34,7 +40,9 @@
       "targets": [
         {
           "name": "default",
-          "applyToProducts": ["default"]
+          "applyToProducts": [
+            "default"
+          ]
         }
       ]
     }

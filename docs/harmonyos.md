@@ -294,6 +294,69 @@ AppGallery Connect → 应用信息 → 版本管理 → 上传 `.app` → 填�
 | `9568289 error code:9568347` | 证书链不被设备信任（自签名常见） |
 | `The specified ability does not exist` | 包名写错（本项目是 `xyz.haoea.harmonicbus`） |
 
+## 2.4 真机实测才暴露的两个坑（2026-11-02）
+
+模拟器上一切正常，装到真机（MatePad 11.5"S，HarmonyOS 6.1.0）后界面能出来但
+**接收模块全面失效**：状态永远「已停止」，点「启动接收」无任何反应，端口不监听。
+
+### 坑 1：`libhb_bridge.so` 引用了 Dart VM 符号
+
+日志（只有真机上才能看到完整原因）：
+
+```
+relocating failed: symbol not found
+  dso=/data/storage/el1/bundle/libs/arm64/libhb_bridge.so
+  s=Dart_InitializeApiDL
+```
+
+**原因**：`crates/hb_bridge/Cargo.toml` 把 `flutter_rust_bridge` 写成了**无条件依赖**。
+它会带进 `dart-sys`，后者编译 `dart_api_dl.c` 并要求加载时存在 Dart VM 的
+`Dart_InitializeApiDL` 符号。鸿蒙没有 Dart 运行时，于是 dlopen 直接失败：
+`Load native module failed: @normalized:Y&&&libhb.so&`。
+
+**为什么模拟器没事**：模拟器上用的是另一份早期构建的 HAP（那时
+`entry/libs` 里的 `.so` 还是旧的）；一旦用 `build-ohos.ps1` 重建，真机必失败。
+
+**修法**（两处，缺一不可）：
+
+1. `Cargo.toml`：FRB 依赖改为条件依赖
+
+```toml
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+flutter_rust_bridge = "=2.13.0"
+```
+
+2. `src/lib.rs`：`api` 与 `frb_generated` 也按同一条件编译
+
+```rust
+#[cfg(not(target_env = "ohos"))]
+pub mod api;
+#[cfg(not(target_env = "ohos"))]
+mod frb_generated;
+```
+
+> 只改代码不改 `Cargo.toml` **不够**：依赖图仍会编译 `dart-sys`，构建直接报
+> `cc` 找不到。两边都改完后 `libhb_bridge.so` 的 `NEEDED` 只剩
+> `libohaudio.so` 和 `libc.so`。
+
+### 坑 2：`nm_modname` 必须与库名一致
+
+`napi_init.cpp` 里原来是 `.nm_modname = "hb_napi"`，但库文件叫 `libhb.so`。
+改成 `"hb"` 后才能被 `import libhb from 'libhb.so'` 正确对上。
+
+规则：`nm_modname` = 库文件名去掉 `lib` 前缀和 `.so` 后缀。
+
+### 排查顺序（下次直接照这个走）
+
+1. `hdc shell netstat -tunl | grep 4600` —— 端口没起来就是接收没启动
+2. `hdc shell hilog -x | grep libhb` —— 看有无 `Load native module failed`
+3. 有的话继续搜 `relocating failed`，它会直接指出缺哪个符号
+4. `hdc shell uitest dumpLayout -p /tmp/l.json` —— 确认控件真实坐标和 `clickable`
+
+> 第 4 步很重要：我一开始按截图目测坐标去点，点到了空白处，
+> 误以为「界面不响应触摸」，白查了一轮。`uitest` 给出的 `bounds`
+> 才是准的。
+
 ### 几个必知的坑
 
 - `sign-app` 要求**证书链**，传单张证书会报

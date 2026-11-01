@@ -379,7 +379,7 @@ napi_module g_module = {
     .nm_flags = 0,
     .nm_filename = nullptr,
     .nm_register_func = Init,
-    .nm_modname = "hb_napi",
+    .nm_modname = "hb",
     .nm_priv = nullptr,
     .reserved = {nullptr},
 };
