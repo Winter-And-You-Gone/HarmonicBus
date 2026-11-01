@@ -24,3 +24,11 @@ rustflags = [
   "-C", "link-arg=--target=arm-linux-ohos",
   "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
 ]
+
+# x86_64（HarmonyOS 模拟器镜像 tablet_x86 用这个）
+[target.x86_64-unknown-linux-ohos]
+linker = "F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+  "-C", "link-arg=--target=x86_64-linux-ohos",
+  "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
+]

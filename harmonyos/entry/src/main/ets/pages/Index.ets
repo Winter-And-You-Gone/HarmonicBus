@@ -54,7 +54,7 @@ import {
   NavSpec,
   TextSize,
 } from '../common/generated/Theme';
-import { StringsTable } from '../common/generated/Strings';
+import { EN, ZH, StringsTable } from '../common/generated/Strings';
 import libCapture from 'libhb.so';
 
 type Role = 'receiver' | 'sender' | 'settings';
@@ -146,17 +146,33 @@ struct Index {
   @State logVersion: number = 0;
 
   // 接收端设备列表（2026-11-01）
+  // 注意：不能在字段声明处调用 Prefs —— ArkTS 的 struct 字段初始化顺序会让
+  // `this` 在某些 getter 里尚未完全构造，导致 `this.s` 为 undefined 而崩溃。
+  // 改为 aboutToAppear 里赋值。
   @State rxSenders: DiscoveredSender[] = [];
-  @State rxAcceptAll: boolean = Prefs.get('rxAcceptAll', '1') === '1';
-  @State rxSelected: string[] = selectedFromPrefs();
+  @State rxAcceptAll: boolean = true;
+  @State rxSelected: string[] = [];
   /** 当前正在向本机推流的源 IP（回环守卫用）。 */
   @State rxSourceHosts: string[] = [];
 
-  private get s(): StringsTable {
-    return table(this.locale);
+  /**
+   * 文案表。
+   *
+   * 用**方法**而非 getter：ArkTS 的 struct 把 getter 编译成属性访问，
+   * 在 `@Builder` / initialRender 阶段 `this.s` 会得到 undefined，
+   * 直接导致界面崩溃（2026-11-01 真机实测发现）。
+   */
+  private S(): StringsTable {
+    // 防御：@Builder 里的 `this` 在某些时机下可能拿不到完整的
+    // struct 实例（locale 为 undefined），直接返回 undefined 会让界面崩溃。
+    // 这里兜底到中文表，宁可文案不对也不能白屏。
+    return table(this.locale ?? AppLocale.Zh) ?? ZH;
   }
 
   aboutToAppear(): void {
+    // 设备列表的持久化状态在这里读（不能放字段声明处，见上方注释）。
+    this.rxAcceptAll = Prefs.get('rxAcceptAll', '1') === '1';
+    this.rxSelected = selectedFromPrefs();
     // 与 Android 一致：启动停在接收端，并记住上次用的角色。
     const saved = Prefs.get('role', 'receiver');
     this.role = saved === 'sender' ? 'sender' : saved === 'settings' ? 'settings' : 'receiver';
@@ -216,7 +232,7 @@ struct Index {
       this.rxTimer = setInterval(() => this.pollReceiver(), 1000);
     } catch (error) {
       promptAction.showToast({
-        message: this.s.errStartFailedFmt.replace('{detail}', error.message),
+        message: this.S().errStartFailedFmt.replace('{detail}', error.message),
       });
     }
   }
@@ -388,13 +404,13 @@ struct Index {
   private startSender(): void {
     const peer = this.selectedAddress.length > 0 ? this.selectedAddress : this.manualHost;
     if (peer.length === 0) {
-      promptAction.showToast({ message: this.s.hostManual });
+      promptAction.showToast({ message: this.S().hostManual });
       return;
     }
     // 回环强制拦截（与 Android/Windows 一致）：本机正在收该 IP 的音频时，
     // 向它推流会形成正反馈哮叫。这是安全限制，不能手动绕过。
     if (this.loopbackBlocked(peer)) {
-      promptAction.showToast({ message: this.s.loopbackBlocked });
+      promptAction.showToast({ message: this.S().loopbackBlocked });
       return;
     }
     try {
@@ -409,7 +425,7 @@ struct Index {
       this.txTimer = setInterval(() => this.pollSender(), 1000);
 
       if (!libCapture.hbCaptureStart()) {
-        this.txError = this.s.errCapture;
+        this.txError = this.S().errCapture;
       }
       this.captureTimer = setInterval(() => this.pollCapture(), 1000);
       this.startLogTimer();
@@ -417,7 +433,7 @@ struct Index {
         `sender start peer=${peer} group=${this.groupName.length > 0 ? this.groupName : '(default)'}`,
       );
     } catch (error) {
-      this.txError = this.s.errStartFailedFmt.replace('{detail}', error.message);
+      this.txError = this.S().errStartFailedFmt.replace('{detail}', error.message);
       promptAction.showToast({ message: this.txError });
       DiagnosticsLog.add(`sender start failed: ${error.message}`);
     }
@@ -541,20 +557,24 @@ struct Index {
   }
 
   private roleTitle(): string {
+    // 直接用 table() 而不经 `this.s` getter：
+    // ArkTS 将 struct 的 getter 编译成属性访问，在 initialRender 阶段
+    // `this.s` 可能尚未就绪而得到 undefined，进而崩溃。
+    const t = table(this.locale ?? AppLocale.Zh);
     if (this.role === 'receiver') {
-      return this.s.roleReceive;
+      return t.roleReceive;
     }
     if (this.role === 'sender') {
-      return this.s.roleCapture;
+      return t.roleCapture;
     }
-    return this.s.settings;
+    return t.settings;
   }
 
   // ---- UI ----------------------------------------------------------------
 
   build() {
     Column() {
-      this.TitleBar();
+      this.TitleBar(this.roleTitle());
       if (this.role === 'receiver') {
         this.ReceiverView();
       } else if (this.role === 'sender') {
@@ -571,7 +591,7 @@ struct Index {
 
   /** 顶部标题栏：品牌 + 当前页标题（与 Flutter 的内容区标题行同构）。 */
   @Builder
-  TitleBar() {
+  TitleBar(title: string) {
     Row({ space: Gap.sm }) {
       Text('♪')
         .fontSize(TextSize.titleMedium)
@@ -580,7 +600,7 @@ struct Index {
         .fontSize(TextSize.titleMedium)
         .fontWeight(FontWeight.Bold)
         .fontColor(Colors.foreground);
-      Text(this.roleTitle())
+      Text(title)
         .fontSize(TextSize.bodySmall)
         .fontColor(Colors.foregroundSubtlest);
     }
@@ -595,9 +615,9 @@ struct Index {
   @Builder
   BottomNav() {
     Row() {
-      this.NavItem(this.s.roleCapture, 'sender');
-      this.NavItem(this.s.roleReceive, 'receiver');
-      this.NavItem(this.s.settings, 'settings');
+      this.NavItem(this.S().roleCapture, 'sender');
+      this.NavItem(this.S().roleReceive, 'receiver');
+      this.NavItem(this.S().settings, 'settings');
     }
     .width('100%')
     .height(NavSpec.itemHeightMobile)
@@ -643,10 +663,10 @@ struct Index {
     Scroll() {
       Column({ space: Gap.md }) {
         // 设备列表（2026-11-01）：接收端常开，先把「谁可以发给我」摆出来。
-        HbCard({ title: this.s.receiverDevicesTitle }) {
+        HbCard({ title: this.S().receiverDevicesTitle }) {
           Column({ space: Gap.sm }) {
             Row({ space: Gap.sm }) {
-              Text(this.s.receiverAcceptAll)
+              Text(this.S().receiverAcceptAll)
                 .fontSize(TextSize.bodySmall)
                 .fontColor(Colors.foregroundSubtlest);
               Blank();
@@ -656,7 +676,7 @@ struct Index {
             .width('100%');
 
             if (this.rxSenders.length === 0) {
-              Text(this.s.receiverNoSenders)
+              Text(this.S().receiverNoSenders)
                 .fontSize(TextSize.bodySmall)
                 .fontColor(Colors.foregroundSubtle);
             } else {
@@ -671,7 +691,7 @@ struct Index {
                       .fontSize(TextSize.titleSmall)
                       .fontColor(sender.stale ? Colors.foregroundSubtle : Colors.foreground);
                     Text(sender.stale ?
-                      `${sender.host} · ${this.s.deviceMaybeOffline}` : sender.host)
+                      `${sender.host} · ${this.S().deviceMaybeOffline}` : sender.host)
                       .fontSize(TextSize.caption)
                       .fontColor(Colors.foregroundSubtle);
                   }
@@ -687,7 +707,7 @@ struct Index {
 
         Row({ space: Gap.sm }) {
           HbBadge({
-            label: this.rxRunning ? this.s.statusRunning : this.s.statusStopped,
+            label: this.rxRunning ? this.S().statusRunning : this.S().statusStopped,
             tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
           });
           Blank();
@@ -695,7 +715,7 @@ struct Index {
         .width('100%');
 
         HbButton({
-          label: this.rxRunning ? this.s.stopReceiver : this.s.startReceiver,
+          label: this.rxRunning ? this.S().stopReceiver : this.S().startReceiver,
           primary: !this.rxRunning,
           onTap: () => {
             if (this.rxRunning) {
@@ -706,23 +726,23 @@ struct Index {
           },
         });
 
-        HbCard({ title: this.s.runtimeSettings }) {
+        HbCard({ title: this.S().runtimeSettings }) {
           Column({ space: Gap.sm }) {
-            Text(fmt(this.s.bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
+            Text(fmt(this.S().bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
               .fontSize(TextSize.bodySmall)
               .fontColor(Colors.foregroundSubtlest);
             Text(
-              `${this.s.group}: ${this.groupName.length > 0 ? this.groupName : this.s.defaultGroup}`,
+              `${this.S().group}: ${this.groupName.length > 0 ? this.groupName : this.S().defaultGroup}`,
             )
               .fontSize(TextSize.bodySmall)
               .fontColor(Colors.foregroundSubtlest);
             if (this.rxRunning) {
-              Text(`${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
+              Text(`${this.S().gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
                 .fontSize(TextSize.bodySmall)
                 .fontColor(Colors.foregroundSubtlest);
             }
             HbSegmented({
-              options: [`${this.s.wired} · 15`, `${this.s.wifi} · 40`, `${this.s.stable} · 85`],
+              options: [`${this.S().wired} · 15`, `${this.S().wifi} · 40`, `${this.S().stable} · 85`],
               selected: this.jitterMs === 15 ? 0 : this.jitterMs === 40 ? 1 : 2,
               onSelect: (index: number) => {
                 if (this.rxRunning) {
@@ -734,8 +754,8 @@ struct Index {
               },
             });
             HbField({
-              label: this.s.groupNameLabel,
-              hint: this.s.groupNameHint,
+              label: this.S().groupNameLabel,
+              hint: this.S().groupNameHint,
               text: this.groupName,
               isEnabled: !this.rxRunning,
               onText: (value: string) => {
@@ -744,8 +764,8 @@ struct Index {
               },
             });
             HbField({
-              label: this.s.groupPassword,
-              hint: this.s.groupPasswordHint,
+              label: this.S().groupPassword,
+              hint: this.S().groupPasswordHint,
               text: this.groupPassword,
               password: true,
               isEnabled: !this.rxRunning,
@@ -756,7 +776,7 @@ struct Index {
             });
             if (this.rxRunning) {
               Text(
-                fmt(this.s.jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0)),
+                fmt(this.S().jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0)),
               )
                 .fontSize(TextSize.bodySmall)
                 .fontColor(Colors.foregroundSubtlest);
@@ -768,7 +788,7 @@ struct Index {
 
         if (this.rxSources.length === 0) {
           HbCard() {
-            Text(this.rxRunning ? this.s.waitingSources : this.s.idleNoReceiverHint)
+            Text(this.rxRunning ? this.S().waitingSources : this.S().idleNoReceiverHint)
               .fontSize(TextSize.bodyMedium)
               .fontColor(Colors.foregroundSubtle);
           }
@@ -793,13 +813,13 @@ struct Index {
                 .width('100%');
 
                 Row({ space: Gap.md }) {
-                  Text(`${this.s.rtt} ${source.rttMs.toFixed(0)} ms`)
+                  Text(`${this.S().rtt} ${source.rttMs.toFixed(0)} ms`)
                     .fontSize(TextSize.bodySmall)
                     .fontColor(Colors.foregroundSubtle);
-                  Text(`${this.s.loss} ${source.lossPct.toFixed(2)}%`)
+                  Text(`${this.S().loss} ${source.lossPct.toFixed(2)}%`)
                     .fontSize(TextSize.bodySmall)
                     .fontColor(Colors.foregroundSubtle);
-                  Text(`${this.s.buffer} ${source.bufferedMs.toFixed(0)} ms`)
+                  Text(`${this.S().buffer} ${source.bufferedMs.toFixed(0)} ms`)
                     .fontSize(TextSize.bodySmall)
                     .fontColor(Colors.foregroundSubtle);
                 }
@@ -825,7 +845,7 @@ struct Index {
                     this.redrawChart(source.streamId, this.chartFor(source.streamId));
                   });
                 Text(
-                  `${this.s.chartWindow} · ${this.s.gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`,
+                  `${this.S().chartWindow} · ${this.S().gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`,
                 )
                   .fontSize(TextSize.labelSmall)
                   .fontColor(Colors.foregroundSubtlest);
@@ -852,10 +872,10 @@ struct Index {
         Row({ space: Gap.sm }) {
           HbBadge({
             label: this.txConnected
-              ? this.s.linkConnected
+              ? this.S().linkConnected
               : this.txRunning
-                ? this.s.linkConnecting
-                : this.s.linkIdle,
+                ? this.S().linkConnecting
+                : this.S().linkIdle,
             tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
           });
           Blank();
@@ -863,7 +883,7 @@ struct Index {
         .width('100%');
 
         HbButton({
-          label: this.txRunning ? this.s.stopSending : this.s.startSending,
+          label: this.txRunning ? this.S().stopSending : this.S().startSending,
           primary: !this.txRunning,
           onTap: () => {
             if (this.txRunning) {
@@ -876,19 +896,19 @@ struct Index {
 
         if (this.txError.length > 0) {
           HbNotice({
-            message: `${this.s.connectionIssue}: ${this.txError}`,
+            message: `${this.S().connectionIssue}: ${this.txError}`,
             tone: Tone.Bad,
           });
         }
 
-        HbCard({ title: this.s.group }) {
+        HbCard({ title: this.S().group }) {
           Column({ space: Gap.sm }) {
-            Text(this.s.groupHint)
+            Text(this.S().groupHint)
               .fontSize(TextSize.bodySmall)
               .fontColor(Colors.foregroundSubtlest);
             HbField({
-              label: this.s.groupNameLabel,
-              hint: this.s.groupNameHint,
+              label: this.S().groupNameLabel,
+              hint: this.S().groupNameHint,
               text: this.groupName,
               isEnabled: !this.txRunning,
               onText: (value: string) => {
@@ -898,8 +918,8 @@ struct Index {
               },
             });
             HbField({
-              label: this.s.groupPassword,
-              hint: this.s.groupPasswordHint,
+              label: this.S().groupPassword,
+              hint: this.S().groupPasswordHint,
               text: this.groupPassword,
               password: true,
               isEnabled: !this.txRunning,
@@ -913,13 +933,13 @@ struct Index {
           .alignItems(HorizontalAlign.Start);
         }
 
-        HbCard({ title: this.s.targetHost }) {
+        HbCard({ title: this.S().targetHost }) {
           Column({ space: Gap.sm }) {
-            Text(this.s.discoveredHosts)
+            Text(this.S().discoveredHosts)
               .fontSize(TextSize.bodySmall)
               .fontColor(Colors.foregroundSubtlest);
             if (this.hosts.length === 0) {
-              Text(this.s.discoverySearching)
+              Text(this.S().discoverySearching)
                 .fontSize(TextSize.bodySmall)
                 .fontColor(Colors.foregroundSubtlest);
             }
@@ -957,8 +977,8 @@ struct Index {
               (host: DiscoveredReceiver) => host.instance,
             );
             HbField({
-              label: this.s.hostManual,
-              hint: this.s.hostManualHint,
+              label: this.S().hostManual,
+              hint: this.S().hostManualHint,
               text: this.manualHost,
               isEnabled: !this.txRunning,
               onText: (value: string) => {
@@ -977,7 +997,7 @@ struct Index {
             Column({ space: Gap.sm }) {
               Row({ space: Gap.lg }) {
                 Column({ space: 2 }) {
-                  Text(this.s.rtt)
+                  Text(this.S().rtt)
                     .fontSize(TextSize.labelSmall)
                     .fontColor(Colors.foregroundSubtlest);
                   Text(`${this.txRtt.toFixed(0)} ms`)
@@ -986,7 +1006,7 @@ struct Index {
                     .fontColor(Colors.foreground);
                 }
                 Column({ space: 2 }) {
-                  Text(this.s.packetsSent)
+                  Text(this.S().packetsSent)
                     .fontSize(TextSize.labelSmall)
                     .fontColor(Colors.foregroundSubtlest);
                   Text(`${this.txSent}`)
@@ -995,7 +1015,7 @@ struct Index {
                     .fontColor(Colors.foreground);
                 }
                 Column({ space: 2 }) {
-                  Text(this.s.captureState)
+                  Text(this.S().captureState)
                     .fontSize(TextSize.labelSmall)
                     .fontColor(Colors.foregroundSubtlest);
                   Text(`${this.captureChunks}`)
@@ -1024,14 +1044,14 @@ struct Index {
 
   @Builder
   DiagnosticsLogCard() {
-    HbCard({ title: this.s.diagnosticsLog }) {
+    HbCard({ title: this.S().diagnosticsLog }) {
       Column({ space: Gap.xs }) {
         Row({ space: Gap.sm }) {
-          Text(this.s.diagnosticsLogHint)
+          Text(this.S().diagnosticsLogHint)
             .fontSize(TextSize.labelSmall)
             .fontColor(Colors.foregroundSubtlest)
             .layoutWeight(1);
-          Text(this.s.logClear)
+          Text(this.S().logClear)
             .fontSize(TextSize.labelSmall)
             .fontColor(Colors.foreground)
             .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
@@ -1041,18 +1061,18 @@ struct Index {
               DiagnosticsLog.clear();
               this.logVersion++;
             });
-          Text(this.s.logCopy)
+          Text(this.S().logCopy)
             .fontSize(TextSize.labelSmall)
             .fontColor(Colors.foreground)
             .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
             .backgroundColor(Colors.surface)
             .borderRadius(Dimens.radiusSm)
-            .onClick(() => this.copyText(DiagnosticsLog.tail(240), this.s.logCopied));
+            .onClick(() => this.copyText(DiagnosticsLog.tail(240), this.S().logCopied));
         }
         .width('100%');
 
         if (DiagnosticsLog.isEmpty) {
-          Text(this.s.logEmpty)
+          Text(this.S().logEmpty)
             .fontSize(TextSize.labelSmall)
             .fontColor(Colors.foregroundSubtlest);
         } else {
@@ -1074,9 +1094,9 @@ struct Index {
   SettingsView() {
     Scroll() {
       Column({ space: Gap.md }) {
-        HbCard({ title: this.s.deviceName }) {
+        HbCard({ title: this.S().deviceName }) {
           HbField({
-            hint: this.s.deviceNameHint,
+            hint: this.S().deviceNameHint,
             text: this.deviceName,
             onText: (value: string) => {
               this.deviceName = value;
@@ -1085,7 +1105,7 @@ struct Index {
           })
         }
 
-        HbCard({ title: this.s.language }) {
+        HbCard({ title: this.S().language }) {
           HbSegmented({
             options: [LocaleStore.label(AppLocale.Zh), LocaleStore.label(AppLocale.En)],
             selected: this.locale === AppLocale.Zh ? 0 : 1,
@@ -1095,23 +1115,23 @@ struct Index {
           })
         }
 
-        HbCard({ title: this.s.diagnostics }) {
+        HbCard({ title: this.S().diagnostics }) {
           Column({ space: Gap.sm }) {
             Row({ space: Gap.sm }) {
-              Text(this.s.diagnosticsRefresh)
+              Text(this.S().diagnosticsRefresh)
                 .fontSize(TextSize.labelSmall)
                 .fontColor(Colors.foreground)
                 .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
                 .backgroundColor(Colors.surface)
                 .borderRadius(Dimens.radiusSm)
                 .onClick(() => this.refreshDiagnostics());
-              Text(this.s.diagnosticsCopy)
+              Text(this.S().diagnosticsCopy)
                 .fontSize(TextSize.labelSmall)
                 .fontColor(Colors.foreground)
                 .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
                 .backgroundColor(Colors.surface)
                 .borderRadius(Dimens.radiusSm)
-                .onClick(() => this.copyText(this.diagText, this.s.diagnosticsCopied));
+                .onClick(() => this.copyText(this.diagText, this.S().diagnosticsCopied));
             }
             .width('100%');
 
@@ -1125,11 +1145,11 @@ struct Index {
           .alignItems(HorizontalAlign.Start);
         }
 
-        Text(this.s.autoSaveHint)
+        Text(this.S().autoSaveHint)
           .fontSize(TextSize.labelSmall)
           .fontColor(Colors.foregroundSubtlest)
           .width('100%');
-        Text(this.s.versionFooter)
+        Text(this.S().versionFooter)
           .fontSize(TextSize.labelSmall)
           .fontColor(Colors.foregroundSubtlest)
           .width('100%');
