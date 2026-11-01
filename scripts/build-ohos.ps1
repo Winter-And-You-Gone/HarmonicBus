@@ -28,7 +28,10 @@
 param(
     [string]$HarmonyRoot = 'F:\HarmonyOS',
     [switch]$Release = $true,
-    [switch]$SkipRust
+    [switch]$SkipRust,
+    # 上架用：只打 arm64-v8a，不带模拟器的 x86_64。
+    # 平时（默认）两个 ABI 都打，方便本机模拟器验证。
+    [switch]$ArmOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,6 +91,31 @@ New-Item -ItemType Directory -Force -Path $LibDir | Out-Null
 Copy-Item $built (Join-Path $LibDir 'libhb_bridge.so') -Force
 Write-Host "staged $(Join-Path $LibDir 'libhb_bridge.so')"
 
+# -ArmOnly：临时把 entry 的 abiFilters 改成只有 arm64-v8a，
+# 构建完再恢复。abiFilters 生效的是 module 级那份
+# （harmonyos/entry/build-profile.json5），改 app 级没用。
+$entryProfile = Join-Path $HarmonyDir 'entry\build-profile.json5'
+$entryProfileBackup = $null
+if ($ArmOnly) {
+    $entryProfileBackup = "$entryProfile.bak"
+    Copy-Item $entryProfile $entryProfileBackup -Force
+    $profileText = Get-Content $entryProfile -Raw
+    $profileText = $profileText -replace '"abiFilters":\s*\[[^\]]*\]', '"abiFilters": ["arm64-v8a"]'
+    Set-Content -Path $entryProfile -Value $profileText -Encoding utf8 -NoNewline
+    Write-Host 'abiFilters -> ["arm64-v8a"] (ArmOnly)'
+
+    # 关键：abiFilters 只管 CMake 编译，不管 entry/libs/ 里的**预置** .so。
+    # hvigor 打包时会把 libs/ 下所有 ABI 目录直接收进去，
+    # 所以必须把 x86_64 目录移走，否则上架包里仍然带着模拟器库。
+    $x86Dir = Join-Path $HarmonyDir 'entry\libs\x86_64'
+    if (Test-Path $x86Dir) {
+        $x86Parked = Join-Path $HarmonyDir 'entry\x86_64_libs_parked'
+        Remove-Item $x86Parked -Recurse -Force -ErrorAction SilentlyContinue
+        Move-Item $x86Dir $x86Parked -Force
+        Write-Host 'entry/libs/x86_64 parked (ArmOnly)'
+    }
+}
+
 Write-Step 'Building HAP (hvigor)'
 $env:DEVECO_SDK_HOME = $SdkDir
 $env:PATH = "$CliDir\bin;$CliDir\tool\node;$env:PATH"
@@ -140,6 +168,18 @@ if ($appBundle) {
 } else {
     Write-Host 'WARN: no .app bundle produced (assembleApp skipped?)' -ForegroundColor Yellow
 }
+if ($entryProfileBackup -and (Test-Path $entryProfileBackup)) {
+    Move-Item $entryProfileBackup $entryProfile -Force
+    Write-Host 'abiFilters restored'
+}
+$parkedX86 = Join-Path $HarmonyDir 'entry\x86_64_libs_parked'
+if (Test-Path $parkedX86) {
+    $x86Dir = Join-Path $HarmonyDir 'entry\libs\x86_64'
+    Remove-Item $x86Dir -Recurse -Force -ErrorAction SilentlyContinue
+    Move-Item $parkedX86 $x86Dir -Force
+    Write-Host 'entry/libs/x86_64 restored'
+}
+
 Write-Host 'Signing: the HAP above is UNSIGNED. Sign it with your own certificate:'
 Write-Host '  scripts\sign-ohos.ps1 -StoreFile <your.p12> -StorePassword *** -KeyAlias <alias> -KeyPassword *** -CertFile <your.cer> -ProfileFile <your.p7b>'
 Write-Host '  scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid>   # ad-hoc, for your own device/emulator only'

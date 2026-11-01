@@ -235,7 +235,17 @@ AppGallery Connect → 「证书、APP ID 和 Profile」：
 3. 手动填：Store File（`.p12`）、Store Password、Key Alias、Key Password、
    Profile File（`.p7b`）、Certpath（`.cer`）
 4. DevEco 会把配置写进 `harmonyos/build-profile.json5` 的 `signingConfigs`
-5. 打包：`scripts\build-ohos.ps1`（它现在同时产出 HAP 与 `.app`）
+5. 打包：**`scripts\build-ohos.ps1 -ArmOnly`**
+
+   `-ArmOnly` 只打 `arm64-v8a`，去掉模拟器的 `x86_64`。
+   上架包从 2.41 MB 降到 1.21 MB。
+
+   > 没加 `-ArmOnly` 也能上架，但包里会多带一份 x86_64 库（白白多一倍体积）。
+   >
+   > 注意一个容易踩的坑：`abiFilters` 只管 CMake 编译，**不管
+   > `entry/libs/` 里的预置 `.so`**。hvigor 打包时会把 `libs/` 下所有子目录
+   > 直接收进去，所以光改 `abiFilters` 没用，必须把 `libs/x86_64/`
+   > 整个移走。脚本已处理（构建完会自动恢复）。
 
 > **密码必须是加密串**（长度 ≥ 32），不是明文。直接在 json 里填明文会报
 > `The length of the storePassword or keyPassword field in the signature
