@@ -12,6 +12,12 @@ app/android/app/src/main/jniLibs/
 *.jks
 *.keystore
 app/android/key.properties
+# HarmonyOS signing material (p12 keystore / cert chain / signed profile).
+# Keep them outside the repo or in harmonyos/signature/ which is ignored below.
+*.p12
+*.p7b
+harmonyos/signature/
+
 
 # Agent/emulator scratch (screenshots, pulled APKs) — never commit.
 /.zcode/

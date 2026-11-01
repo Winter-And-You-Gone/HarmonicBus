@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Builds the HarmonyOS (HarmonyOS NEXT) HAP for HarmonicBus.
 
@@ -103,4 +103,6 @@ try {
 $hap = Join-Path $HarmonyDir 'entry\build\default\outputs\default\entry-default-unsigned.hap'
 if (-not (Test-Path $hap)) { throw "HAP not produced at $hap" }
 Write-Host "`nHAP: $hap" -ForegroundColor Green
-Write-Host 'Signing: import a signing profile in DevEco Studio (Project Structure → Signing Configs) before installing on a device.'
+Write-Host 'Signing: the HAP above is UNSIGNED. Sign it with your own certificate:'
+Write-Host '  scripts\sign-ohos.ps1 -StoreFile <your.p12> -StorePassword *** -KeyAlias <alias> -KeyPassword *** -CertFile <your.cer> -ProfileFile <your.p7b>'
+Write-Host '  scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid>   # ad-hoc, for your own device/emulator only'

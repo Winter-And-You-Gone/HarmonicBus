@@ -75,9 +75,78 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-ohos.ps1
 
 只改 ArkTS 时可加 `-SkipRust` 跳过 cargo。
 
-> 签名：命令行产出的是 **unsigned** HAP。装真机前需在 DevEco Studio
-> 里配置自动签名（Project Structure → Signing Configs → Automatically generate
-> signature），或用 `hstack` 手动签名。签名证书与账号绑定，不进仓库。
+## 2.2 签名：怎么用你自己的证书
+
+`scripts/build-ohos.ps1` 产出的是 **unsigned** HAP，装真机前必须签名。有两条路。
+
+### 路线 A：DevEco Studio 自动签名（最省事，推荐首次使用）
+
+1. 用 DevEco Studio 打开 `harmonyos/` 目录
+2. **登录华为账号**（File → Settings → 账号，或右上角头像）
+3. Project Structure → **Signing Configs** → 勾选 *Automatically generate signature*
+4. DevEco 会自动生成 `.p12` / `.cer` / `.p7b`，并把 `signingConfigs` 写进
+   `harmonyos/build-profile.json5`
+
+之后 `hvigorw assembleHap` 会直接产出**已签名**的 HAP，`scripts/build-ohos.ps1`
+也一样（它内部调 hvigorw）。
+
+> 这条路生成的是绑定你华为账号 + 设备 udid 的**调试签名**，只能装你自己的设备。
+> 要上架或分发，得走路线 B 的正式证书。
+
+### 路线 B：命令行签名（用自己的材料 / CI）
+
+拿到 `.p12`（密钥库）+ `.cer`（证书链）+ `.p7b`（已签名 profile）后：
+
+```powershell
+scripts\sign-ohos.ps1 -StoreFile X:\keys\my.p12 -StorePassword *** `
+                      -KeyAlias my-alias -KeyPassword *** `
+                      -CertFile X:\keys\my.cer -ProfileFile X:\keys\my.p7b
+```
+
+产物写到 `dist\HarmonicBus-HarmonyOS-signed.hap`，安装：
+
+```powershell
+hdc install -r dist\HarmonicBus-HarmonyOS-signed.hap
+```
+
+**材料从哪来**：华为开发者后台（AppGallery Connect → 证书管理）申请发布证书
+与 profile；或从 DevEco 的 Signing Configs 面板导出（它会把三个文件落在
+`%USERPROFILE%\.ohos\config\` 下）。
+
+### 路线 C：临时自签名（只给自己的设备/模拟器用）
+
+没有账号、只想在手上这台设备跑起来：
+
+```powershell
+hdc shell bm get -u                                    # 取设备 udid
+scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid>
+```
+
+用 OHOS SDK 自带的 OpenHarmony 调试证书现生成一套。**profile 绑定 udid**，
+换设备就得重新生成；不能分发。
+
+### 几个必知的坑
+
+- `sign-app` 要求**证书链**，传单张证书会报
+  `Profile cert must a cert chain` → 用 `generate-app-cert -outForm certChain`
+- CA 证书文件必须是 **`.cer` 后缀**，`.pem` 会报 `Not support file`
+- 签名材料**不要进仓库**：`.gitignore` 已排除 `*.p12` / `*.p7b` /
+  `harmonyos/signature/`
+- **PowerShell 脚本必须存成 UTF-8 带 BOM**：`scripts/*.ps1` 含中文注释，
+  无 BOM 时 Windows PowerShell 5.1 会按 ANSI 读取，解析错乱并报
+  `The variable '$xxx' cannot be retrieved`——看上去像变量问题，实际是编码问题。
+- 自签名 HAP 的包名以 `AppScope/app.json5` 为准（本项目是
+  `dev.harmonicbus.harmony`，注意结尾是 `harmony` 不是 `harmonic_bus`）——
+  用错包名 `aa start` 会报 `The specified ability does not exist`
+
+### 验证签名是否有效
+
+```powershell
+java -jar "<SDK>\...\lib\hap-sign-tool.jar" verify-app `
+     -inFile dist\HarmonicBus-HarmonyOS-signed.hap `
+     -outCertChain vc.cer -outProfile vp.p7b
+# 期望：verify: Verify success
+```
 
 ## 3.1 UI 与 Flutter 端的一致性
 
