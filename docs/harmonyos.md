@@ -160,11 +160,42 @@ AppGallery Connect 当前套餐）；且每加一台都要重签。人多就不�
 
 目标：审核后任意设备都能从应用市场安装。**这是唯一能给不特定用户的路**。
 
+#### 第 0 步：包名规则（建应用前必须确定，创建后不能改）
+
+包名一旦在 AppGallery Connect 创建就写死，且要满足三个硬约束：
+
+1. **不能含保留字 `harmony`** —— 会被拒：
+   `应用包名中包含敏感词或者保留字符 "harmony"`
+2. **不能与 Android 包名相同** —— 官方明确要求（本项目 Android 是
+   `dev.harmonicbus.harmonic_bus`）
+3. **全球唯一**
+
+本项目当前用：**`dev.harmonicbus.app`**
+
+> 历史坑：最初用的是 `dev.harmonicbus.harmony`，在 AppGallery 创建应用时被拒
+> （含保留字 `harmony`）。注意 `harmonic`（产品名）不是保留字，
+> 但 `harmony`（系统名）是。
+
+改包名需同时改这些地方（全仓共 3 处）：
+
+- `harmonyos/AppScope/app.json5` → `bundleName`
+- `scripts/sign-ohos.ps1` → `-BundleName` 默认值
+- `docs/harmonyos.md` 本文档
+
+改完重建后用以下命令核对两层包名一致：
+
+```powershell
+# .app 外层
+python -c "import zipfile,json;z=zipfile.ZipFile(r'dist\HarmonicBus-HarmonyOS.app');print(json.loads(z.read('pack.info'))['summary']['app']['bundleName'])"
+# .app 里面的 HAP
+python -c "import zipfile,json,io;z=zipfile.ZipFile(r'dist\HarmonicBus-HarmonyOS.app');h=[n for n in z.namelist() if n.endswith('.hap')][0];hz=zipfile.ZipFile(io.BytesIO(z.read(h)));print(json.loads(hz.read('module.json'))['app']['bundleName'])"
+```
+
 #### 第 1 步：准备账号与实名认证
 
 - 注册华为开发者账号（developer.huawei.com）
 - 完成**企业或个人实名认证** —— 未认证账号发不了应用
-- 在 AppGallery Connect 创建应用，填入包名 `dev.harmonicbus.harmony`
+- 在 AppGallery Connect 创建应用，填入包名 `dev.harmonicbus.app`
   （必须与 `harmonyos/AppScope/app.json5` 完全一致，创建后不能改）
 
 #### 第 2 步：申请发布证书与发布 Profile
@@ -234,7 +265,7 @@ AppGallery Connect → 应用信息 → 版本管理 → 上传 `.app` → 填�
 |---|---|
 | `install failed due to grant request permissions failed` | profile 与设备 udid 不匹配 |
 | `9568289 error code:9568347` | 证书链不被设备信任（自签名常见） |
-| `The specified ability does not exist` | 包名写错（本项目是 `dev.harmonicbus.harmony`） |
+| `The specified ability does not exist` | 包名写错（本项目是 `dev.harmonicbus.app`） |
 
 ### 几个必知的坑
 
@@ -247,7 +278,7 @@ AppGallery Connect → 应用信息 → 版本管理 → 上传 `.app` → 填�
   无 BOM 时 Windows PowerShell 5.1 会按 ANSI 读取，解析错乱并报
   `The variable '$xxx' cannot be retrieved`——看上去像变量问题，实际是编码问题。
 - 自签名 HAP 的包名以 `AppScope/app.json5` 为准（本项目是
-  `dev.harmonicbus.harmony`，注意结尾是 `harmony` 不是 `harmonic_bus`）——
+  `dev.harmonicbus.app`，注意结尾是 `harmony` 不是 `harmonic_bus`）——
   用错包名 `aa start` 会报 `The specified ability does not exist`
 
 ### 验证签名是否有效

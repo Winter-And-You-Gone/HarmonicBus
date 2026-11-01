@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "dev.harmonicbus.harmony",
+    "bundleName": "dev.harmonicbus.app",
     "vendor": "harmonicbus",
     "versionCode": 1014000,
     "versionName": "1.14.0",

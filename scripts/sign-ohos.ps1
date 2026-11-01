@@ -48,7 +48,7 @@ param(
     [Parameter(ParameterSetName = 'SelfSigned', Mandatory = $true)]
     [string[]]$DeviceUdid,
     [Parameter(ParameterSetName = 'SelfSigned')]
-    [string]$BundleName = 'dev.harmonicbus.harmony',
+    [string]$BundleName = 'dev.harmonicbus.app',
 
     # --- 公共 ---
     [string]$HarmonyRoot = 'F:\HarmonyOS',
