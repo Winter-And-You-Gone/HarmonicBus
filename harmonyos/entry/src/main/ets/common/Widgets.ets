@@ -147,7 +147,16 @@ export struct HbNotice {
   }
 }
 
-/** 主/次按钮：主按钮黑底白字，次按钮透明底 + 1px 描边。 */
+/**
+ * 主/次按钮：与 Flutter 的 FilledButton / OutlinedButton 同一份几何。
+ *
+ * ArkUI 的 `Button(label)` 默认是 **Capsule**（胶囊）形状，`borderRadius` 压不住它——
+ * 实测就是一个椭圆按钮，而 Flutter 那边是 radius 8 的圆角矩形。
+ * 必须`type: ButtonType.Normal` 才能拿到矩形底座。
+ *
+ * 宽度与 Flutter 一致是“包住内容”（minimumSize Size(0, h) + 水平内距），
+ * 不是整行：状态卡里它和徽章同行，拉满会把徽章挤掉。
+ */
 @Component
 export struct HbButton {
   @Prop label: string = '';
@@ -155,25 +164,58 @@ export struct HbButton {
   @Prop isEnabled: boolean = true;
   /** 自适应宽度：用于与徽章同行的状态按钮（对齐 Flutter 的 FilledButton.icon）。 */
   @Prop compact: boolean = false;
+  /**
+   * 开关态：决定图标是 play 还是 stop。
+   *
+   * Flutter 那边是 `Icon(running ? stop_outlined : play_arrow_outlined, size: 16)`，
+   * 图标和文案同步切换。
+   */
+  @Prop running: boolean = false;
   onTap: () => void = () => {
   };
 
+  @Styles
+  pressedStyle() {
+    .opacity(0.86)
+  }
+
+  /**
+   * 不用 ArkUI 的 `Button`，直接用样式化的 `Row`。
+   *
+   * 两个实测坑：
+   * 1. `Button` 对 `.borderRadius()` 不生效——`Capsule` 下是胶囊、`Normal` 下是锐角，
+   *    两种都不会按传入半径圆角；而 Flutter 那边是 radius 8。
+   * 2. `Button` 带 builder 子组件时 `.width('auto')` 不收紧，会把按钮撑到溢出卡片。
+   *
+   * `Row` 没有这两个问题：宽度默认包住内容，背景按传入半径圆角。
+   */
   build() {
-    Button(this.label)
-      .height(ControlSpec.buttonHeightMobile)
-      .width(this.compact ? 'auto' : '100%')
-      .padding(this.compact ? { left: Dimens.md, right: Dimens.md } : 0)
-      .fontSize(ControlSpec.fieldFontMobile)
-      .fontColor(this.primary ? Colors.primaryForeground : Colors.foreground)
-      .backgroundColor(this.primary ? Colors.brandButton : Color.Transparent)
-      .borderRadius(Dimens.radiusMd)
-      .border({
-        width: this.primary ? 0 : 1,
-        color: this.primary ? Colors.brandButton : Colors.border,
-      })
-      .enabled(this.isEnabled)
-      .opacity(this.isEnabled ? 1 : 0.5)
-      .onClick(() => this.onTap());
+    Row({ space: 6 }) {
+      Image(this.running ? $rawfile('ic_stop.svg') : $rawfile('ic_play.svg'))
+        .width(ControlSpec.iconSize)
+        .height(ControlSpec.iconSize)
+        .fillColor(this.primary ? Colors.primaryForeground : Colors.foreground)
+        .objectFit(ImageFit.Contain);
+      Text(this.label)
+        .fontSize(ControlSpec.fieldFontMobile)
+        .fontWeight(Weights.regular)
+        .fontColor(this.primary ? Colors.primaryForeground : Colors.foreground);
+    }
+    .height(ControlSpec.buttonHeightMobile)
+    .width(this.compact ? 'auto' : '100%')
+    .padding({ left: ControlSpec.buttonPadX, right: ControlSpec.buttonPadX })
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.primary ? Colors.brandButton : Color.Transparent)
+    .borderRadius(ControlSpec.radius)
+    .border({
+      width: this.primary ? 0 : 1,
+      color: this.primary ? Colors.brandButton : Colors.border,
+    })
+    .clip(true)
+    .enabled(this.isEnabled)
+    .opacity(this.isEnabled ? 1 : 0.5)
+    .stateStyles({ pressed: this.pressedStyle })
+    .onClick(() => this.onTap());
   }
 }
 
@@ -491,6 +533,7 @@ export struct HbSettingsGroup {
  *
  * 宽度不够时自动改上下堆叠——与 Flutter 一致：
  * 容器宽 < controlWidth + columnGap + 140 就堆叠，否则右列固定宽会把整行挤爆。
+ * 之前这里只写了注释没实现，手机窄屏上两端就不一样了。
  */
 @Component
 export struct HbSettingsRow {
@@ -499,6 +542,8 @@ export struct HbSettingsRow {
   /** 右列宽度；ZCode 默认 192，wide 变体 280。 */
   @Prop controlWidth: number = SettingsSpec.controlWidth;
   @Prop isFirst: boolean = false;
+  /** 测得容器宽度后置位；false = 左右布局，true = 上下堆叠。 */
+  @State private stacked: boolean = false;
   /** 右侧控件；为空时整行只有文字（纯说明行）。 */
   @BuilderParam control: () => void = this.emptyControl;
 
@@ -506,38 +551,61 @@ export struct HbSettingsRow {
   emptyControl() {
   }
 
+  @Builder
+  titleBlock() {
+    Column({ space: 0 }) {
+      Text(this.title)
+        .fontSize(TextSize.bodyMedium)
+        .fontWeight(Weights.regular)
+        .fontColor(Colors.foreground)
+        .width('100%')
+        .textAlign(TextAlign.Start);
+      if (this.description.length > 0) {
+        Text(this.description)
+          .fontSize(TextSize.bodyMedium)
+          .fontColor(Colors.foregroundSubtle)
+          .width('100%')
+          .margin({ top: 4 })
+          .textAlign(TextAlign.Start);
+      }
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start);
+  }
+
   build() {
     Column() {
-      Row() {
-        Column({ space: 0 }) {
-          Text(this.title)
-            .fontSize(TextSize.bodyMedium)
-            .fontWeight(Weights.regular)
-            .fontColor(Colors.foreground)
-            .width('100%')
-            .textAlign(TextAlign.Start);
-          if (this.description.length > 0) {
-            Text(this.description)
-              .fontSize(TextSize.bodyMedium)
-              .fontColor(Colors.foregroundSubtle)
-              .width('100%')
-              .margin({ top: 4 })
-              .textAlign(TextAlign.Start);
+      if (this.stacked) {
+        Column() {
+          Row() {
+            this.titleBlock();
           }
+          .width('100%');
+
+          Row() {
+            this.control();
+          }
+          .width('100%')
+          .margin({ top: SettingsSpec.detailGap })
+          .justifyContent(FlexAlign.Start);
         }
-        .layoutWeight(1)
+        .width('100%')
         .alignItems(HorizontalAlign.Start);
-
-        Blank().width(SettingsSpec.columnGap);
-
+      } else {
         Row() {
-          this.control();
+          this.titleBlock();
+
+          Blank().width(SettingsSpec.columnGap);
+
+          Row() {
+            this.control();
+          }
+          .width(this.controlWidth)
+          .justifyContent(FlexAlign.End);
         }
-        .width(this.controlWidth)
-        .justifyContent(FlexAlign.End);
+        .width('100%')
+        .alignItems(VerticalAlign.Center);
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center);
     }
     .width('100%')
     .padding({
@@ -550,6 +618,14 @@ export struct HbSettingsRow {
       this.isFirst
         ? { width: { top: 0 } }
         : { width: { top: CardSpec.borderWidth }, color: Colors.border },
-    );
+    )
+    .onAreaChange((_old: Area, area: Area) => {
+      const width = Number(area.width);
+      const need = this.controlWidth + SettingsSpec.columnGap + 140;
+      const next = width > 0 && width < need;
+      if (next !== this.stacked) {
+        this.stacked = next;
+      }
+    });
   }
 }

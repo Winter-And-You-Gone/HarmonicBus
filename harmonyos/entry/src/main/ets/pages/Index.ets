@@ -56,6 +56,7 @@ import {
   NavSpec,
   SettingsSpec,
   TextSize,
+  Weights,
 } from '../common/generated/Theme';
 import { EN, ZH, StringsTable } from '../common/generated/Strings';
 import libCapture from 'libhb.so';
@@ -628,57 +629,134 @@ struct Index {
     .backgroundColor(Colors.background);
   }
 
-  /** 顶部标题栏：品牌 + 当前页标题（与 Flutter 的内容区标题行同构）。 */
+  /**
+   * 顶部标题栏：与 Flutter `_TitleBar` 同一份构图。
+   *
+   *   [黑底白波形 18×18]  HarmonicBus │ 页标题
+   *
+   * 之前是一个文字“♪”加两段黑字，与安卓对不上。
+   * 不接参：ArkTS 的 @Builder 参数是传值，父组件的 @State 变化不会重建
+   * 子构建器——切页后标题不跟着变就是这个原因。
+   */
   @Builder
   TitleBar() {
-    // 不接参：ArkTS 的 @Builder 参数是传值，父组件的
-    // @State 变化不会重建子构建器——切页后标题不跟着变就是这个原因。
-    // 改成在 @Builder 内直接读 this，就能跟着 role 刷新。
-    Row({ space: Gap.sm }) {
-      Text('♪')
-        .fontSize(TextSize.titleMedium)
-        .fontColor(Colors.foreground);
+    Row() {
+      // 品牌块：黑底圆角方块 + 白色波形图标（Flutter `_BrandMark`）。
+      Stack() {
+        Image($rawfile('ic_graphic_eq.svg'))
+          .width(12)
+          .height(12)
+          .fillColor(Colors.primaryForeground)
+          .objectFit(ImageFit.Contain);
+      }
+      .width(18)
+      .height(18)
+      .backgroundColor(Colors.foreground)
+      .borderRadius(Dimens.radiusSm)
+      .alignContent(Alignment.Center);
+
       Text('HarmonicBus')
-        .fontSize(TextSize.titleMedium)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Colors.foreground);
+        .fontSize(12.5)
+        .fontWeight(Weights.regular)
+        .fontColor(Colors.foregroundSubtle)
+        .margin({ left: Gap.sm });
+
+      // 竖分隔线：1×14，把品牌和页标题分开。
+      Row()
+        .width(1)
+        .height(14)
+        .backgroundColor(Colors.border)
+        .margin({ left: Gap.md, right: Gap.md });
+
       Text(this.roleTitle())
-        .fontSize(TextSize.bodySmall)
-        .fontColor(Colors.foregroundSubtlest);
+        .fontSize(14)
+        .fontWeight(Weights.strong)
+        .fontColor(Colors.foreground)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1);
     }
     .width('100%')
     .height(ControlSpec.titleBarHeight)
-    .padding({ left: Dimens.lg, right: Dimens.lg })
+    .padding({ left: Dimens.md, right: Dimens.md })
     .backgroundColor(Colors.header)
     .border({ width: { bottom: 1 }, color: Colors.border });
   }
 
-  /** 底部导航（手机形态）：三项等分，选中浅蓝底 + 深字。 */
+  /**
+   * 底部导航（手机形态）：与 Flutter `_BottomNav` 同一份几何。
+   *
+   * 图标在上、文字在下，选中项是**淡灰圆角块**（`Colors.selected` = #0D0D0D0D）。
+   * 之前用的是 `Colors.accent`（#EBF4FF 浅蓝），而且没有图标——
+   * 这两点是与安卓观感差异最大的地方。
+   */
   @Builder
   BottomNav() {
     Row() {
-      this.NavItem(this.S().roleCapture, 'sender');
-      this.NavItem(this.S().roleReceive, 'receiver');
-      this.NavItem(this.S().settings, 'settings');
+      this.NavItem(this.S().roleCapture, 'sender', 0, this.txConnected);
+      this.NavItem(this.S().roleReceive, 'receiver', 1, this.rxRunning);
+      this.NavItem(this.S().settings, 'settings', 2, false);
     }
     .width('100%')
-    .height(NavSpec.itemHeightMobile)
-    .backgroundColor(Colors.panel)
+    .height(ControlSpec.bottomNavHeight)
+    .backgroundColor(Colors.header)
     .border({ width: { top: 1 }, color: Colors.border });
   }
 
+  /**
+   * 导航项。`iconIdx`：0 = 波形（采集端）、1 = 扬声器（接收端）、2 = 齿轮（设置）。
+   * `showDot`：运行状态绿点，叠在图标右上角（与 Flutter `_Dot` 一致）。
+   */
   @Builder
-  NavItem(label: string, target: Role) {
+  NavItem(label: string, target: Role, iconIdx: number, showDot: boolean) {
     Column() {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        if (iconIdx === 0) {
+          Image($rawfile('ic_graphic_eq.svg'))
+            .width(NavSpec.iconSizeMobile)
+            .height(NavSpec.iconSizeMobile)
+            .fillColor(this.role === target ? Colors.foreground : Colors.foregroundSubtle)
+            .objectFit(ImageFit.Contain);
+        } else if (iconIdx === 1) {
+          Image($rawfile('ic_speaker.svg'))
+            .width(NavSpec.iconSizeMobile)
+            .height(NavSpec.iconSizeMobile)
+            .fillColor(this.role === target ? Colors.foreground : Colors.foregroundSubtle)
+            .objectFit(ImageFit.Contain);
+        } else {
+          Image($rawfile('ic_settings.svg'))
+            .width(NavSpec.iconSizeMobile)
+            .height(NavSpec.iconSizeMobile)
+            .fillColor(this.role === target ? Colors.foreground : Colors.foregroundSubtle)
+            .objectFit(ImageFit.Contain);
+        }
+        if (showDot) {
+          Circle({ width: 6, height: 6 })
+            .fill(Colors.ok)
+            .margin({ top: -2, right: -4 });
+        }
+      }
+      .alignContent(Alignment.TopEnd);
+
       Text(label)
         .fontSize(NavSpec.labelFontMobile)
+        .fontWeight(this.role === target ? Weights.strong : Weights.regular)
         .fontColor(this.role === target ? Colors.foreground : Colors.foregroundSubtle)
-        .fontWeight(this.role === target ? FontWeight.Bold : FontWeight.Normal);
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .margin({ top: 2 });
     }
     .layoutWeight(1)
-    .height(NavSpec.itemHeightMobile - 2)
+    .height(ControlSpec.bottomNavHeight - 2 * Dimens.xs)
     .justifyContent(FlexAlign.Center)
-    .backgroundColor(this.role === target ? Colors.accent : Color.Transparent)
+    .backgroundColor(this.role === target ? Colors.selected : Color.Transparent)
+    .borderRadius(NavSpec.radius)
+    .margin({
+      left: Dimens.xs,
+      right: Dimens.xs,
+      top: Dimens.xs,
+      bottom: Dimens.xs,
+    })
     .onClick(() => this.setRole(target));
   }
 
@@ -759,7 +837,10 @@ struct Index {
               Blank();
               HbButton({
                 label: this.rxRunning ? this.S().stopReceiver : this.S().startReceiver,
-                primary: !this.rxRunning,
+                // Flutter 用的是 FilledButton.icon，运行中也是黑底白字的“停止”，
+                // 不是次按钮。之前这里写 primary: !running，跑起来按钮就变白了。
+                primary: true,
+                running: this.rxRunning,
                 compact: true,
                 onTap: () => {
                   if (this.rxRunning) {
@@ -967,7 +1048,9 @@ struct Index {
               Blank();
               HbButton({
                 label: this.txRunning ? this.S().stopSending : this.S().startSending,
-                primary: !this.txRunning,
+                // 同上：与 Flutter 一致，始终黑底。
+                primary: true,
+                running: this.txRunning,
                 compact: true,
                 onTap: () => {
                   if (this.txRunning) {
