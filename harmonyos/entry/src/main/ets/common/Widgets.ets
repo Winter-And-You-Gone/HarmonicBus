@@ -531,19 +531,19 @@ export struct HbSettingsGroup {
 /**
  * 设置项单行：左标题（+描述），右控件，非首行带上分隔线。
  *
- * 宽度不够时自动改上下堆叠——与 Flutter 一致：
- * 容器宽 < controlWidth + columnGap + 140 就堆叠，否则右列固定宽会把整行挤爆。
- * 之前这里只写了注释没实现，手机窄屏上两端就不一样了。
+ * **永远不堆叠**：宽度不够时收窄右列控件，而不是把整行变成上下两行。
+ * 之前照搬 ZCode 的窄屏单列规则，输入框会占满整行，
+ * 卡片被拉得很长，与 Flutter 实际观感不符。
  */
 @Component
 export struct HbSettingsRow {
   @Prop title: string = '';
   @Prop description: string = '';
-  /** 右列宽度；ZCode 默认 192，wide 变体 280。 */
+  /** 右列宽度上限；ZCode 默认 192，wide 变体 280。 */
   @Prop controlWidth: number = SettingsSpec.controlWidth;
   @Prop isFirst: boolean = false;
-  /** 测得容器宽度后置位；false = 左右布局，true = 上下堆叠。 */
-  @State private stacked: boolean = false;
+  /** 测得行内容宽后算出的右列实际宽度。 */
+  @State private fittedWidth: number = 0;
   /** 右侧控件；为空时整行只有文字（纯说明行）。 */
   @BuilderParam control: () => void = this.emptyControl;
 
@@ -551,66 +551,41 @@ export struct HbSettingsRow {
   emptyControl() {
   }
 
-  @Builder
-  titleBlock() {
-    Column({ space: 0 }) {
-      Text(this.title)
-        .fontSize(TextSize.bodyMedium)
-        // Flutter 用 weightMedium；令牌里 font-medium(500) 映射到 700，
-        // 两端才是同一档。之前写的 regular 看着就偏轻。
-        .fontWeight(Weights.strong)
-        .fontColor(Colors.foreground)
-        .lineHeight(TextSize.bodyMedium * 1.2)
-        .width('100%')
-        .textAlign(TextAlign.Start);
-      if (this.description.length > 0) {
-        Text(this.description)
-          .fontSize(TextSize.bodyMedium)
-          .fontColor(Colors.foregroundSubtle)
-          .width('100%')
-          .margin({ top: 4 })
-          .textAlign(TextAlign.Start);
-      }
-    }
-    .layoutWeight(1)
-    .alignItems(HorizontalAlign.Start);
-  }
-
   build() {
-    Column() {
-      if (this.stacked) {
-        Column() {
-          Row() {
-            this.titleBlock();
-          }
-          .width('100%');
-
-          Row() {
-            this.control();
-          }
+    Row() {
+      Column({ space: 0 }) {
+        Text(this.title)
+          .fontSize(TextSize.bodyMedium)
+          // Flutter 用 weightMedium；令牌里 font-medium(500) 映射到 700，
+          // 两端才是同一档。
+          .fontWeight(Weights.strong)
+          .fontColor(Colors.foreground)
+          .lineHeight(TextSize.bodyMedium * 1.2)
           .width('100%')
-          .margin({ top: Dimens.sm })
-          .justifyContent(FlexAlign.Start);
+          .textAlign(TextAlign.Start);
+        if (this.description.length > 0) {
+          Text(this.description)
+            .fontSize(TextSize.bodyMedium)
+            .fontColor(Colors.foregroundSubtle)
+            .lineHeight(24)
+            .width('100%')
+            .margin({ top: 4 })
+            .textAlign(TextAlign.Start);
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start);
-      } else {
-        Row() {
-          this.titleBlock();
-
-          Blank().width(SettingsSpec.columnGap);
-
-          Row() {
-            this.control();
-          }
-          .width(this.controlWidth)
-          .justifyContent(FlexAlign.End);
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center);
       }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start);
+
+      Blank().width(SettingsSpec.columnGap);
+
+      Row() {
+        this.control();
+      }
+      .width(this.fittedWidth > 0 ? this.fittedWidth : this.controlWidth)
+      .justifyContent(FlexAlign.End);
     }
     .width('100%')
+    .alignItems(VerticalAlign.Center)
     .padding({
       left: SettingsSpec.rowPadX,
       right: SettingsSpec.rowPadX,
@@ -623,13 +598,13 @@ export struct HbSettingsRow {
         : { width: { top: CardSpec.borderWidth }, color: Colors.border },
     )
     .onAreaChange((_old: Area, area: Area) => {
-      // Flutter 的 LayoutBuilder 在 Container.padding 之内，量到的是内容宽；
-      // onAreaChange 给的是含 padding 的外宽，这里扣回去。
-      const width = Number(area.width) - SettingsSpec.rowPadX * 2;
-      const need = this.controlWidth + SettingsSpec.columnGap + 140;
-      const next = width > 0 && width < need;
-      if (next !== this.stacked) {
-        this.stacked = next;
+      // Flutter 的 LayoutBuilder 在 padding 内侧量；onAreaChange 给的是含 padding 的外宽。
+      const inner = Number(area.width) - SettingsSpec.rowPadX * 2;
+      const available = inner - SettingsSpec.columnGap;
+      const fitted = available - 96;
+      let next = fitted < 96 ? 96 : (fitted > this.controlWidth ? this.controlWidth : fitted);
+      if (next !== this.fittedWidth) {
+        this.fittedWidth = next;
       }
     });
   }

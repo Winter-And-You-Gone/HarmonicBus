@@ -176,37 +176,30 @@ class HbSettingsRow extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // 响应式：宽度不够「左列 + 间距 + 控件列」时改成上下堆叠。
-          // ZCode 的 wide 变体就是 `grid-cols-1 sm:grid-cols-[1fr_280px]`——
-          // 窄屏单列，否则右列固定宽会把整行挤爆（360dp 下曾溢出 74px）。
-          const minLabelWidth = 140.0;
-          final stacked =
-              constraints.maxWidth <
-              controlWidth + TokSettings.columnGap + minLabelWidth;
-          final body = stacked
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    label,
-                    const SizedBox(height: 8),
-                    SizedBox(width: double.infinity, child: control),
-                  ],
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: label),
-                    const SizedBox(width: TokSettings.columnGap),
-                    SizedBox(
-                      width: controlWidth,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: control,
-                      ),
-                    ),
-                  ],
-                );
+          // 永远不堆叠：标题在左、控件在右，宽度不够时**收窄控件列**，
+          // 而不是把整行改成上下堆叠。
+          //
+          // 之前照搬 ZCode 的 `grid-cols-1 sm:grid-cols-[1fr_280px]`，窄屏会变成
+          // 单列堆叠；实际看下来输入框占满整行、每项占两行，
+          // 卡片被拉得很长，与设计意图不符。改为保持两列：
+          // 左列最少保留 [minLabelWidth]，余下全给右列。
+          const minLabelWidth = 96.0;
+          final available = constraints.maxWidth - TokSettings.columnGap;
+          final fitted = available - minLabelWidth;
+          final effectiveControlWidth = fitted < 96.0
+              ? 96.0
+              : (fitted > controlWidth ? controlWidth : fitted);
+          final body = Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: label),
+              const SizedBox(width: TokSettings.columnGap),
+              SizedBox(
+                width: effectiveControlWidth,
+                child: Align(alignment: Alignment.centerRight, child: control),
+              ),
+            ],
+          );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,

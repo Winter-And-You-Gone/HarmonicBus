@@ -672,7 +672,6 @@ class _SenderPageState extends State<SenderPage> {
                 else
                   HbSettingsRow(
                     title: s.inputDevice,
-                    description: s.deviceUnsupported,
                     controlWidth: TokSettings.controlWidthWide,
                   ),
               ],
@@ -680,13 +679,15 @@ class _SenderPageState extends State<SenderPage> {
             const SizedBox(height: Dimens.md),
             // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
             // 会话不会因改名迁移到别的群组）。版式同「本机」。
+            // 群组描述放在**分组标题下面**（卡片外），与鸿蒙端一致。
+            // 之前它挂在「群组名称」行的 description 上，两端位置不同。
             HbSettingsGroup(
               title: s.group,
+              description: s.groupHint,
               children: [
                 HbSettingsRow(
                   isFirst: true,
                   title: s.groupNameLabel,
-                  description: s.groupHint,
                   controlWidth: TokSettings.controlWidthWide,
                   control: HbTextField(
                     fieldKey: groupNameFieldKey,

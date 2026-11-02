@@ -527,7 +527,6 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
             else
               HbSettingsRow(
                 title: s.outputDevice,
-                description: s.deviceUnsupported,
                 controlWidth: TokSettings.controlWidthWide,
               ),
           ],

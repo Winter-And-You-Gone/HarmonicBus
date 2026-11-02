@@ -626,6 +626,10 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    // ArkUI 的 Column 默认把子元素**垂直居中**，不是顶部对齐。
+    // 不写这一句，每个页的内容会整块往下沉，
+    // 顶部留出一大块空白（越是内容少的页空得越多）。
+    .justifyContent(FlexAlign.Start)
     .backgroundColor(Colors.background);
   }
 
@@ -936,11 +940,10 @@ struct Index {
               });
             }
 
-            // 非 Windows 没有输出设备枚举入口（系统决定），但仍展示一行说明，
-            // 与 Flutter 的 else 分支一致，避免两端项目数不对齐。
+            // 播放设备行：只留标题。
+            // “由系统屏幕采集决定”那句说明用户不要了，两端都删。
             HbSettingsRow({
               title: this.S().outputDevice,
-              description: this.S().deviceUnsupported,
               controlWidth: SettingsSpec.controlWidthWide,
             }) {
               Text('')
@@ -1023,49 +1026,51 @@ struct Index {
       }
       .width('100%')
       .padding(Dimens.lg)
-      .alignItems(HorizontalAlign.Start);
+      .alignItems(HorizontalAlign.Start)
+      // 内层列只有内容高时，Scroll 会把它**整体居中**；
+      // 内容越少、顶部空白越大就是这个原因。
+      // 给一个 minHeight 100% 让它至少撑满视口，
+      // 配合 justifyContent(Start) 才能真正钉在顶部。
+      .constraintSize({ minHeight: '100%' })
+      .justifyContent(FlexAlign.Start);
     }
     .layoutWeight(1)
     .scrollBar(BarState.Auto);
+
   }
 
   @Builder
   SenderView() {
     Scroll() {
       Column({ space: Gap.md }) {
-        // 状态卡：徽章与按钮同行（对齐 Flutter 的状态行）。
-        HbCard() {
-          Column({ space: Gap.sm }) {
-            Row({ space: Gap.sm }) {
-              HbBadge({
-                label: this.txConnected
-                  ? this.S().linkConnected
-                  : this.txRunning
-                    ? this.S().linkConnecting
-                    : this.S().linkIdle,
-                tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
-              });
-              Blank();
-              HbButton({
-                label: this.txRunning ? this.S().stopSending : this.S().startSending,
-                // 同上：与 Flutter 一致，始终黑底。
-                primary: true,
-                running: this.txRunning,
-                compact: true,
-                onTap: () => {
-                  if (this.txRunning) {
-                    this.stopSender();
-                  } else {
-                    this.startSender();
-                  }
-                },
-              });
-            }
-            .width('100%');
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
+        // 状态行：徽章 + 按钮，**不套卡片**。
+        // Flutter 那边就是一个裸 Row（徽章 + Spacer + FilledButton），
+        // 外层加卡片只会在上方多出一圈边框与内距。
+        Row({ space: Gap.sm }) {
+          HbBadge({
+            label: this.txConnected
+              ? this.S().linkConnected
+              : this.txRunning
+                ? this.S().linkConnecting
+                : this.S().linkIdle,
+            tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
+          });
+          Blank();
+          HbButton({
+            label: this.txRunning ? this.S().stopSending : this.S().startSending,
+            primary: true,
+            running: this.txRunning,
+            compact: true,
+            onTap: () => {
+              if (this.txRunning) {
+                this.stopSender();
+              } else {
+                this.startSender();
+              }
+            },
+          });
         }
+        .width('100%');
 
         if (this.txError.length > 0) {
           HbNotice({
@@ -1092,9 +1097,9 @@ struct Index {
                 },
               });
             }
+            // 采集设备行：只留标题，不再写“由系统屏幕采集决定”这句说明。
             HbSettingsRow({
               title: this.S().inputDevice,
-              description: this.S().deviceUnsupported,
               controlWidth: SettingsSpec.controlWidthWide,
             }) {
               Text('')
@@ -1248,10 +1253,17 @@ struct Index {
       }
       .width('100%')
       .padding(Dimens.lg)
-      .alignItems(HorizontalAlign.Start);
+      .alignItems(HorizontalAlign.Start)
+      // 内层列只有内容高时，Scroll 会把它**整体居中**；
+      // 内容越少、顶部空白越大就是这个原因。
+      // 给一个 minHeight 100% 让它至少撑满视口，
+      // 配合 justifyContent(Start) 才能真正钉在顶部。
+      .constraintSize({ minHeight: '100%' })
+      .justifyContent(FlexAlign.Start);
     }
     .layoutWeight(1)
     .scrollBar(BarState.Auto);
+
   }
 
   @Builder
@@ -1306,25 +1318,64 @@ struct Index {
   SettingsView() {
     Scroll() {
       Column({ space: Gap.md }) {
-        HbCard({ title: this.S().deviceName }) {
-          HbField({
-            hint: this.S().deviceNameHint,
-            text: this.deviceName,
-            onText: (value: string) => {
-              this.deviceName = value;
-              Prefs.set('deviceName', value);
-            },
-          })
+        // 界面设置：分组标题在卡片外，一项一行。
+        // 之前是一个卡片只放一个全宽输入框，
+        // 与 Flutter 的 HbSettingsGroup + HbSettingsRow 完全不一样。
+        HbSettingsGroup({
+          title: this.S().interfaceGroup,
+          description: this.S().interfaceGroupDesc,
+        }) {
+          Column() {
+            HbSettingsRow({
+              title: this.S().language,
+              description: this.S().languageDesc,
+              controlWidth: SettingsSpec.controlWidthWide,
+              isFirst: true,
+            }) {
+              HbSegmented({
+                options: [LocaleStore.label(AppLocale.Zh), LocaleStore.label(AppLocale.En)],
+                selected: this.locale === AppLocale.Zh ? 0 : 1,
+                onSelect: (index: number) => {
+                  this.setLocale(index === 0 ? AppLocale.Zh : AppLocale.En);
+                },
+              });
+            }
+          }
+          .width('100%');
         }
 
-        HbCard({ title: this.S().language }) {
-          HbSegmented({
-            options: [LocaleStore.label(AppLocale.Zh), LocaleStore.label(AppLocale.En)],
-            selected: this.locale === AppLocale.Zh ? 0 : 1,
-            onSelect: (index: number) => {
-              this.setLocale(index === 0 ? AppLocale.Zh : AppLocale.En);
-            },
-          })
+        // 通用：设备名 + 开机自启。
+        HbSettingsGroup({
+          title: this.S().generalGroup,
+          description: this.S().generalGroupDesc,
+        }) {
+          Column() {
+            HbSettingsRow({
+              title: this.S().deviceName,
+              description: this.S().deviceNameDesc,
+              controlWidth: SettingsSpec.controlWidthWide,
+              isFirst: true,
+            }) {
+              HbField({
+                hint: this.S().deviceNameHint,
+                text: this.deviceName,
+                onText: (value: string) => {
+                  this.deviceName = value;
+                  Prefs.set('deviceName', value);
+                },
+              });
+            }
+            HbSettingsRow({
+              title: this.S().autoStart,
+              description: this.S().autoStartHint,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              // 尚未实现：与 Flutter 一致显示为禁用开关。
+              Toggle({ type: ToggleType.Switch, isOn: false })
+                .enabled(false);
+            }
+          }
+          .width('100%');
         }
 
         HbCard({ title: this.S().diagnostics }) {
@@ -1368,10 +1419,17 @@ struct Index {
       }
       .width('100%')
       .padding(Dimens.lg)
-      .alignItems(HorizontalAlign.Start);
+      .alignItems(HorizontalAlign.Start)
+      // 内层列只有内容高时，Scroll 会把它**整体居中**；
+      // 内容越少、顶部空白越大就是这个原因。
+      // 给一个 minHeight 100% 让它至少撑满视口，
+      // 配合 justifyContent(Start) 才能真正钉在顶部。
+      .constraintSize({ minHeight: '100%' })
+      .justifyContent(FlexAlign.Start);
     }
     .layoutWeight(1)
     .scrollBar(BarState.Auto);
+
   }
 }
 
