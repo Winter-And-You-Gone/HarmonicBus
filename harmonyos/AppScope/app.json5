@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "xyz.haoea.harmonicbus",
     "vendor": "harmonicbus",
-    "versionCode": 1016000,
-    "versionName": "1.16.0",
+    "versionCode": 1017000,
+    "versionName": "1.17.0",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
