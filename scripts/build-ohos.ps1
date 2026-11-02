@@ -180,6 +180,15 @@ if (Test-Path $parkedX86) {
     Write-Host 'entry/libs/x86_64 restored'
 }
 
-Write-Host 'Signing: the HAP above is UNSIGNED. Sign it with your own certificate:'
-Write-Host '  scripts\sign-ohos.ps1 -StoreFile <your.p12> -StorePassword *** -KeyAlias <alias> -KeyPassword *** -CertFile <your.cer> -ProfileFile <your.p7b>'
-Write-Host '  scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <udid>   # ad-hoc, for your own device/emulator only'
+# 签名状态：build-profile.json5 里配了 signingConfigs 就会自动签，
+# 否则只能产出 unsigned 包。直接按事实提示，不要固定写“未签名”。
+$signedHap = Join-Path $HarmonyDir 'entry\build\default\outputs\default\entry-default-signed.hap'
+$profileText = Get-Content (Join-Path $HarmonyDir 'build-profile.json5') -Raw
+if ($signedHap -and (Test-Path $signedHap)) {
+    Write-Host "`nSigned HAP: $signedHap" -ForegroundColor Green
+    Write-Host 'Signing is configured in build-profile.json5 (DevEco automatic signature).'
+} else {
+    Write-Host 'Signing: no signingConfigs configured - the HAP above is UNSIGNED. Sign it with:'
+    Write-Host '  scripts\sign-ohos.ps1 -StoreFile <your.p12> -StorePassword *** -KeyAlias <alias> -KeyPassword *** -CertFile <your.cer> -ProfileFile <your.p7b>'
+    Write-Host '  or configure automatic signature in DevEco Studio (Project Structure -> Signing Configs).'
+}
