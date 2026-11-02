@@ -510,14 +510,14 @@ export struct HbSettingsGroup {
           .fontSize(TextSize.bodyMedium)
           .fontColor(Colors.foregroundSubtle)
           .width('100%')
-          .margin({ top: Gap.xs })
+          .margin({ top: Dimens.sm })
           .textAlign(TextAlign.Start);
       }
       Column() {
         this.content();
       }
       .width('100%')
-      .margin({ top: Gap.md })
+      .margin({ top: Dimens.lg })
       .backgroundColor(Colors.card)
       .borderRadius(CardSpec.radius)
       .border({ width: CardSpec.borderWidth, color: Colors.border })
@@ -556,8 +556,11 @@ export struct HbSettingsRow {
     Column({ space: 0 }) {
       Text(this.title)
         .fontSize(TextSize.bodyMedium)
-        .fontWeight(Weights.regular)
+        // Flutter 用 weightMedium；令牌里 font-medium(500) 映射到 700，
+        // 两端才是同一档。之前写的 regular 看着就偏轻。
+        .fontWeight(Weights.strong)
         .fontColor(Colors.foreground)
+        .lineHeight(TextSize.bodyMedium * 1.2)
         .width('100%')
         .textAlign(TextAlign.Start);
       if (this.description.length > 0) {
@@ -586,7 +589,7 @@ export struct HbSettingsRow {
             this.control();
           }
           .width('100%')
-          .margin({ top: SettingsSpec.detailGap })
+          .margin({ top: Dimens.sm })
           .justifyContent(FlexAlign.Start);
         }
         .width('100%')
@@ -620,7 +623,9 @@ export struct HbSettingsRow {
         : { width: { top: CardSpec.borderWidth }, color: Colors.border },
     )
     .onAreaChange((_old: Area, area: Area) => {
-      const width = Number(area.width);
+      // Flutter 的 LayoutBuilder 在 Container.padding 之内，量到的是内容宽；
+      // onAreaChange 给的是含 padding 的外宽，这里扣回去。
+      const width = Number(area.width) - SettingsSpec.rowPadX * 2;
       const need = this.controlWidth + SettingsSpec.columnGap + 140;
       const next = width > 0 && width < need;
       if (next !== this.stacked) {
