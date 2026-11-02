@@ -142,17 +142,8 @@ struct Index {
   @State captureChunks: number = 0;
   /** 采集是否已启动（防止 pollSender 重复调 hbCaptureStart）。 */
   private captureStarted: boolean = false;
-  @State captureHasFeed: boolean = false;
-  @State captureCbs: number = 0;
-  @State captureSkipped: number = 0;
-  @State captureStage: number = 0;
-  @State captureActive: number = 0;
-  @State txOhosActive: number = 0;
   /** 诊断：pollSender 跑了多少次、其中多少次 running=true。 */
-  @State dbgPolls: number = 0;
-  @State dbgRunning: number = 0;
-  @State dbgCapPolls: number = 0;
-  @State dbgCapRaw: string = '';
+  /** hbCaptureStart 最后一次的返回/异常文本。 */
   @State captureError: number = 0;
   private tx: SenderSession | null = null;
   private txMeter: LevelMeter = new LevelMeter();
@@ -491,11 +482,6 @@ struct Index {
       }
     }
     this.txConnected = state.connected;
-    this.txOhosActive = state.ohosActive ?? 0;
-    this.dbgPolls = this.dbgPolls + 1;
-    if (state.running) {
-      this.dbgRunning = this.dbgRunning + 1;
-    }
     this.txRtt = state.rttMs;
     this.txSent = state.sentPackets;
     this.txMeter.update(state.levelDbfs);
@@ -506,10 +492,7 @@ struct Index {
 
   private pollCapture(): void {
     try {
-      const raw = libCapture.hbCaptureStats();
-    this.dbgCapPolls = this.dbgCapPolls + 1;
-    this.dbgCapRaw = raw.length > 90 ? raw.substring(0, 90) : raw;
-    const stats = JSON.parse(raw) as CaptureStats;
+      const stats = JSON.parse(libCapture.hbCaptureStats()) as CaptureStats;
       this.captureChunks = stats.chunks;
       this.captureError = stats.error;
     } catch (error) {
@@ -1169,16 +1152,6 @@ struct Index {
                     .fontWeight(FontWeight.Bold)
                     .fontColor(Colors.foreground);
                 }
-                // 临时诊断：feed 是否挂上、回调次数、被跳次数。
-                // 排查完就删（非用户可见文案）。
-                Column({ space: 2 }) {
-                  Text('DBG')
-                    .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.foregroundSubtlest);
-                  Text(`${this.captureHasFeed ? 1 : 0}/${this.captureCbs}/${this.captureSkipped}/s${this.captureStage}/a${this.captureActive}/o${this.txOhosActive}/p${this.dbgPolls},${this.dbgRunning},${this.captureStarted ? 1 : 0}/c${this.dbgCapPolls}`)
-                    .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.foregroundSubtle);
-                }
               }
               .width('100%');
               this.LevelBarView(this.txMeter.current, this.txMeter.colour);
@@ -1188,13 +1161,6 @@ struct Index {
           }
         }
 
-        if (this.dbgCapRaw.length > 0) {
-          Text(this.dbgCapRaw)
-            .fontSize(TextSize.micro)
-            .fontColor(Colors.foregroundSubtlest)
-            .width('100%')
-            .margin({ top: Gap.xs });
-        }
         this.DiagnosticsLogCard();
       }
       .width('100%')
