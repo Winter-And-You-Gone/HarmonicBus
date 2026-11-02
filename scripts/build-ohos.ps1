@@ -183,6 +183,13 @@ if (Test-Path $parkedX86) {
 # 签名状态：build-profile.json5 里配了 signingConfigs 就会自动签，
 # 否则只能产出 unsigned 包。直接按事实提示，不要固定写“未签名”。
 $signedHap = Join-Path $HarmonyDir 'entry\build\default\outputs\default\entry-default-signed.hap'
+# 签名包也同步到 dist。之前只同步了 unsigned HAP 和 .app，
+# 导致 dist 里的 -signed.hap 长期停在旧版本——实测时一直装的是旧代码。
+if (Test-Path $signedHap) {
+    $distSigned = Join-Path $RepoRoot 'dist\HarmonicBus-HarmonyOS-signed.hap'
+    Copy-Item $signedHap $distSigned -Force
+    Write-Host "SIGNED HAP (dist): $distSigned" -ForegroundColor Green
+}
 $profileText = Get-Content (Join-Path $HarmonyDir 'build-profile.json5') -Raw
 if ($signedHap -and (Test-Path $signedHap)) {
     Write-Host "`nSigned HAP: $signedHap" -ForegroundColor Green

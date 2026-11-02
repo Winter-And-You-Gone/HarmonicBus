@@ -67,6 +67,14 @@ interface CaptureStats {
   chunks: number;
   dropped: number;
   error: number;
+  /** 诊断：PCM 环是否已挂上（false = 采集启动了但没数据通道）。 */
+  hasFeed: boolean;
+  /** 诊断：回调真正提交数（增长 = 数据在进来）。 */
+  cbs: number;
+  /** 诊断：被提前 return 掉的回调数。 */
+  skipped: number;
+  /** 诊断：采集初始化停在哪一步（10x=Init 20x=SetCallback 30x=Start 100=成功）。 */
+  stage: number;
 }
 
 /** Persisted settings: same keys and semantics as the Flutter store. */
@@ -132,6 +140,19 @@ struct Index {
   @State selectedAddress: string = '';
   @State manualHost: string = Prefs.get('manualHost', '');
   @State captureChunks: number = 0;
+  /** 采集是否已启动（防止 pollSender 重复调 hbCaptureStart）。 */
+  private captureStarted: boolean = false;
+  @State captureHasFeed: boolean = false;
+  @State captureCbs: number = 0;
+  @State captureSkipped: number = 0;
+  @State captureStage: number = 0;
+  @State captureActive: number = 0;
+  @State txOhosActive: number = 0;
+  /** 诊断：pollSender 跑了多少次、其中多少次 running=true。 */
+  @State dbgPolls: number = 0;
+  @State dbgRunning: number = 0;
+  @State dbgCapPolls: number = 0;
+  @State dbgCapRaw: string = '';
   @State captureError: number = 0;
   private tx: SenderSession | null = null;
   private txMeter: LevelMeter = new LevelMeter();
@@ -427,9 +448,12 @@ struct Index {
       this.txError = '';
       this.txTimer = setInterval(() => this.pollSender(), 1000);
 
-      if (!libCapture.hbCaptureStart()) {
-        this.txError = this.S().errCapture;
-      }
+      // 采集不能在这里启动：`hbCaptureStart()` 内部会先检查
+      // `hb_ohos_sender_active()`，而它要求 Rust 侧 `running` 已经为 true。
+      // `SenderSession.start()` 刚返回时 TCP 握手可能还没完成，
+      // 立即调会抛 "no active sender session"，采集永远不启动、
+      // 采集状态永远 0。改成由 pollSender 在看到 running 后补启动。
+      this.captureStarted = false;
       this.captureTimer = setInterval(() => this.pollCapture(), 1000);
       this.startLogTimer();
       DiagnosticsLog.add(
@@ -448,7 +472,30 @@ struct Index {
     }
     const state: SenderState = this.tx.snapshot();
     this.txRunning = state.running;
+    // 等 Rust 侧真正 running 后再启动采集（见 startSender 里的说明）。
+    // 每秒重试直到采集真正起来（stage 到 100）。
+    // 不靠任何“已启动”标志位：那个标志曾经在首次失败后
+    // 把后续重试全部挡掉，采集状态永远 0。
+    if (state.running && !this.captureStarted) {
+      let capOk = false;
+      let capDetail = '';
+      try {
+        capOk = libCapture.hbCaptureStart();
+        capDetail = `ret=${capOk}`;
+      } catch (e) {
+        capDetail = `throw=${e.message}`;
+      }
+      DiagnosticsLog.add(`capture start ${capDetail}`);
+      if (capOk) {
+        this.captureStarted = true;
+      }
+    }
     this.txConnected = state.connected;
+    this.txOhosActive = state.ohosActive ?? 0;
+    this.dbgPolls = this.dbgPolls + 1;
+    if (state.running) {
+      this.dbgRunning = this.dbgRunning + 1;
+    }
     this.txRtt = state.rttMs;
     this.txSent = state.sentPackets;
     this.txMeter.update(state.levelDbfs);
@@ -459,7 +506,10 @@ struct Index {
 
   private pollCapture(): void {
     try {
-      const stats = JSON.parse(libCapture.hbCaptureStats()) as CaptureStats;
+      const raw = libCapture.hbCaptureStats();
+    this.dbgCapPolls = this.dbgCapPolls + 1;
+    this.dbgCapRaw = raw.length > 90 ? raw.substring(0, 90) : raw;
+    const stats = JSON.parse(raw) as CaptureStats;
       this.captureChunks = stats.chunks;
       this.captureError = stats.error;
     } catch (error) {
@@ -503,6 +553,9 @@ struct Index {
       this.captureTimer = -1;
     }
     libCapture.hbCaptureStop();
+    // 必须重置：否则下次开始发送时 pollSender 看到
+    // captureStarted 仍为 true，就不会再调 hbCaptureStart。
+    this.captureStarted = false;
     if (this.txTimer >= 0) {
       clearInterval(this.txTimer);
       this.txTimer = -1;
@@ -1116,6 +1169,16 @@ struct Index {
                     .fontWeight(FontWeight.Bold)
                     .fontColor(Colors.foreground);
                 }
+                // 临时诊断：feed 是否挂上、回调次数、被跳次数。
+                // 排查完就删（非用户可见文案）。
+                Column({ space: 2 }) {
+                  Text('DBG')
+                    .fontSize(TextSize.labelSmall)
+                    .fontColor(Colors.foregroundSubtlest);
+                  Text(`${this.captureHasFeed ? 1 : 0}/${this.captureCbs}/${this.captureSkipped}/s${this.captureStage}/a${this.captureActive}/o${this.txOhosActive}/p${this.dbgPolls},${this.dbgRunning},${this.captureStarted ? 1 : 0}/c${this.dbgCapPolls}`)
+                    .fontSize(TextSize.labelSmall)
+                    .fontColor(Colors.foregroundSubtle);
+                }
               }
               .width('100%');
               this.LevelBarView(this.txMeter.current, this.txMeter.colour);
@@ -1125,6 +1188,13 @@ struct Index {
           }
         }
 
+        if (this.dbgCapRaw.length > 0) {
+          Text(this.dbgCapRaw)
+            .fontSize(TextSize.micro)
+            .fontColor(Colors.foregroundSubtlest)
+            .width('100%')
+            .margin({ top: Gap.xs });
+        }
         this.DiagnosticsLogCard();
       }
       .width('100%')

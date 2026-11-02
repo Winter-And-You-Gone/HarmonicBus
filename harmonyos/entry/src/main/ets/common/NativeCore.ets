@@ -37,6 +37,8 @@ export interface ReceiverState {
 
 export interface SenderState {
   running: boolean;
+  /** 诊断：Rust 侧 NAPI 注册表里 sender 是否可见（hb_ohos_sender_active）。 */
+  ohosActive?: number;
   sessionId: number;
   connected: boolean;
   rttMs: number;

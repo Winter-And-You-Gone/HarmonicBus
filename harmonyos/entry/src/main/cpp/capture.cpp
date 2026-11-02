@@ -52,9 +52,14 @@ struct CaptureState {
   /// first callback, then reuses capacity.
   std::vector<float> convert;
   std::atomic<uint64_t> chunks{0};
+  std::atomic<uint64_t> callbacks{0};
+  std::atomic<uint64_t> skipped{0};
   std::atomic<uint64_t> dropped{0};
   std::atomic<int32_t> last_error{0};
 };
+
+/// 诊断：采集初始化停在哪一步（10x=Init, 20x=SetCallback, 30x=Start, 100=成功）。
+std::atomic<int> g_stage{0};
 
 std::mutex g_mutex;
 CaptureState *g_state = nullptr;
@@ -69,8 +74,12 @@ void OnAudioBuffer(OH_AVScreenCapture *capture, bool is_ready, OH_AudioCaptureSo
   }
   CaptureState *state = g_state;
   if (state == nullptr || state->feed == nullptr || capture != state->capture) {
+    if (state != nullptr) {
+      state->skipped.fetch_add(1);
+    }
     return;
   }
+  state->callbacks.fetch_add(1);
 
   OH_AudioBuffer *buffer = nullptr;
   if (OH_AVScreenCapture_AcquireAudioBuffer(capture, &buffer, source) != AV_SCREEN_CAPTURE_ERR_OK ||
@@ -127,9 +136,10 @@ OH_AVScreenCaptureConfig MakeConfig() {
   config.captureMode = OH_CAPTURE_HOME_SCREEN;
   config.dataType = OH_ORIGINAL_STREAM;
 
-  config.audioInfo.micCapInfo.audioSampleRate = kSampleRate;
-  config.audioInfo.micCapInfo.audioChannels = kChannels;
-  config.audioInfo.micCapInfo.audioSource = OH_MIC;
+  // 不设 micCapInfo：我们只采系统播放声，不采麦克风。
+  // 设了反而会让系统走 mic 采集路径，
+  // 实测表现为每 20ms 报 "audiobuffer is nullptr"。
+  // micCapInfo 已由 memset 清零，就是“不采 mic”。
 
   config.audioInfo.innerCapInfo.audioSampleRate = kSampleRate;
   config.audioInfo.innerCapInfo.audioChannels = kChannels;
@@ -143,6 +153,13 @@ OH_AVScreenCaptureConfig MakeConfig() {
 
 bool StartCaptureLocked() {
   if (g_state != nullptr) {
+    // 已有采集对象，但 PCM 环可能没挂上（attach 返回空）。
+    // 这时不能直接 return true：回调会因 feed==null 全部跳过，
+    // 采集状态永远 0。每次调用都重试挂上。
+    if (g_state->feed == nullptr) {
+      g_state->feed = hb_ohos_attach_feed();
+      g_stage.store(g_state->feed != nullptr ? 101 : 102);
+    }
     return true; // already capturing
   }
   auto *state = new CaptureState();
@@ -152,19 +169,35 @@ bool StartCaptureLocked() {
     return false;
   }
   OH_AVScreenCaptureConfig config = MakeConfig();
-  if (OH_AVScreenCapture_Init(state->capture, config) != AV_SCREEN_CAPTURE_ERR_OK) {
+  // 逐步记录返回码：任一步失败都要能从界面 DBG
+  // 或 hbCaptureStats 的 stage 字段看出来（之前只知道 false，不知道哪一步）。
+  OH_AVSCREEN_CAPTURE_ErrCode ec = OH_AVScreenCapture_Init(state->capture, config);
+  if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
+    g_stage.store(10 + static_cast<int>(ec));
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
   }
   OH_AVScreenCaptureCallback callback = MakeCallback();
-  if (OH_AVScreenCapture_SetCallback(state->capture, callback) != AV_SCREEN_CAPTURE_ERR_OK ||
-      OH_AVScreenCapture_StartScreenCapture(state->capture) != AV_SCREEN_CAPTURE_ERR_OK) {
+  ec = OH_AVScreenCapture_SetCallback(state->capture, callback);
+  if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
+    g_stage.store(20 + static_cast<int>(ec));
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
   }
+  ec = OH_AVScreenCapture_StartScreenCapture(state->capture);
+  if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
+    g_stage.store(30 + static_cast<int>(ec));
+    OH_AVScreenCapture_Release(state->capture);
+    delete state;
+    return false;
+  }
+  g_stage.store(100);
   state->feed = hb_ohos_attach_feed();
+  // 诊断：feed 为空则所有回调都会直接 return，
+  // 表现就是“采集状态 0 / 已发包 0”。打印出来能直接分辨是
+  // “没挂上 feed” 还是 “挂上了但没数据”。
   g_state = state;
   return true;
 }
@@ -190,7 +223,11 @@ void StopCaptureLocked() {
 /// exists (the feed ring comes from it). Triggers the system consent dialog.
 napi_value CaptureStart(napi_env env, napi_callback_info info) {
   (void)info;
+  // 诊断：1 = 进入了这个函数；2 = sender 未活跃而拒绝。
+  // 之前只知道“没启动”，分不清是没调到还是调了被拒。
+  g_stage.store(1);
   if (!hb_ohos_sender_active()) {
+    g_stage.store(2);
     napi_throw_error(env, nullptr, "no active sender session");
     return nullptr;
   }
@@ -215,15 +252,28 @@ napi_value CaptureStop(napi_env env, napi_callback_info info) {
 napi_value CaptureStats(napi_env env, napi_callback_info info) {
   (void)info;
   std::lock_guard<std::mutex> lock(g_mutex);
+  // 每秒被 ArkTS 调一次：把关键状态写进文件，这是从 hdc
+  // 直接看到“到底卡在哪一步”的唯一手段（鸿蒙 stderr 进不了 hilog）。
   const bool running = g_state != nullptr;
   const uint64_t chunks = g_state != nullptr ? g_state->chunks.load() : 0;
   const uint64_t dropped = g_state != nullptr ? g_state->dropped.load() : 0;
   const int32_t error = g_state != nullptr ? g_state->last_error.load() : 0;
-  char buf[160];
+  // 把诊断字段放进 JSON：ArkTS 每秒读一次，这是从界面直接看到
+  // “底层卡在哪一步”的可靠通道（沙箱不允许 native 写文件）。
+  const bool has_feed = (g_state != nullptr && g_state->feed != nullptr);
+  const uint64_t cbs = g_state != nullptr ? g_state->callbacks.load() : 0;
+  const uint64_t skipped_n = g_state != nullptr ? g_state->skipped.load() : 0;
+  char buf[256];
   snprintf(buf, sizeof(buf),
-           "{\"running\":%s,\"chunks\":%llu,\"dropped\":%llu,\"error\":%d}",
+           "{\"running\":%s,\"chunks\":%llu,\"dropped\":%llu,\"error\":%d,"
+           "\"hasFeed\":%s,\"cbs\":%llu,\"skipped\":%llu,\"stage\":%d,\"senderActive\":%d}",
            running ? "true" : "false", static_cast<unsigned long long>(chunks),
-           static_cast<unsigned long long>(dropped), error);
+           static_cast<unsigned long long>(dropped), error,
+           has_feed ? "true" : "false",
+           static_cast<unsigned long long>(cbs),
+           static_cast<unsigned long long>(skipped_n), g_stage.load(),
+           static_cast<int>(hb_ohos_sender_active()));
+  // 诊断：把 "sender 是否活跃" 也带出去。hbCaptureStart 就是靠它门控的。
   napi_value result;
   napi_create_string_utf8(env, buf, NAPI_AUTO_LENGTH, &result);
   return result;

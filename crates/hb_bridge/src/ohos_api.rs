@@ -330,7 +330,7 @@ pub unsafe extern "C" fn hb_sender_snapshot(handle: *mut c_char) -> *mut c_char 
     let s = core.shared();
     let err = s.last_error.lock().unwrap().clone();
     let json = format!(
-        "{{\"running\":{},\"sessionId\":{},\"connected\":{},\"rttMs\":{:.3},\"sentPackets\":{},\"levelDbfs\":{:.3},\"lastError\":{}}}",
+        "{{\"running\":{},\"sessionId\":{},\"connected\":{},\"rttMs\":{:.3},\"sentPackets\":{},\"levelDbfs\":{:.3},\"lastError\":{},\"ohosActive\":{}}}",
         s.running.load(std::sync::atomic::Ordering::SeqCst),
         s.session_id.load(std::sync::atomic::Ordering::SeqCst),
         s.connected.load(std::sync::atomic::Ordering::SeqCst),
@@ -338,6 +338,7 @@ pub unsafe extern "C" fn hb_sender_snapshot(handle: *mut c_char) -> *mut c_char 
         s.sent_packets.load(std::sync::atomic::Ordering::Relaxed),
         f32::from_bits(s.level_dbfs_bits.load(std::sync::atomic::Ordering::Relaxed)),
         serde_json::to_string(&err).unwrap_or_else(|_| "null".to_owned()),
+        session::ohos_feed::hb_ohos_sender_active(),
     );
     into_c_string(json)
 }
