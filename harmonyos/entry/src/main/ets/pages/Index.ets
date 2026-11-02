@@ -30,6 +30,8 @@ import {
 } from '../common/NativeCore';
 import { AppLocale, LocaleStore, fmt, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
+import { Prefs } from '../common/Prefs';
+import { AppThemeMode, initThemeMode, setThemeMode, themeMode } from '../common/ThemeMode';
 import {
   Gap,
   HbBadge,
@@ -76,18 +78,6 @@ interface CaptureStats {
   skipped: number;
   /** 诊断：采集初始化停在哪一步（10x=Init 20x=SetCallback 30x=Start 100=成功）。 */
   stage: number;
-}
-
-/** Persisted settings: same keys and semantics as the Flutter store. */
-class Prefs {
-  static get(key: string, fallback: string): string {
-    const raw = AppStorage.get<string>(`hb.${key}`);
-    return raw === undefined ? fallback : raw;
-  }
-
-  static set(key: string, value: string): void {
-    AppStorage.setOrCreate(`hb.${key}`, value);
-  }
 }
 
 /**
@@ -160,6 +150,12 @@ struct Index {
   // Diagnostics
   @State diagText: string = '';
   @State logVersion: number = 0;
+  /**
+   * 主题版本号。调色板是模块级普通变量，ArkUI 不会因它变化而重建界面；
+   * 改这个 @State 会让根组件重新 build，配合下面 ForEach 的 key 变化，
+   * 整棵子树销毁重建，保证每个子组件都重新读颜色。
+   */
+  @State themeRev: number = 0;
 
   // 接收端设备列表（2026-11-01）
   // 注意：不能在字段声明处调用 Prefs —— ArkTS 的 struct 字段初始化顺序会让
@@ -186,6 +182,11 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    // 主题要在首帧之前定下来，否则会先闪一下浅色。
+    // 回调里改 themeRev：用户手动切换、或系统配色变化时都走这条。
+    initThemeMode(() => {
+      this.themeRev = this.themeRev + 1;
+    });
     // 设备列表的持久化状态在这里读（不能放字段声明处，见上方注释）。
     this.rxAcceptAll = Prefs.get('rxAcceptAll', '1') === '1';
     this.rxSelected = selectedFromPrefs();
@@ -613,6 +614,24 @@ struct Index {
   // ---- UI ----------------------------------------------------------------
 
   build() {
+    // ForEach 的 key 跟着 themeRev 变：主题一改，旧子树被销毁、新子树重建，
+    // 所有子组件都会重新执行 build()，从而读到新的调色板。
+    // 只改 @State 而不换 key 的话，@Component 子组件不会重跑 build()。
+    Column() {
+      ForEach(
+        [this.themeRev],
+        (rev: number) => {
+          this.PageBody(rev);
+        },
+        (rev: number) => `theme-${rev}`,
+      );
+    }
+    .width('100%')
+    .height('100%');
+  }
+
+  @Builder
+  PageBody(rev: number) {
     Column() {
       this.TitleBar();
       if (this.role === 'receiver') {
@@ -627,8 +646,7 @@ struct Index {
     .width('100%')
     .height('100%')
     // ArkUI 的 Column 默认把子元素**垂直居中**，不是顶部对齐。
-    // 不写这一句，每个页的内容会整块往下沉，
-    // 顶部留出一大块空白（越是内容少的页空得越多）。
+    // 不写这一句，每个页的内容会整块往下沉。
     .justifyContent(FlexAlign.Start)
     .backgroundColor(Colors.background);
   }
@@ -1337,6 +1355,35 @@ struct Index {
                 selected: this.locale === AppLocale.Zh ? 0 : 1,
                 onSelect: (index: number) => {
                   this.setLocale(index === 0 ? AppLocale.Zh : AppLocale.En);
+                },
+              });
+            }
+            // 外观：跟随系统 / 浅色 / 深色。与 Flutter 的 AppThemeMode 三档一致。
+            HbSettingsRow({
+              title: this.S().theme,
+              description: this.S().themeDesc,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              HbSegmented({
+                options: [
+                  this.S().themeSystem,
+                  this.S().themeLight,
+                  this.S().themeDark,
+                ],
+                selected: themeMode() === AppThemeMode.System
+                  ? 0
+                  : themeMode() === AppThemeMode.Light
+                    ? 1
+                    : 2,
+                onSelect: (index: number) => {
+                  const next = index === 0
+                    ? AppThemeMode.System
+                    : index === 1
+                      ? AppThemeMode.Light
+                      : AppThemeMode.Dark;
+                  setThemeMode(next, () => {
+                    this.themeRev = this.themeRev + 1;
+                  });
                 },
               });
             }

@@ -2,8 +2,8 @@
 // Source of truth: ui-contract/tokens.json
 
 
-/** Colors: colours. */
-export class Colors {
+/** LightColors: colours. */
+export class LightColors {
   static readonly background: string = '#FFF8F8F8';
   static readonly backgroundAlt: string = '#B3FAFAFA';
   static readonly sidebar: string = '#FFF0F0F0';
@@ -344,6 +344,82 @@ export class ChartSpec {
   static readonly windowSeconds: number = 300;
   static readonly sampleHz: number = 1;
   static readonly lineWidth: number = 1.5;
+}
+
+/** True = 当前使用深色调色板。由 ThemeMode.ets 切换。 */
+let darkActive: boolean = false;
+
+/** 切换调色板。仅改变这个开关，重建界面由调用方负责。 */
+export function setDarkPalette(on: boolean): void {
+  darkActive = on;
+}
+
+/** 当前是否深色。 */
+export function isDarkPalette(): boolean {
+  return darkActive;
+}
+
+/** 按当前主题取色。所有组件都读这个类。 */
+export class Colors {
+  static get background(): string { return darkActive ? DarkColors.background : LightColors.background; }
+  static get backgroundAlt(): string { return darkActive ? DarkColors.backgroundAlt : LightColors.backgroundAlt; }
+  static get sidebar(): string { return darkActive ? DarkColors.sidebar : LightColors.sidebar; }
+  static get header(): string { return darkActive ? DarkColors.header : LightColors.header; }
+  static get panel(): string { return darkActive ? DarkColors.panel : LightColors.panel; }
+  static get card(): string { return darkActive ? DarkColors.card : LightColors.card; }
+  static get input(): string { return darkActive ? DarkColors.input : LightColors.input; }
+  static get inputFocused(): string { return darkActive ? DarkColors.inputFocused : LightColors.inputFocused; }
+  static get popover(): string { return darkActive ? DarkColors.popover : LightColors.popover; }
+  static get popoverHeader(): string { return darkActive ? DarkColors.popoverHeader : LightColors.popoverHeader; }
+  static get menu(): string { return darkActive ? DarkColors.menu : LightColors.menu; }
+  static get menuHover(): string { return darkActive ? DarkColors.menuHover : LightColors.menuHover; }
+  static get toast(): string { return darkActive ? DarkColors.toast : LightColors.toast; }
+  static get surface(): string { return darkActive ? DarkColors.surface : LightColors.surface; }
+  static get surfaceHover(): string { return darkActive ? DarkColors.surfaceHover : LightColors.surfaceHover; }
+  static get hover(): string { return darkActive ? DarkColors.hover : LightColors.hover; }
+  static get selected(): string { return darkActive ? DarkColors.selected : LightColors.selected; }
+  static get muted(): string { return darkActive ? DarkColors.muted : LightColors.muted; }
+  static get border(): string { return darkActive ? DarkColors.border : LightColors.border; }
+  static get borderHover(): string { return darkActive ? DarkColors.borderHover : LightColors.borderHover; }
+  static get inputBorderFocused(): string { return darkActive ? DarkColors.inputBorderFocused : LightColors.inputBorderFocused; }
+  static get foreground(): string { return darkActive ? DarkColors.foreground : LightColors.foreground; }
+  static get foregroundSubtle(): string { return darkActive ? DarkColors.foregroundSubtle : LightColors.foregroundSubtle; }
+  static get foregroundSubtlest(): string { return darkActive ? DarkColors.foregroundSubtlest : LightColors.foregroundSubtlest; }
+  static get foregroundInverse(): string { return darkActive ? DarkColors.foregroundInverse : LightColors.foregroundInverse; }
+  static get tooltip(): string { return darkActive ? DarkColors.tooltip : LightColors.tooltip; }
+  static get tooltipForeground(): string { return darkActive ? DarkColors.tooltipForeground : LightColors.tooltipForeground; }
+  static get tag(): string { return darkActive ? DarkColors.tag : LightColors.tag; }
+  static get accent(): string { return darkActive ? DarkColors.accent : LightColors.accent; }
+  static get brand(): string { return darkActive ? DarkColors.brand : LightColors.brand; }
+  static get brandButton(): string { return darkActive ? DarkColors.brandButton : LightColors.brandButton; }
+  static get primary(): string { return darkActive ? DarkColors.primary : LightColors.primary; }
+  static get primaryForeground(): string { return darkActive ? DarkColors.primaryForeground : LightColors.primaryForeground; }
+  static get primaryHover(): string { return darkActive ? DarkColors.primaryHover : LightColors.primaryHover; }
+  static get secondary(): string { return darkActive ? DarkColors.secondary : LightColors.secondary; }
+  static get info(): string { return darkActive ? DarkColors.info : LightColors.info; }
+  static get link(): string { return darkActive ? DarkColors.link : LightColors.link; }
+  static get selection(): string { return darkActive ? DarkColors.selection : LightColors.selection; }
+  static get destructive(): string { return darkActive ? DarkColors.destructive : LightColors.destructive; }
+  static get success(): string { return darkActive ? DarkColors.success : LightColors.success; }
+  static get warning(): string { return darkActive ? DarkColors.warning : LightColors.warning; }
+  static get scrollbar(): string { return darkActive ? DarkColors.scrollbar : LightColors.scrollbar; }
+  static get scrollbarHover(): string { return darkActive ? DarkColors.scrollbarHover : LightColors.scrollbarHover; }
+  static get scrollbarActive(): string { return darkActive ? DarkColors.scrollbarActive : LightColors.scrollbarActive; }
+  static get track(): string { return darkActive ? DarkColors.track : LightColors.track; }
+  static get grid(): string { return darkActive ? DarkColors.grid : LightColors.grid; }
+  static get disabledFill(): string { return darkActive ? DarkColors.disabledFill : LightColors.disabledFill; }
+  static get disabledText(): string { return darkActive ? DarkColors.disabledText : LightColors.disabledText; }
+  static get okBg(): string { return darkActive ? DarkColors.okBg : LightColors.okBg; }
+  static get ok(): string { return darkActive ? DarkColors.ok : LightColors.ok; }
+  static get warnBg(): string { return darkActive ? DarkColors.warnBg : LightColors.warnBg; }
+  static get warn(): string { return darkActive ? DarkColors.warn : LightColors.warn; }
+  static get badBg(): string { return darkActive ? DarkColors.badBg : LightColors.badBg; }
+  static get bad(): string { return darkActive ? DarkColors.bad : LightColors.bad; }
+  static get infoBg(): string { return darkActive ? DarkColors.infoBg : LightColors.infoBg; }
+  static get neutralBg(): string { return darkActive ? DarkColors.neutralBg : LightColors.neutralBg; }
+  static get neutral(): string { return darkActive ? DarkColors.neutral : LightColors.neutral; }
+  static get chartRtt(): string { return darkActive ? DarkColors.chartRtt : LightColors.chartRtt; }
+  static get chartSecond(): string { return darkActive ? DarkColors.chartSecond : LightColors.chartSecond; }
 }
 
 /** Font weights: only the two real Microsoft YaHei faces. */

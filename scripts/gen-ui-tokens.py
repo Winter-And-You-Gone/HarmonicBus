@@ -147,12 +147,16 @@ def gen_theme_arkts() -> str:
     tokens = load("tokens.json")
     lines = [HEADER.format(source="ui-contract/tokens.json"), ""]
 
+    # 浅色名单独成类，名字叫 LightColors；深色叫 DarkColors。
+    # 对外暴露的 `Colors` 另行生成成按当前主题取值的 getter。
+    palette_names = {"color": "LightColors", "dark": "DarkColors"}
     for key, _dart, arkts, what in SECTIONS:
         section = tokens.get(key)
         if section is None:
             continue
-        lines.append(f"/** {arkts}: {what}. */")
-        lines.append(f"export class {arkts} {{")
+        emitted = palette_names.get(key, arkts)
+        lines.append(f"/** {emitted}: {what}. */")
+        lines.append(f"export class {emitted} {{")
         for name, value in members(section):
             if key in ("color", "dark"):
                 # ArkUI 只认 #AARRGGBB。
@@ -164,6 +168,42 @@ def gen_theme_arkts() -> str:
                 lines.append(f"  static readonly {name}: number = {value};")
         lines.append("}")
         lines.append("")
+
+    # ---- 主题开关 + 动态调色板 ----
+    color_names = [n for n, _ in members(tokens.get("color", {}))]
+    # 深浅两套调色板必须键完全一致：
+    # 兀生成的 Colors 会写成 darkActive ? DarkColors.x : LightColors.x，
+    # 某个键只有浅色一侧时，深色下会取到 undefined 而白屏。
+    dark_names = [n for n, _ in members(tokens.get("dark", {}))]
+    if sorted(color_names) != sorted(dark_names):
+        only_light = sorted(set(color_names) - set(dark_names))
+        only_dark = sorted(set(dark_names) - set(color_names))
+        raise SystemExit(
+            "tokens.json 深浅调色板键不一致："
+            f"\u4ec5浅色={only_light} \u4ec5深色={only_dark}"
+        )
+    lines.append("/** True = 当前使用深色调色板。由 ThemeMode.ets 切换。 */")
+    lines.append("let darkActive: boolean = false;")
+    lines.append("")
+    lines.append("/** 切换调色板。仅改变这个开关，重建界面由调用方负责。 */")
+    lines.append("export function setDarkPalette(on: boolean): void {")
+    lines.append("  darkActive = on;")
+    lines.append("}")
+    lines.append("")
+    lines.append("/** 当前是否深色。 */")
+    lines.append("export function isDarkPalette(): boolean {")
+    lines.append("  return darkActive;")
+    lines.append("}")
+    lines.append("")
+    lines.append("/** 按当前主题取色。所有组件都读这个类。 */")
+    lines.append("export class Colors {")
+    for name in color_names:
+        lines.append(
+            f"  static get {name}(): string {{ "
+            f"return darkActive ? DarkColors.{name} : LightColors.{name}; }}"
+        )
+    lines.append("}")
+    lines.append("")
 
     weights = tokens.get("weight", {})
     lines.append("/** Font weights: only the two real Microsoft YaHei faces. */")
