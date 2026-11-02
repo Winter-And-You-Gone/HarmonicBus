@@ -431,8 +431,12 @@ void main() {
     expect(en.inputDevice, 'Capture device');
     expect(zh.outputDevice, '播放设备');
     expect(en.outputDevice, 'Output device');
-    expect(zh.deviceUnsupported, contains('安卓'));
-    expect(en.deviceUnsupported, contains('Android'));
+    // 文案不得提及具体平台：洿蒙端也复用同一条，
+    // 写“安卓端”会在洿蒙上显示错误平台名。
+    expect(zh.deviceUnsupported, contains('系统屏幕采集'));
+    expect(zh.deviceUnsupported, isNot(contains('安卓')));
+    expect(en.deviceUnsupported, contains('screen capture'));
+    expect(en.deviceUnsupported, isNot(contains('Android')));
 
     // 成对键不得互相回退（防漏译）。
     expect(zh.runtimeSettings, isNot(en.runtimeSettings));

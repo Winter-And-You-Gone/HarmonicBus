@@ -447,7 +447,7 @@ class Strings {
     defaultDevice: '默认设备',
     inputDevice: '采集设备',
     outputDevice: '播放设备',
-    deviceUnsupported: '安卓端由系统屏幕采集决定，无法选择设备',
+    deviceUnsupported: '由系统屏幕采集决定，无法选择设备',
     wired: '有线',
     wifi: 'Wi-Fi',
     stable: '稳定',
@@ -588,7 +588,8 @@ class Strings {
     defaultDevice: 'Default device',
     inputDevice: 'Capture device',
     outputDevice: 'Output device',
-    deviceUnsupported: 'On Android the system screen capture decides the source; no device selection',
+    deviceUnsupported:
+        'The system screen capture decides the source; no device selection',
     wired: 'Wired',
     wifi: 'Wi-Fi',
     stable: 'Stable',

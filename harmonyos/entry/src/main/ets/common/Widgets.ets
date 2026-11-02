@@ -16,6 +16,7 @@ import {
   Dimens,
   MeterSpec,
   NoticeSpec,
+  SettingsSpec,
   TabsSpec,
   TextSize,
   Weights,
@@ -152,13 +153,16 @@ export struct HbButton {
   @Prop label: string = '';
   @Prop primary: boolean = true;
   @Prop isEnabled: boolean = true;
+  /** 自适应宽度：用于与徽章同行的状态按钮（对齐 Flutter 的 FilledButton.icon）。 */
+  @Prop compact: boolean = false;
   onTap: () => void = () => {
   };
 
   build() {
     Button(this.label)
       .height(ControlSpec.buttonHeightMobile)
-      .width('100%')
+      .width(this.compact ? 'auto' : '100%')
+      .padding(this.compact ? { left: Dimens.md, right: Dimens.md } : 0)
       .fontSize(ControlSpec.fieldFontMobile)
       .fontColor(this.primary ? Colors.primaryForeground : Colors.foreground)
       .backgroundColor(this.primary ? Colors.brandButton : Color.Transparent)
@@ -424,3 +428,128 @@ export class Gap {
   static readonly strong: number = Weights.strong;
 }
 
+/**
+ * 设置项分组：**分组标题/描述在卡片外面**，卡片里只有行。
+ *
+ * 与 Flutter 的 `HbSettingsGroup` 同一份版式：
+ * ```
+ * 运行设置                       ← 16px / 700 / 正文色（卡片外）
+ * 描述文字。                     ← 14px / 60% 前景色（卡片外）
+ * ┌───────────────────────────┐
+ * │ 抖动档位            [有线·15 Wi-Fi·40 稳定·85] │
+ * ├───────────────────────────┤
+ * │ 群组名称            [            ] │
+ * └───────────────────────────┘
+ * ```
+ * 标题**不要**放进卡片里——ZCode 的分组标题始终在卡片外侧。
+ */
+@Component
+export struct HbSettingsGroup {
+  @Prop title: string = '';
+  @Prop description: string = '';
+  @BuilderParam content: () => void = this.emptyContent;
+
+  @Builder
+  emptyContent() {
+  }
+
+  build() {
+    Column({ space: 0 }) {
+      if (this.title.length > 0) {
+        Text(this.title)
+          .fontSize(TextSize.headlineMedium)
+          .fontWeight(Weights.strong)
+          .fontColor(Colors.foreground)
+          .width('100%')
+          .textAlign(TextAlign.Start);
+      }
+      if (this.description.length > 0) {
+        Text(this.description)
+          .fontSize(TextSize.bodyMedium)
+          .fontColor(Colors.foregroundSubtle)
+          .width('100%')
+          .margin({ top: Gap.xs })
+          .textAlign(TextAlign.Start);
+      }
+      Column() {
+        this.content();
+      }
+      .width('100%')
+      .margin({ top: Gap.md })
+      .backgroundColor(Colors.card)
+      .borderRadius(CardSpec.radius)
+      .border({ width: CardSpec.borderWidth, color: Colors.border })
+      .clip(true);
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start);
+  }
+}
+
+/**
+ * 设置项单行：左标题（+描述），右控件，非首行带上分隔线。
+ *
+ * 宽度不够时自动改上下堆叠——与 Flutter 一致：
+ * 容器宽 < controlWidth + columnGap + 140 就堆叠，否则右列固定宽会把整行挤爆。
+ */
+@Component
+export struct HbSettingsRow {
+  @Prop title: string = '';
+  @Prop description: string = '';
+  /** 右列宽度；ZCode 默认 192，wide 变体 280。 */
+  @Prop controlWidth: number = SettingsSpec.controlWidth;
+  @Prop isFirst: boolean = false;
+  /** 右侧控件；为空时整行只有文字（纯说明行）。 */
+  @BuilderParam control: () => void = this.emptyControl;
+
+  @Builder
+  emptyControl() {
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Column({ space: 0 }) {
+          Text(this.title)
+            .fontSize(TextSize.bodyMedium)
+            .fontWeight(Weights.regular)
+            .fontColor(Colors.foreground)
+            .width('100%')
+            .textAlign(TextAlign.Start);
+          if (this.description.length > 0) {
+            Text(this.description)
+              .fontSize(TextSize.bodyMedium)
+              .fontColor(Colors.foregroundSubtle)
+              .width('100%')
+              .margin({ top: 4 })
+              .textAlign(TextAlign.Start);
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start);
+
+        Blank().width(SettingsSpec.columnGap);
+
+        Row() {
+          this.control();
+        }
+        .width(this.controlWidth)
+        .justifyContent(FlexAlign.End);
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center);
+    }
+    .width('100%')
+    .padding({
+      left: SettingsSpec.rowPadX,
+      right: SettingsSpec.rowPadX,
+      top: SettingsSpec.rowPadY,
+      bottom: SettingsSpec.rowPadY,
+    })
+    .border(
+      this.isFirst
+        ? { width: { top: 0 } }
+        : { width: { top: CardSpec.borderWidth }, color: Colors.border },
+    );
+  }
+}

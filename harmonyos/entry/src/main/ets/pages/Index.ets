@@ -38,6 +38,8 @@ import {
   HbField,
   HbNotice,
   HbSegmented,
+  HbSettingsGroup,
+  HbSettingsRow,
   LevelMeter,
   MetricHistory,
   MetricSample,
@@ -52,6 +54,7 @@ import {
   Dimens,
   MeterSpec,
   NavSpec,
+  SettingsSpec,
   TextSize,
 } from '../common/generated/Theme';
 import { EN, ZH, StringsTable } from '../common/generated/Strings';
@@ -574,7 +577,7 @@ struct Index {
 
   build() {
     Column() {
-      this.TitleBar(this.roleTitle());
+      this.TitleBar();
       if (this.role === 'receiver') {
         this.ReceiverView();
       } else if (this.role === 'sender') {
@@ -591,7 +594,10 @@ struct Index {
 
   /** 顶部标题栏：品牌 + 当前页标题（与 Flutter 的内容区标题行同构）。 */
   @Builder
-  TitleBar(title: string) {
+  TitleBar() {
+    // 不接参：ArkTS 的 @Builder 参数是传值，父组件的
+    // @State 变化不会重建子构建器——切页后标题不跟着变就是这个原因。
+    // 改成在 @Builder 内直接读 this，就能跟着 role 刷新。
     Row({ space: Gap.sm }) {
       Text('♪')
         .fontSize(TextSize.titleMedium)
@@ -600,7 +606,7 @@ struct Index {
         .fontSize(TextSize.titleMedium)
         .fontWeight(FontWeight.Bold)
         .fontColor(Colors.foreground);
-      Text(title)
+      Text(this.roleTitle())
         .fontSize(TextSize.bodySmall)
         .fontColor(Colors.foregroundSubtlest);
     }
@@ -705,85 +711,126 @@ struct Index {
           .width('100%');
         }
 
-        Row({ space: Gap.sm }) {
-          HbBadge({
-            label: this.rxRunning ? this.S().statusRunning : this.S().statusStopped,
-            tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
-          });
-          Blank();
-        }
-        .width('100%');
-
-        HbButton({
-          label: this.rxRunning ? this.S().stopReceiver : this.S().startReceiver,
-          primary: !this.rxRunning,
-          onTap: () => {
-            if (this.rxRunning) {
-              this.stopReceiver();
-            } else {
-              this.startReceiver();
-            }
-          },
-        });
-
-        HbCard({ title: this.S().runtimeSettings }) {
+        // 状态卡：徽章与按钮同行，下面是只读运行事实。
+        // 版式对齐 Flutter 的 _ReceiverHeader：按钮不再占整行宽。
+        HbCard() {
           Column({ space: Gap.sm }) {
-            Text(fmt(this.S().bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
-              .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.foregroundSubtlest);
-            Text(
-              `${this.S().group}: ${this.groupName.length > 0 ? this.groupName : this.S().defaultGroup}`,
-            )
-              .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.foregroundSubtlest);
-            if (this.rxRunning) {
-              Text(`${this.S().gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest);
+            Row({ space: Gap.sm }) {
+              HbBadge({
+                label: this.rxRunning ? this.S().statusRunning : this.S().statusStopped,
+                tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
+              });
+              Blank();
+              HbButton({
+                label: this.rxRunning ? this.S().stopReceiver : this.S().startReceiver,
+                primary: !this.rxRunning,
+                compact: true,
+                onTap: () => {
+                  if (this.rxRunning) {
+                    this.stopReceiver();
+                  } else {
+                    this.startReceiver();
+                  }
+                },
+              });
             }
-            HbSegmented({
-              options: [`${this.S().wired} · 15`, `${this.S().wifi} · 40`, `${this.S().stable} · 85`],
-              selected: this.jitterMs === 15 ? 0 : this.jitterMs === 40 ? 1 : 2,
-              onSelect: (index: number) => {
-                if (this.rxRunning) {
-                  return;
-                }
-                const next = index === 0 ? 15 : index === 1 ? 40 : 85;
-                this.jitterMs = next;
-                Prefs.set('jitterMs', `${next}`);
-              },
-            });
-            HbField({
-              label: this.S().groupNameLabel,
-              hint: this.S().groupNameHint,
-              text: this.groupName,
-              isEnabled: !this.rxRunning,
-              onText: (value: string) => {
-                this.groupName = value.trim();
-                Prefs.set('groupName', this.groupName);
-              },
-            });
-            HbField({
-              label: this.S().groupPassword,
-              hint: this.S().groupPasswordHint,
-              text: this.groupPassword,
-              password: true,
-              isEnabled: !this.rxRunning,
-              onText: (value: string) => {
-                this.groupPassword = value;
-                Prefs.set('groupPassword', value);
-              },
-            });
-            if (this.rxRunning) {
+            .width('100%');
+
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+              Text(fmt(this.S().bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.foregroundSubtle)
+                .margin({ right: Gap.md });
               Text(
-                fmt(this.S().jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0)),
+                `${this.S().group}: ${this.groupName.length > 0 ? this.groupName : this.S().defaultGroup}` +
+                  (this.groupPassword.length > 0 ? ' · 🔒' : ''),
               )
                 .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest);
+                .fontColor(Colors.foregroundSubtle)
+                .margin({ right: Gap.md });
+              if (this.rxRunning) {
+                Text(`${this.S().gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
+                  .fontSize(TextSize.bodySmall)
+                  .fontColor(Colors.foregroundSubtle);
+              }
             }
+            .width('100%');
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start);
+        }
+
+        // 运行设置：分组标题在卡片外，一项一行，右侧控件对齐。
+        // 与 Flutter 的 HbSettingsGroup + HbSettingsRow 同一份版式。
+        HbSettingsGroup({
+          title: this.S().runtimeSettings,
+          description: this.rxRunning
+            ? fmt(this.S().jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0))
+            : this.S().presetHint,
+        }) {
+          Column() {
+            HbSettingsRow({
+              title: this.S().jitterTier,
+              controlWidth: SettingsSpec.controlWidthWide,
+              isFirst: true,
+            }) {
+              HbSegmented({
+                options: [`${this.S().wired} · 15`, `${this.S().wifi} · 40`, `${this.S().stable} · 85`],
+                selected: this.jitterMs === 15 ? 0 : this.jitterMs === 40 ? 1 : 2,
+                onSelect: (index: number) => {
+                  if (this.rxRunning) {
+                    return;
+                  }
+                  const next = index === 0 ? 15 : index === 1 ? 40 : 85;
+                  this.jitterMs = next;
+                  Prefs.set('jitterMs', `${next}`);
+                },
+              });
+            }
+
+            HbSettingsRow({
+              title: this.S().groupNameLabel,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              HbField({
+                hint: this.S().groupNameHint,
+                text: this.groupName,
+                isEnabled: !this.rxRunning,
+                onText: (value: string) => {
+                  this.groupName = value.trim();
+                  Prefs.set('groupName', this.groupName);
+                },
+              });
+            }
+
+            HbSettingsRow({
+              title: this.S().groupPassword,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              HbField({
+                hint: this.S().groupPasswordHint,
+                text: this.groupPassword,
+                password: true,
+                isEnabled: !this.rxRunning,
+                onText: (value: string) => {
+                  this.groupPassword = value;
+                  Prefs.set('groupPassword', value);
+                },
+              });
+            }
+
+            // 非 Windows 没有输出设备枚举入口（系统决定），但仍展示一行说明，
+            // 与 Flutter 的 else 分支一致，避免两端项目数不对齐。
+            HbSettingsRow({
+              title: this.S().outputDevice,
+              description: this.S().deviceUnsupported,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              Text('')
+                .fontSize(TextSize.bodySmall);
+            }
+          }
+          .width('100%');
         }
 
         if (this.rxSources.length === 0) {
@@ -869,30 +916,37 @@ struct Index {
   SenderView() {
     Scroll() {
       Column({ space: Gap.md }) {
-        Row({ space: Gap.sm }) {
-          HbBadge({
-            label: this.txConnected
-              ? this.S().linkConnected
-              : this.txRunning
-                ? this.S().linkConnecting
-                : this.S().linkIdle,
-            tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
-          });
-          Blank();
-        }
-        .width('100%');
-
-        HbButton({
-          label: this.txRunning ? this.S().stopSending : this.S().startSending,
-          primary: !this.txRunning,
-          onTap: () => {
-            if (this.txRunning) {
-              this.stopSender();
-            } else {
-              this.startSender();
+        // 状态卡：徽章与按钮同行（对齐 Flutter 的状态行）。
+        HbCard() {
+          Column({ space: Gap.sm }) {
+            Row({ space: Gap.sm }) {
+              HbBadge({
+                label: this.txConnected
+                  ? this.S().linkConnected
+                  : this.txRunning
+                    ? this.S().linkConnecting
+                    : this.S().linkIdle,
+                tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
+              });
+              Blank();
+              HbButton({
+                label: this.txRunning ? this.S().stopSending : this.S().startSending,
+                primary: !this.txRunning,
+                compact: true,
+                onTap: () => {
+                  if (this.txRunning) {
+                    this.stopSender();
+                  } else {
+                    this.startSender();
+                  }
+                },
+              });
             }
-          },
-        });
+            .width('100%');
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start);
+        }
 
         if (this.txError.length > 0) {
           HbNotice({
@@ -901,36 +955,75 @@ struct Index {
           });
         }
 
-        HbCard({ title: this.S().group }) {
-          Column({ space: Gap.sm }) {
-            Text(this.S().groupHint)
-              .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.foregroundSubtlest);
-            HbField({
-              label: this.S().groupNameLabel,
-              hint: this.S().groupNameHint,
-              text: this.groupName,
-              isEnabled: !this.txRunning,
-              onText: (value: string) => {
-                this.groupName = value.trim();
-                Prefs.set('groupName', this.groupName);
-                this.startDiscovery();
-              },
-            });
-            HbField({
-              label: this.S().groupPassword,
-              hint: this.S().groupPasswordHint,
-              text: this.groupPassword,
-              password: true,
-              isEnabled: !this.txRunning,
-              onText: (value: string) => {
-                this.groupPassword = value;
-                Prefs.set('groupPassword', value);
-              },
-            });
+        // 设备：与 Flutter 的 deviceSection 一致（之前洿蒙端缺了这个分组）。
+        HbSettingsGroup({ title: this.S().deviceSection }) {
+          Column() {
+            HbSettingsRow({
+              title: this.S().deviceName,
+              controlWidth: SettingsSpec.controlWidthWide,
+              isFirst: true,
+            }) {
+              HbField({
+                hint: this.S().deviceNameHint,
+                text: this.deviceName,
+                isEnabled: !this.txRunning,
+                onText: (value: string) => {
+                  this.deviceName = value.trim();
+                  Prefs.set('deviceName', this.deviceName);
+                },
+              });
+            }
+            HbSettingsRow({
+              title: this.S().inputDevice,
+              description: this.S().deviceUnsupported,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              Text('')
+                .fontSize(TextSize.bodySmall);
+            }
           }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
+          .width('100%');
+        }
+
+        // 群组：只有同群组的接收端可见/可入会；运行中禁用。
+        HbSettingsGroup({
+          title: this.S().group,
+          description: this.S().groupHint,
+        }) {
+          Column() {
+            HbSettingsRow({
+              title: this.S().groupNameLabel,
+              controlWidth: SettingsSpec.controlWidthWide,
+              isFirst: true,
+            }) {
+              HbField({
+                hint: this.S().groupNameHint,
+                text: this.groupName,
+                isEnabled: !this.txRunning,
+                onText: (value: string) => {
+                  this.groupName = value.trim();
+                  Prefs.set('groupName', this.groupName);
+                  this.startDiscovery();
+                },
+              });
+            }
+            HbSettingsRow({
+              title: this.S().groupPassword,
+              controlWidth: SettingsSpec.controlWidthWide,
+            }) {
+              HbField({
+                hint: this.S().groupPasswordHint,
+                text: this.groupPassword,
+                password: true,
+                isEnabled: !this.txRunning,
+                onText: (value: string) => {
+                  this.groupPassword = value;
+                  Prefs.set('groupPassword', value);
+                },
+              });
+            }
+          }
+          .width('100%');
         }
 
         HbCard({ title: this.S().targetHost }) {

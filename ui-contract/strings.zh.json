@@ -20,7 +20,7 @@
   "deviceSwitchDone": "已切换设备",
   "deviceSwitchFailed": "切换失败，已恢复原来的设备",
   "deviceSwitchSaved": "已保存，下次开始{role}时生效",
-  "deviceUnsupported": "安卓端由系统屏幕采集决定，无法选择设备",
+  "deviceUnsupported": "由系统屏幕采集决定，无法选择设备",
   "diagnostics": "诊断信息",
   "diagnosticsCopied": "诊断信息已复制",
   "diagnosticsCopy": "复制",

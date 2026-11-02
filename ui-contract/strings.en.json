@@ -20,7 +20,7 @@
   "deviceSwitchDone": "Device switched",
   "deviceSwitchFailed": "Switch failed — reverted to the previous device",
   "deviceSwitchSaved": "Saved; applies the next time you start {role}",
-  "deviceUnsupported": "On Android the system screen capture decides the source; no device selection",
+  "deviceUnsupported": "The system screen capture decides the source; no device selection",
   "diagnostics": "Diagnostics",
   "diagnosticsCopied": "Diagnostics copied",
   "diagnosticsCopy": "Copy",
