@@ -31,7 +31,15 @@ import {
 import { AppLocale, LocaleStore, fmt, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
 import { Prefs } from '../common/Prefs';
-import { AppThemeMode, initThemeMode, setThemeMode, themeMode } from '../common/ThemeMode';
+import { applySystemBar } from '../common/SystemBar';
+import {
+  AppThemeMode,
+  initThemeMode,
+  isDark,
+  setThemeMode,
+  themeMode,
+} from '../common/ThemeMode';
+import { common } from '@kit.AbilityKit';
 import {
   Gap,
   HbBadge,
@@ -174,6 +182,21 @@ struct Index {
    * 在 `@Builder` / initialRender 阶段 `this.s` 会得到 undefined，
    * 直接导致界面崩溃（2026-11-01 真机实测发现）。
    */
+  /**
+   * 把系统栏（状态栏 + 底部导航条）调成当前主题的配色。
+   *
+   * 页面里改不了窗口属性，必须拿 ability 上下文去改。
+   * 深色下不调的话，底部会露出一条系统白底。
+   */
+  private syncSystemBar(): void {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      applySystemBar(ctx, isDark());
+    } catch (error) {
+      // 拿不到上下文就算了：顶多系统栏保持默认。
+    }
+  }
+
   private S(): StringsTable {
     // 防御：@Builder 里的 `this` 在某些时机下可能拿不到完整的
     // struct 实例（locale 为 undefined），直接返回 undefined 会让界面崩溃。
@@ -186,7 +209,9 @@ struct Index {
     // 回调里改 themeRev：用户手动切换、或系统配色变化时都走这条。
     initThemeMode(() => {
       this.themeRev = this.themeRev + 1;
+      this.syncSystemBar();
     });
+    this.syncSystemBar();
     // 设备列表的持久化状态在这里读（不能放字段声明处，见上方注释）。
     this.rxAcceptAll = Prefs.get('rxAcceptAll', '1') === '1';
     this.rxSelected = selectedFromPrefs();
@@ -627,7 +652,14 @@ struct Index {
       );
     }
     .width('100%')
-    .height('100%');
+    .height('100%')
+    // 这层是窗口根，必须**自己上背景色并扩到安全区**。
+    // 之前它是透明的：背景画在内层 PageBody 上，而内层只铺到
+    // 安全区边界，安全区以下露出窗口默认白底。
+    // 浅色下两边都是白的所以看不出，深色下就是一条刺眼的白条。
+    .backgroundColor(Colors.background)
+    // 上下都要延伸：只延底部的话，顶部状态栏会露出窗口白底。
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]);
   }
 
   @Builder
