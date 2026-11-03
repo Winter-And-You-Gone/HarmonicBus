@@ -261,8 +261,12 @@ struct Index {
     } else {
       this.stopDiscovery();
     }
-    // 常开：切回接收端时，若未在跑就自动启动。
-    if (next === 'receiver' && !this.rxRunning) {
+    // 常开：切回接收端时，若没有会话就自动启动。
+    //
+    // 判断用 `rx` 句柄，不用 `rxRunning`：后者是 Rust 快照回报的
+    // 运行态，音频设备一旦开不起来就会变 false，但句柄
+    // 还在、端口也还占着——拿它当判据会反复重启并撞端口。
+    if (next === 'receiver' && this.rx === null) {
       this.startReceiver();
     }
     if (next === 'settings') {
@@ -273,6 +277,15 @@ struct Index {
   // ---- Receiver ----------------------------------------------------------
 
   private startReceiver(): void {
+    // 幂等：已经有句柄就先停掉。
+    //
+    // 之前没有这层保护，一旦重复调用，第二次会因为
+    // 音频端口 46001 已被自己占用而报
+    // "bind audio UDP 0.0.0.0:46001: Address in use"——用户看到的就是一个
+    // 弹窗，而且旧会话句柄还被丢掉泄漏。
+    if (this.rx !== null) {
+      this.stopReceiver();
+    }
     try {
       this.rx = ReceiverSession.start(
         this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
