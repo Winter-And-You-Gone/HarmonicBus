@@ -237,6 +237,21 @@ export class DiscoverySession {
   }
 }
 
+/**
+ * 开始广播「本机可以作为采集端」。
+ *
+ * 接收端的设备列表就是靠这个信标填的。不发就只能手填 IP。
+ * 与 Flutter 一致：**采集端页面打开时**就广播，不是开始推流才广播。
+ */
+export function presenceStart(name: string, group: string): void {
+  libhb.hbPresenceStart(name, group);
+}
+
+/** 停止广播（切离采集端页面时）。 */
+export function presenceStop(): void {
+  libhb.hbPresenceStop();
+}
+
 /** Multi-line diagnostics for the settings page. */
 export function diagnostics(): string {
   return libhb.hbDiagnostics();

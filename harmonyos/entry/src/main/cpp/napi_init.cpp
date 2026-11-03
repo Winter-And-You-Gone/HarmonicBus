@@ -34,6 +34,8 @@ void hb_receiver_set_admission(char *handle, int32_t accept_all, const char *nam
 char *hb_receiver_source_hosts(char *handle);
 
 char *hb_sender_start(const char *peer, const char *name, const char *group, const char *password);
+void hb_presence_start(const char *name, const char *group);
+void hb_presence_stop();
 void hb_sender_stop(char *handle);
 char *hb_sender_snapshot(char *handle);
 
@@ -225,6 +227,26 @@ napi_value SenderStop(napi_env env, napi_callback_info info) {
   return nullptr;
 }
 
+napi_value PresenceStart(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  std::string name, group;
+  if (argc < 2 || !GetString(env, argv[0], name) || !GetString(env, argv[1], group)) {
+    napi_throw_type_error(env, nullptr, "hbPresenceStart(name, group)");
+    return nullptr;
+  }
+  hb_presence_start(name.c_str(), group.c_str());
+  return nullptr;
+}
+
+napi_value PresenceStop(napi_env env, napi_callback_info info) {
+  (void)env;
+  (void)info;
+  hb_presence_stop();
+  return nullptr;
+}
+
 napi_value SenderSnapshot(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1] = {nullptr};
@@ -358,6 +380,8 @@ napi_value Init(napi_env env, napi_value exports) {
       {"hbSenderStart", nullptr, SenderStart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbSenderStop", nullptr, SenderStop, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbSenderSnapshot", nullptr, SenderSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbPresenceStart", nullptr, PresenceStart, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbPresenceStop", nullptr, PresenceStop, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiscoveryStart", nullptr, DiscoveryStart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiscoveryStop", nullptr, DiscoveryStop, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiscoverySnapshot", nullptr, DiscoverySnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},

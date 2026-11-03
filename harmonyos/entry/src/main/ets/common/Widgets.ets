@@ -542,8 +542,18 @@ export struct HbSettingsRow {
   /** 右列宽度上限；ZCode 默认 192，wide 变体 280。 */
   @Prop controlWidth: number = SettingsSpec.controlWidth;
   @Prop isFirst: boolean = false;
+  /**
+   * 右列能被压到的最小宽度。
+   *
+   * 窄屏时不堆叠、改为收窄控件列；但三档分段控件压窄会变成
+   * 「有…」「Wi-…」「稳…」。所以每类控件自报下限：
+   * 输入框 140，分段控件 240。连「标签下限 + 它」都放不下时才堆叠。
+   */
+  @Prop minControlWidth: number = 140;
   /** 测得行内容宽后算出的右列实际宽度。 */
   @State private fittedWidth: number = 0;
+  /** 容器太窄、连最小标签 + 最小控件都放不下时改上下堆叠。 */
+  @State private stacked: boolean = false;
   /** 右侧控件；为空时整行只有文字（纯说明行）。 */
   @BuilderParam control: () => void = this.emptyControl;
 
@@ -551,9 +561,9 @@ export struct HbSettingsRow {
   emptyControl() {
   }
 
-  build() {
-    Row() {
-      Column({ space: 0 }) {
+  @Builder
+  labelBlock() {
+    Column({ space: 0 }) {
         Text(this.title)
           .fontSize(TextSize.bodyMedium)
           // Flutter 用 weightMedium；令牌里 font-medium(500) 映射到 700，
@@ -575,17 +585,41 @@ export struct HbSettingsRow {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
+  }
 
-      Blank().width(SettingsSpec.columnGap);
+  build() {
+    Column() {
+      if (this.stacked) {
+        Column() {
+          this.labelBlock();
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start);
 
-      Row() {
-        this.control();
+        Row() {
+          this.control();
+        }
+        .width('100%')
+        .margin({ top: Dimens.sm })
+        .justifyContent(FlexAlign.Start);
+      } else {
+        Row() {
+          this.labelBlock();
+
+          Blank().width(SettingsSpec.columnGap);
+
+          Row() {
+            this.control();
+          }
+          .width(this.fittedWidth > 0 ? this.fittedWidth : this.controlWidth)
+          .justifyContent(FlexAlign.End);
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center);
       }
-      .width(this.fittedWidth > 0 ? this.fittedWidth : this.controlWidth)
-      .justifyContent(FlexAlign.End);
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
+    .alignItems(HorizontalAlign.Start)
     .padding({
       left: SettingsSpec.rowPadX,
       right: SettingsSpec.rowPadX,
@@ -601,10 +635,17 @@ export struct HbSettingsRow {
       // Flutter 的 LayoutBuilder 在 padding 内侧量；onAreaChange 给的是含 padding 的外宽。
       const inner = Number(area.width) - SettingsSpec.rowPadX * 2;
       const available = inner - SettingsSpec.columnGap;
+      // 与 Flutter 同一判据：放不下「标签下限 96 + 控件下限」就堆叠。
+      const stack = available < 96 + this.minControlWidth;
       const fitted = available - 96;
-      const next = fitted < 96 ? 96 : (fitted > this.controlWidth ? this.controlWidth : fitted);
+      const next = fitted > this.controlWidth
+        ? this.controlWidth
+        : (fitted < this.minControlWidth ? this.minControlWidth : fitted);
       if (next !== this.fittedWidth) {
         this.fittedWidth = next;
+      }
+      if (stack !== this.stacked) {
+        this.stacked = stack;
       }
     });
   }

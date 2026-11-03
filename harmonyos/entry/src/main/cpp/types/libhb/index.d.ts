@@ -15,6 +15,8 @@ export const hbReceiverSetAdmission: (handle: bigint, acceptAll: boolean, namesJ
 export const hbReceiverSourceHosts: (handle: bigint) => string;
 
 export const hbSenderStart: (peer: string, name: string, group: string, password: string) => bigint;
+export const hbPresenceStart: (name: string, group: string) => void;
+export const hbPresenceStop: () => void;
 export const hbSenderStop: (handle: bigint) => void;
 export const hbSenderSnapshot: (handle: bigint) => string;
 

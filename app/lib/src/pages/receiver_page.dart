@@ -446,6 +446,9 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
               isFirst: true,
               title: s.jitterTier,
               controlWidth: TokSettings.controlWidthWide,
+              // 三档分段控件需要更宽的下限：压窄会变成
+              // 「有…」「Wi-…」「稳…」（用户 2026-11-04 截图）。
+              minControlWidth: 240,
               control: HbSegmentedGroove(
                 child: SegmentedButton<JitterTier>(
                   key: receiverJitterSelectorKey,

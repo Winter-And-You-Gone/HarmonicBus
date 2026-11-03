@@ -110,6 +110,7 @@ class HbSettingsRow extends StatelessWidget {
     this.controlWidth = TokSettings.controlWidth,
     this.isFirst = false,
     this.detail,
+    this.minControlWidth = 140,
   });
 
   final String title;
@@ -120,6 +121,14 @@ class HbSettingsRow extends StatelessWidget {
 
   /// 右列宽度；ZCode 默认 192，`controlLayout="wide"` 时 280。
   final double controlWidth;
+
+  /// 右列能被压到的最小宽度。
+  ///
+  /// 窄屏时不堆叠、改为收窄控件列；但不能无限缩——
+  /// 三档分段控件压到 200dp 以下就会变成「有…」「Wi-…」「稳…」。
+  /// 所以每类控件自报一个下限：输入框 140，分段控件 240。
+  /// 连「标签下限 + 这个下限」都放不下时，这一行才堆叠。
+  final double minControlWidth;
 
   final bool isFirst;
 
@@ -185,21 +194,36 @@ class HbSettingsRow extends StatelessWidget {
           // 左列最少保留 [minLabelWidth]，余下全给右列。
           const minLabelWidth = 96.0;
           final available = constraints.maxWidth - TokSettings.columnGap;
+          // 只有连「标签下限 + 控件下限」都放不下时才堆叠。
+          final stacked = available < minLabelWidth + minControlWidth;
           final fitted = available - minLabelWidth;
-          final effectiveControlWidth = fitted < 96.0
-              ? 96.0
-              : (fitted > controlWidth ? controlWidth : fitted);
-          final body = Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: label),
-              const SizedBox(width: TokSettings.columnGap),
-              SizedBox(
-                width: effectiveControlWidth,
-                child: Align(alignment: Alignment.centerRight, child: control),
-              ),
-            ],
-          );
+          final effectiveControlWidth = fitted > controlWidth
+              ? controlWidth
+              : (fitted < minControlWidth ? minControlWidth : fitted);
+          final body = stacked
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    label,
+                    const SizedBox(height: 8),
+                    SizedBox(width: double.infinity, child: control),
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: TokSettings.columnGap),
+                    SizedBox(
+                      width: effectiveControlWidth,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: control,
+                      ),
+                    ),
+                  ],
+                );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,

@@ -369,6 +369,46 @@ fn resolve_peer(text: &str) -> Result<SocketAddr, String> {
 // Discovery
 // ---------------------------------------------------------------------------
 
+/// 发送端信标会话（接收端的「设备列表」靠它填）。
+///
+/// Flutter 那边这件事由 `api::presence::PresenceSession` 做，而 `api/` 整个目录
+/// 是 `#[cfg(not(target_env = "ohos"))]`——结果就是**鸿蒙采集端从来没广播过
+/// 自己**：音频流能推过去（接收端开着全部接收），但接收端的设备列表
+/// 里看不到它。用户 2026-11-04 现场：混音台有两路源，设备列表只有一个。
+static PRESENCE: std::sync::Mutex<Option<hb_net::SenderPresence>> = std::sync::Mutex::new(None);
+
+/// 开始广播「我可以发送」。重复调用会先停掉旧会话。
+///
+/// 失败不报错：发不出信标也能手填地址推流，不该因此阻断主流程。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_presence_start(name: *const c_char, group: *const c_char) {
+    let name = unsafe { str_arg(name) };
+    let group = unsafe { str_arg(group) };
+    let mut slot = match PRESENCE.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if let Some(mut old) = slot.take() {
+        old.stop();
+    }
+    let gid = (!group.is_empty()).then_some(group);
+    if let Ok(presence) = hb_net::SenderPresence::start(name, gid) {
+        *slot = Some(presence);
+    }
+}
+
+/// 停止广播（幂等）。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_presence_stop() {
+    let mut slot = match PRESENCE.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if let Some(mut old) = slot.take() {
+        old.stop();
+    }
+}
+
 /// A discovery browse session (opaque). Created by `hb_discovery_start`.
 pub struct OhosDiscovery {
     core: Arc<session::DiscoveryCore>,

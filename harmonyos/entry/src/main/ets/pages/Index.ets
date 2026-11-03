@@ -27,6 +27,8 @@ import {
   SenderState,
   SourceStats,
   diagnostics,
+  presenceStart,
+  presenceStop,
 } from '../common/NativeCore';
 import { AppLocale, LocaleStore, fmt, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
@@ -164,6 +166,8 @@ struct Index {
    * 整棵子树销毁重建，保证每个子组件都重新读颜色。
    */
   @State themeRev: number = 0;
+  /** 信标状态（诊断用）。鸿蒙上 native 打不了 hilog，只能拿回到 ArkTS 展示。 */
+  @State presenceState: string = 'idle';
 
   // 接收端设备列表（2026-11-01）
   // 注意：不能在字段声明处调用 Prefs —— ArkTS 的 struct 字段初始化顺序会让
@@ -220,6 +224,10 @@ struct Index {
     this.role = saved === 'sender' ? 'sender' : saved === 'settings' ? 'settings' : 'receiver';
     if (this.role === 'sender') {
       this.startDiscovery();
+      presenceStart(
+        this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
+        this.groupName,
+      );
     } else if (this.role === 'receiver') {
       // 常开：进接收端页即开始接收，不再需要先点「开始接收」。
       this.startReceiver();
@@ -227,6 +235,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    presenceStop();
     this.stopReceiver();
     this.stopSender();
   }
@@ -258,8 +267,25 @@ struct Index {
   private applyRoleSideEffects(next: Role): void {
     if (next === 'sender') {
       this.startDiscovery();
+      // 让接收端的设备列表能看到本机。
+      // Flutter 是页面级广播（不是开始推流才广播），这里对齐。
+      try {
+        presenceStart(
+          this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
+          this.groupName,
+        );
+        this.presenceState = `started name=${this.deviceName} group=${this.groupName}`;
+      } catch (error) {
+        this.presenceState = `start failed: ${error.message}`;
+      }
     } else {
       this.stopDiscovery();
+      try {
+        presenceStop();
+        this.presenceState = 'stopped';
+      } catch (error) {
+        this.presenceState = `stop failed: ${error.message}`;
+      }
     }
     // 常开：切回接收端时，若没有会话就自动启动。
     //
@@ -638,7 +664,7 @@ struct Index {
   // ---- Diagnostics -------------------------------------------------------
 
   private refreshDiagnostics(): void {
-    this.diagText = diagnostics();
+    this.diagText = `${diagnostics()}\npresence: ${this.presenceState}`;
   }
 
   private copyText(text: string, doneMessage: string): void {
