@@ -408,7 +408,9 @@ pub unsafe extern "C" fn hb_discovery_snapshot(session: *mut OhosDiscovery) -> *
     let Some(s) = (unsafe { discovery_ref(session) }) else {
         return into_c_string("[]".to_owned());
     };
-    s.core.poll();
+    // 探测已在 DiscoveryCore 的后台线程里跑；这里只读缓存。
+    // 之前在这里直接 poll()，而每轮要等满 300 ms 应答窗口，
+    // 相当于把网络等待压在 UI 线程上（每秒卡 300 ms）。
     let list: Vec<String> = s
         .core
         .snapshot()

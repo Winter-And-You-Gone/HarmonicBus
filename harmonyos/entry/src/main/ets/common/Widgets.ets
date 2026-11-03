@@ -602,7 +602,7 @@ export struct HbSettingsRow {
       const inner = Number(area.width) - SettingsSpec.rowPadX * 2;
       const available = inner - SettingsSpec.columnGap;
       const fitted = available - 96;
-      let next = fitted < 96 ? 96 : (fitted > this.controlWidth ? this.controlWidth : fitted);
+      const next = fitted < 96 ? 96 : (fitted > this.controlWidth ? this.controlWidth : fitted);
       if (next !== this.fittedWidth) {
         this.fittedWidth = next;
       }

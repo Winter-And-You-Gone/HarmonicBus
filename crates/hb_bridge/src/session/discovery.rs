@@ -49,6 +49,9 @@ const BCAST_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 /// Reply-collection window of one probe.
 const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
 
+/// 后台轮询线程的睡眠粒度（总间隔 = 10 × 本值 = 500 ms）。
+const POLL_TICK: Duration = Duration::from_millis(50);
+
 /// Silence after which a listed receiver is reported as `stale`.
 ///
 /// Four probe rounds: long enough that one or two lost replies do not grey a
@@ -169,13 +172,46 @@ impl DiscoveryCore {
             .map(|(ip, _)| ip)
             .collect();
         let gid = hb_net::optional_gid(&group);
-        Ok(Arc::new(Self {
+        let core = Arc::new(Self {
             stop: AtomicBool::new(false),
             gid,
             bcast: Mutex::new(BTreeMap::new()),
             last_probe: Mutex::new(None),
             local_ips,
-        }))
+        });
+        Self::spawn_poller(&core);
+        Ok(core)
+    }
+
+    /// 启动后台轮询线程。
+    ///
+    /// 探测一轮要等满 [`BCAST_PROBE_WINDOW`]（300 ms）——因为
+    /// `probe_with_unicast` 收到应答后仍会继续收到截止时间。
+    /// 之前这个等待是在 **UI 线程**上发生的（每
+    /// 500 ms 一次 `hb_discovery_snapshot` 里调 `poll()`），所以界面每秒
+    /// 都会卡 300 ms，切页更是直接卡上几秒。
+    ///
+    /// 现在探测在后台跑，`snapshot()` 只读缓存，一直是 O(n)。
+    fn spawn_poller(core: &Arc<Self>) {
+        let weak = Arc::downgrade(core);
+        std::thread::Builder::new()
+            .name("hb-discovery".to_owned())
+            .spawn(move || {
+                while let Some(core) = weak.upgrade() {
+                    if core.is_stopped() {
+                        break;
+                    }
+                    core.poll();
+                    // 分段睡：停止时能尽快退出，不用等整个间隔。
+                    for _ in 0..10 {
+                        if core.is_stopped() {
+                            return;
+                        }
+                        std::thread::sleep(POLL_TICK);
+                    }
+                }
+            })
+            .ok();
     }
 
     /// Run one (rate-limited) probe and refresh staleness. Returns whether the

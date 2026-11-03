@@ -242,6 +242,20 @@ struct Index {
     }
     this.role = next;
     Prefs.set('role', next);
+    // 这些都是**同步** NAPI 调用，拿在点击处理里跑会把页面
+    // 切换拖到几秒以后（实测 5.0 s）。丢到下一帧再做：
+    // 用户先看到页面切过去，背后的连接建立不再阻塞交互。
+    setTimeout(() => {
+      this.applyRoleSideEffects(next);
+    }, 0);
+  }
+
+  /** 切页后的副作用（启停发现 / 接收 / 诊断刷新）。
+   *
+   * 单独抽出来是为了能用 setTimeout 推到下一帧：这些调用都是同步
+   * NAPI，直接写在 onClick 里会让页面切换看上去卡了好几秒。
+   */
+  private applyRoleSideEffects(next: Role): void {
     if (next === 'sender') {
       this.startDiscovery();
     } else {
