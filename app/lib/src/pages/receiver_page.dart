@@ -41,11 +41,15 @@ const receiverOutputDeviceFieldKey = Key('receiver.outputDevice');
 /// 2026-11-01 起**常开**：进入页面即自动开始接收，不再需要先点「开始接收」。
 /// 设备列表在上方（接收端设备列表），勾选谁就收谁的音频。仍然保留停止/开始
 /// 按钮，因为用户可能需要临时掐断全部接收（例如接电话）。
-/// 常开开关的全局默认值。
+/// 接收端是否在进入页面时自动开始接收。
 ///
-/// widget 测试在 `useDesktopSurface` 里置 false，以免自动开始接收改变既有
-/// 用例的初始状态；生产恒为 true。
-bool receiverAutoStartDefault = true;
+/// **2026-11-04 改为 false**：之前是常开（`true`），用户反馈「一打开就在接收」
+/// 不符合预期——它会静默占住 UDP 46001、并在用户没准备好时
+/// 就开始收音频。现在需要用户点一下「开始接收」。
+///
+/// 保留这个开关而不直接删掉自动启动逻辑：test 里有需要常开的用例，
+/// 且将来若要做「记住上次的启动意愿」也从这里走。
+bool receiverAutoStartDefault = false;
 
 /// lutter test 会在编译期注入 FLUTTER_TEST=true（--dart-define）。
 /// 这是唯一对所有测试文件都生效的判定方式，不依赖任何测试夹具。

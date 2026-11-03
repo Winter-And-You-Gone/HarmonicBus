@@ -228,10 +228,12 @@ struct Index {
         this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
         this.groupName,
       );
-    } else if (this.role === 'receiver') {
-      // 常开：进接收端页即开始接收，不再需要先点「开始接收」。
-      this.startReceiver();
     }
+    // 接收端**不再自动开始**（2026-11-04 用户反馈）。
+    //
+    // 之前是常开设计：一打开应用就默默占住 UDP 46001 开始收音频。
+    // 问题在于：用户没点过任何东西就被占端口，且与采集端不对称
+    // （采集端从不自动推流）。现在两边都需要点一下。
   }
 
   aboutToDisappear(): void {
@@ -287,14 +289,9 @@ struct Index {
         this.presenceState = `stop failed: ${error.message}`;
       }
     }
-    // 常开：切回接收端时，若没有会话就自动启动。
-    //
-    // 判断用 `rx` 句柄，不用 `rxRunning`：后者是 Rust 快照回报的
-    // 运行态，音频设备一旦开不起来就会变 false，但句柄
-    // 还在、端口也还占着——拿它当判据会反复重启并撞端口。
-    if (next === 'receiver' && this.rx === null) {
-      this.startReceiver();
-    }
+    // 切回接收端也**不自动启动**：用户要么当前会话还在
+    // （本来就在接收，不应被切页弄断），要么上次已经停了
+    // ——那就保持停着，等用户点「开始接收」。
     if (next === 'settings') {
       this.refreshDiagnostics();
     }
