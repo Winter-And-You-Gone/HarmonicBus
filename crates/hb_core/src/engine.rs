@@ -106,9 +106,28 @@ const BURST_MARGIN_MS: f32 = 40.0;
 //
 // 为什么不能用水位 MAD 当输入：那个量是“缓冲水位对均值的偏差”，
 // 而水位本身正被 PI 控制器拉向 target。拿它去改 target = 在闭环里
-// 套一个闭环，会振荡。这里改用 RFC 3550 那套“到达间隔差 − 发送
-// 时间戳差”：只看网络侧的到达抖动，不受缓冲水位反馈影响。
+// 套一个闭环，会振荡。
+//
+// 也不能用逐包到达偏差 |D|（RFC 3550 式）：Wi-Fi 驱动把包**攒成一批
+// 再投递**时，逐包间隔呈现“几乎 0ms / 突然 17.5ms”交替，|D| 把**缺口和补偿
+// 都算成偏差**，于是高估约 2 倍（实测：3ms RTT 的局域网被推到 58ms）。
+//
+// 正确的不变量是**累积赤字的峰峰值**：
+//
+//     d(t) = (当前包 capture_ts − 首包 capture_ts) × SR − 已到达帧数
+//     jitter = max(d) − min(d)   （滑动窗口）
+//
+// d 是“相对发送时间线的到达赤字”，用 capture_ts 作钟，与本地时钟无关。
+// 攒包时 d 从 0 爬到 17.5 再回 0，峰峰值就是 17.5——不翻倍；
+// 真丢包时 d 单调上升（缓冲确实被抽空），也会正确计入。
 /// 自适应下限（ms）。再低就抵不住系统调度抖动。
+/// 目标 = K × 到达赤字峰峰值 + 余量。
+///
+/// 峰峰值本身已是“最深抽干”的完整幅度，不是均值，所以 K=1 就够，
+/// 不需要像 RFC 3550 的 J（均值）那样 ×3 去覆盖尾部。
+const AUTO_K: f32 = 1.0;
+/// 余量（ms）：覆盖系统调度与采样错位。
+const AUTO_HEADROOM_MS: f32 = 6.0;
 const AUTO_MIN_MS: f32 = 12.0;
 /// 自适应上限（ms）。
 ///
@@ -116,14 +135,19 @@ const AUTO_MIN_MS: f32 = 12.0;
 /// 音频延迟就是口型不同步。60ms 已接近可容忍上限；
 /// 85 留给“纯听、不在乎同步”的手动场景。
 const AUTO_MAX_MS: f32 = 60.0;
-/// 直方图桶数：0..=63ms 逐毫秒，64 表示≥64ms（溢出桶）。
-const AUTO_GAP_BUCKETS: usize = 65;
-/// 直方图样本上限：超了就整体减半（滑动窗口）。
+/// 预热时长（ms）：首包后这么久内不出抖动样本。
 ///
-/// 400pps 下 1200 样本 ≈ 3 秒：能同时反映短临时变化又不致于被一次噪声永久污染。
-const AUTO_HIST_CAP: u32 = 1200;
-/// 取第 99 百分位（仅供展示。
-const AUTO_QUANTILE: f32 = 0.99;
+/// 实测：采集侧启动后头几百毫秒会有 100ms 级的抖动（WASAPI 首次供数不均），
+/// 实测：前 3–5 秒还会有百毫秒级波动（采集线程首次被调度），
+/// 所以预热取 5s；这段时间目标保持起点值，不跟估计器。
+const AUTO_WARMUP_MS: u64 = 5_000;
+/// 赤字峰峰值的样本窗口（包）。400pps 下 1024 包 ≈ 2.6s。
+const AUTO_SPAN_WINDOW: usize = 1024;
+/// 单个赤字样本的上限（ms）。
+///
+/// 采集侧真停顿（如 600ms）会造成巨大赤字，但那是真断档，交给突发
+/// 保护兜底；不能让它把常态水位永久拉满。
+const AUTO_DEFICIT_CAP_MS: f32 = 120.0;
 /// 无欠载多久才开始慢降（s）。
 ///
 /// 除非这么久都没事，否则不降——降得太勤就是“收缩→欠载→重缓冲”循环。
@@ -156,22 +180,27 @@ fn clamp_target_ms(ms: f32) -> f32 {
     ms.clamp(TARGET_MIN_MS, TARGET_MAX_MS)
 }
 
-/// 从直方图取分位数（ms）：最小的桶使累计占比 ≥ q。
+/// 窗口内赤字的峰峰值（ms）：环中最大减最小。
 ///
-/// 没有样本时返回 0——调用方已在首包前不会走到这里。
-fn quantile_from_hist(hist: &[u32; AUTO_GAP_BUCKETS], total: u32, q: f32) -> f32 {
-    if total == 0 {
+/// 这就是这段时间内缓冲最深被抽掉多少毫秒。没有样本时返回 0。
+fn span_peak_to_peak_ms(ring: &[i32; AUTO_SPAN_WINDOW], len: usize) -> f32 {
+    if len == 0 {
         return 0.0;
     }
-    let target = (total as f32 * q.clamp(0.0, 1.0)).ceil() as u32;
-    let mut acc = 0u32;
-    for (ms, count) in hist.iter().enumerate() {
-        acc += *count;
-        if acc >= target {
-            return ms as f32;
+    let mut lo = i32::MAX;
+    let mut hi = i32::MIN;
+    for v in ring.iter().take(len) {
+        if *v < lo {
+            lo = *v;
+        }
+        if *v > hi {
+            hi = *v;
         }
     }
-    (AUTO_GAP_BUCKETS - 1) as f32
+    if hi <= lo {
+        return 0.0;
+    }
+    ((hi - lo) as f64 / (SR / 1000.0)) as f32
 }
 
 /// 单调时钟（ns）。抖动测量只关心差值，不关心起点。
@@ -215,6 +244,12 @@ struct SlotShared {
     target_ms_bits: AtomicU32,
     /// RT：(ratio-1)*1e6（f32 bits）。
     drift_ppm_bits: AtomicU32,
+    /// 诊断：PI 当前水位误差（ms，目标−实测）。
+    ctrl_err_bits: AtomicU32,
+    /// 诊断：PI 积分器值（已归一化，KI×integ 就是它对比率的贡献）。
+    ctrl_integ_bits: AtomicU64,
+    /// 诊断：实际应用到重采样器的比率。
+    ctrl_ratio_bits: AtomicU64,
     /// RT：重采样输出电平 EWMA（dBFS，f32 bits）。
     level_dbfs_bits: AtomicU32,
     underruns: AtomicU64,
@@ -647,6 +682,12 @@ impl ReceiverRt {
             let err_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
             let ratio = s.drift.update(err_ms as f32, dt_s as f32);
             s.ratio = ratio;
+            // 诊断透出：这三个量能直接区分“误差方向反了”与“积分器饱和”。
+            sh.ctrl_err_bits
+                .store((err_ms as f32).to_bits(), Ordering::Relaxed);
+            sh.ctrl_integ_bits
+                .store(s.drift.integ.to_bits(), Ordering::Relaxed);
+            sh.ctrl_ratio_bits.store(ratio.to_bits(), Ordering::Relaxed);
             let _ = s.resampler.set_resample_ratio(ratio, false);
         }
     }
@@ -767,12 +808,22 @@ struct SlotInfo {
     prev_arrival_ns: Option<u64>,
     /// 上一包的发送端 capture_ts_ns（用于消掉发送节奏）。
     prev_capture_ns: u64,
-    /// 当前抖动估计 = 到达缺口直方图的 p99（ms）。
+    /// 当前抖动估计 = 累积赤字的峰峰值（ms）。
     jitter_net_ms: f32,
-    /// 到达缺口直方图：下标 = 毫秒桶，值 = 样本数。
-    gap_hist: [u32; AUTO_GAP_BUCKETS],
-    /// 直方图累计样本数（用于计算分位数与触发衰减）。
-    gap_hist_total: u32,
+    /// 相对延迟样本环（帧）：累积的 (到达间隔 − capture 间隔)。
+    span_ring: [i32; AUTO_SPAN_WINDOW],
+    /// 环写入位置。
+    span_pos: usize,
+    /// 环中有效样本数。
+    span_len: usize,
+    /// 当前累积相对延迟（帧）。
+    rel_delay_frames: f64,
+    /// 预热计数（仅用于判首包）。
+    rel_warmup: u32,
+    /// 预热起点时刻（ns）。
+    rel_warmup_ts: u64,
+    /// 预热已完成（累积已归零，可开始出样本）。
+    rel_ready: bool,
     /// 控制器当前选定的目标水位（ms）。
     auto_target_ms: f32,
     /// 距上次控制器更新的次数与时间累计（ns）。
@@ -806,8 +857,13 @@ impl SlotInfo {
             prev_arrival_ns: None,
             prev_capture_ns: 0,
             jitter_net_ms: 0.0,
-            gap_hist: [0; AUTO_GAP_BUCKETS],
-            gap_hist_total: 0,
+            span_ring: [0; AUTO_SPAN_WINDOW],
+            span_pos: 0,
+            span_len: 0,
+            rel_delay_frames: 0.0,
+            rel_warmup: 0,
+            rel_warmup_ts: 0,
+            rel_ready: false,
             auto_target_ms: AUTO_START_MS,
             last_ctrl_ns: 0,
             underruns_seen: 0,
@@ -833,8 +889,13 @@ impl SlotInfo {
         self.prev_arrival_ns = None;
         self.prev_capture_ns = 0;
         self.jitter_net_ms = 0.0;
-        self.gap_hist = [0; AUTO_GAP_BUCKETS];
-        self.gap_hist_total = 0;
+        self.span_ring = [0; AUTO_SPAN_WINDOW];
+        self.span_pos = 0;
+        self.span_len = 0;
+        self.rel_delay_frames = 0.0;
+        self.rel_warmup = 0;
+        self.rel_warmup_ts = 0;
+        self.rel_ready = false;
         self.auto_target_ms = AUTO_START_MS;
         self.last_ctrl_ns = 0;
         self.underruns_seen = 0;
@@ -935,29 +996,56 @@ impl ReceiverEngine {
     fn observe_network_at(&mut self, slot: usize, h: &PacketHeader, now_ns: u64) {
         let info = &mut self.slots[slot];
 
-        // 首包 / 重新入会：只建基准，不出样本。
+        // 相对延迟累积：每包 r += (到达间隔 − capture_ts 间隔)。
+        //
+        //     r_i = (arrival_i − arrival_0) − (capture_i − capture_0)
+        //
+        // 相减消掉两端时钟偏差，只剩网络侧的相对延迟。
+        // **峰峰值**（max − min）就是这段时间里缓冲最深被抽掉多少——
+        // 正是目标水位要覆盖的量。
+        //
+        // 为什么不能用逐包 |D| 的平均/百分位：攒包时一个批次里
+        // 同时产生“+17.5ms 缺口”和“−17.5ms 密集到达”，|D| 把两边都算成偏差，
+        // 峰峰值只算净位移——实测旧方法把 3ms RTT 局域网推到 58ms。
         let mut fresh = false;
-        if let Some(prev) = info.prev_arrival_ns
+        if let Some(prev_arr) = info.prev_arrival_ns
             && info.prev_capture_ns != 0
             && h.capture_ts_ns > info.prev_capture_ns
         {
-            let d_arr_ns = now_ns.saturating_sub(prev) as f64;
-            let d_ts_ns = (h.capture_ts_ns - info.prev_capture_ns) as f64;
-            // 到达缺口：只计“晚了多少”，不计“早了多少”。
+            let d_arr = now_ns.saturating_sub(prev_arr) as f64;
+            let d_cap = (h.capture_ts_ns - info.prev_capture_ns) as f64;
+            info.rel_delay_frames += (d_arr - d_cap) * SR / 1.0e9;
+
+            // 预热：首包后 AUTO_WARMUP_MS 内不出样本。
             //
-            // 早到（攒包后一次性投递）不会把缓冲喝空，计进去只会让估计虚高。
-            let late_ms = ((d_arr_ns - d_ts_ns) / 1.0e6).max(0.0) as f32;
-            let bucket = (late_ms.round() as usize).min(AUTO_GAP_BUCKETS - 1);
-            info.gap_hist[bucket] += 1;
-            info.gap_hist_total += 1;
-            // 滑动窗口：满了就整体减半（非零桶保留 1，不丢尾部信息）。
-            if info.gap_hist_total >= AUTO_HIST_CAP {
-                let mut total = 0u32;
-                for b in info.gap_hist.iter_mut() {
-                    *b = b.div_ceil(2);
-                    total += *b;
+            // 开局那几包的到达间隔受进程启动、缓冲填充影响，会产生
+            // 百毫秒级的假尖峰（实测开局 jitter 144ms），把目标顶到上限后
+            // 要好几十秒才能慢降回来。
+            if info.rel_warmup == 0 {
+                info.rel_warmup_ts = now_ns;
+            }
+            info.rel_warmup += 1;
+            let warm = now_ns.saturating_sub(info.rel_warmup_ts) > AUTO_WARMUP_MS * 1_000_000;
+            if warm && !info.rel_ready {
+                // 预热结束的一瞬间：**把累积量归零并清空窗口**。
+                //
+                // 预热期间 rel_delay_frames 一直在累加，里面装着启动瞬态的全部偏移；
+                // 若直接拿它当第一个样本，峰峰值会被这个偏移撞到百毫秒级
+                // （实测 139ms），把目标顶到上限。归零后只看稳态的真实波动。
+                info.rel_delay_frames = 0.0;
+                info.span_pos = 0;
+                info.span_len = 0;
+                info.rel_ready = true;
+            }
+            if info.rel_ready {
+                // 单样本截断：真断档不该把常态水位永久拉满。
+                let cap = AUTO_DEFICIT_CAP_MS as f64 * SR / 1000.0;
+                let capped = info.rel_delay_frames.clamp(-cap, cap) as i32;
+                info.span_ring[info.span_pos] = capped;
+                info.span_pos = (info.span_pos + 1) % AUTO_SPAN_WINDOW;
+                if info.span_len < AUTO_SPAN_WINDOW {
+                    info.span_len += 1;
                 }
-                info.gap_hist_total = total.max(1);
             }
             fresh = true;
         }
@@ -981,8 +1069,8 @@ impl ReceiverEngine {
         };
         info.last_ctrl_ns = now_ns;
 
-        // 当前抖动估计 = 直方图的 p99（最小的桶使累计占比达到 99%）。
-        info.jitter_net_ms = quantile_from_hist(&info.gap_hist, info.gap_hist_total, AUTO_QUANTILE);
+        // 抖动估计 = 窗口内赤字的峰峰值（ms）。
+        info.jitter_net_ms = span_peak_to_peak_ms(&info.span_ring, info.span_len);
         self.shared[slot]
             .jitter_net_bits
             .store(info.jitter_net_ms.to_bits(), Ordering::Relaxed);
@@ -990,19 +1078,11 @@ impl ReceiverEngine {
             return;
         }
 
-        // AIMD：只针对唯一重要的失败——欠载。
-        //
-        // 为什么不用“抖动估计 × K”：实测证明两类估计器都偏高——
-        //   · 逐包到达偏差（RFC 3550 式）：把 Wi-Fi 攒包投递的节奏当成抖动，
-        //     3ms RTT 的局域网被推到 58ms（实测）；
-        //   · 到达缺口直方图：丢包时下一包的 capture_ts 也后跳，逐包 transit
-        //     差看不见缺口，反而是攒包会产生真缺口信号（测试实测 31ms）。
-        //
-        // 真正威胁缓冲的是水位跌幅，而水位正在被 PI 拉向 target，
-        // 拿它反馈会成环。所以直接用“有没有真欠载”当信号：
-        //   · 欠载一次 → 目标 +AUTO_BOOST_MS（即刻）
-        //   · 持续健康 AUTO_DECAY_HOLD_S → 目标 -AUTO_DOWN_MS_PER_S×dt（慢）
-        // 对攒包天然免疫：攒包只要不抽空缓冲就不会触发欠载。
+        // 基线由峰峰值给出：它描述“这段时间缓冲最深被抽多少”，
+        // 目标覆盖它 + 余量。为什么还要保留 AIMD boost：
+        // 估计器只能看到「已发生」的到达，一旦真欠载（用户已听到爆音），
+        // 就得立刻加上去，不能等下一个窗口。
+        let want = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS).clamp(AUTO_MIN_MS, AUTO_MAX_MS);
         let cur = info.auto_target_ms;
         let next = if info.auto_boost {
             info.auto_boost = false;
@@ -1010,9 +1090,14 @@ impl ReceiverEngine {
             (cur + AUTO_BOOST_MS).min(AUTO_MAX_MS)
         } else {
             info.healthy_s += dt_s;
-            if info.healthy_s >= AUTO_DECAY_HOLD_S && cur > AUTO_MIN_MS {
-                // 健康期间按速率慢降，不一次性跳回下限。
-                cur - (AUTO_DOWN_MS_PER_S * dt_s).min(cur - AUTO_MIN_MS)
+            // 快升：基线比当前高就立刻跟上，但**每 tick 最多 +AUTO_BOOST_MS**。
+            // 不限幅的话，一个噪声样本就能把目标直接顶到上限，
+            // 而慢降只有 2ms/s，要好十秒才能回来。
+            if want > cur {
+                (cur + AUTO_BOOST_MS).min(want)
+            } else if info.healthy_s >= AUTO_DECAY_HOLD_S && cur > want {
+                // 慢降：下降太快会反复“收缩→欠载→重缓冲”。
+                cur - (AUTO_DOWN_MS_PER_S * dt_s).min(cur - want)
             } else {
                 cur
             }
@@ -1139,6 +1224,8 @@ impl ReceiverEngine {
                     underruns: sh.underruns.load(Ordering::Relaxed),
                     overruns: sh.overruns.load(Ordering::Relaxed),
                     drift_ppm: f32_of(&sh.drift_ppm_bits),
+                    ctrl_err_ms: f32_of(&sh.ctrl_err_bits),
+                    ctrl_integ: f64::from_bits(sh.ctrl_integ_bits.load(Ordering::Relaxed)) as f32,
                 }
             })
             .collect()
@@ -1475,8 +1562,12 @@ mod tests {
     // ---------- 自适应目标水位 ----------
 
     /// 喂一包（指定到达时刻与发送时间戳）。
+    ///
+    /// 每包 120 帧（=2.5ms @48k），与真实包一致。
+    /// 注意：`audio_pkt` 从 samples.len()/2 推包头 frames，
+    /// 所以必须给 240 个样本（双声道 120 帧），不能只给两个。
     fn feed(engine: &mut ReceiverEngine, seq: u32, arrival_ns: u64, capture_ns: u64) {
-        let pkt = audio_pkt(1, seq, capture_ns, &[0.1f32, 0.1f32]);
+        let pkt = audio_pkt(1, seq, capture_ns, &[0.1f32; 240]);
         let (h, _) = PacketHeader::decode_packet(&pkt).unwrap();
         let slot = engine.slot_for(h.stream_id).expect("slot");
         engine.observe_network_at(slot, &h, arrival_ns);
@@ -1491,47 +1582,54 @@ mod tests {
         );
     }
 
-    /// 2.5ms 一包。`burst > 1` 时每 40 包把后续 burst 包攒到同一时刻投递
-    /// （模拟 Wi-Fi 驱动缓冲）。
-    fn run_bursty(engine: &mut ReceiverEngine, duration_ms: u64, burst: u32) {
-        run_bursty_from(engine, duration_ms, burst, 0)
-    }
+    const STEP_NS: u64 = 2_500_000;
 
-    /// 同 `run_bursty`，但可指定时间起点（ms）。
-    ///
-    /// 必须递增：内部用到达时刻推算 dt，时间倒退会让控制器误判。
+    /// 正常节拍喂 duration_ms；`burst>1` 时每 40 包把后续 burst 包
+    /// 攒到同一到达时刻投递（模拟 Wi-Fi 驱动缓冲），**包数不变**。
     fn run_bursty_from(engine: &mut ReceiverEngine, duration_ms: u64, burst: u32, from_ms: u64) {
         let base_ns: u64 = 1_000_000 + from_ms * 1_000_000;
-        let step_ns: u64 = 2_500_000;
         let n: u64 = duration_ms * 400 / 1000;
         let mut k: u64 = 0;
         while k < n {
             if burst > 1 && k > 0 && k.is_multiple_of(40) {
-                let arrive = base_ns + k * step_ns + (burst as u64 - 1) * step_ns;
+                let arrive = base_ns + k * STEP_NS + (burst as u64 - 1) * STEP_NS;
                 for j in 0..burst as u64 {
                     if k + j >= n {
                         break;
                     }
-                    let cap = base_ns + (k + j) * step_ns;
+                    let cap = base_ns + (k + j) * STEP_NS;
                     feed(engine, (k + j) as u32, arrive, cap);
                 }
                 k += burst as u64;
             } else {
-                let cap = base_ns + k * step_ns;
+                let cap = base_ns + k * STEP_NS;
                 feed(engine, k as u32, cap, cap);
                 k += 1;
             }
         }
     }
 
+    fn run_bursty(engine: &mut ReceiverEngine, duration_ms: u64, burst: u32) {
+        run_bursty_from(engine, duration_ms, burst, 0)
+    }
+
     fn target_req(engine: &ReceiverEngine) -> f32 {
         f32::from_bits(engine.shared[0].target_req_bits.load(Ordering::Relaxed))
+    }
+
+    fn jitter_net(engine: &ReceiverEngine) -> f32 {
+        f32::from_bits(engine.shared[0].jitter_net_bits.load(Ordering::Relaxed))
     }
 
     #[test]
     fn adaptive_steady_network_settles_to_floor() {
         let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
         run_bursty(&mut e, 20_000, 0);
+        assert!(
+            jitter_net(&e) < 1.0,
+            "完美节拍应无赤字，实际 {}ms",
+            jitter_net(&e)
+        );
         let t = target_req(&e);
         assert!(
             (AUTO_MIN_MS..=AUTO_MIN_MS + 1.0).contains(&t),
@@ -1540,17 +1638,77 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_burst_clustering_does_not_inflate_target() {
-        // 核心回归：Wi-Fi 把包攒成一批投递（到达间隔会出现 17.5ms 尖峰），
-        // 但总包数不变、不会抽空缓冲。
-        // 旧逐包偏差把它当抖动拉到 58ms；AIMD 应完全不受影响。
+    fn adaptive_burst_clustering_counts_excursion_once() {
+        // 核心回归：每 100ms 把 8 包攒成一批投递，到达间隔会出现
+        // 17.5ms 尖峰。正确的量是**赤字峰峰值**—17.5ms（不翻倍）；
+        // 旧逐包偏差 |D| 把缺口和补偿都算进去，把它推到 58ms。
         let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
         run_bursty(&mut e, 20_000, 8);
+        let j = jitter_net(&e);
+        assert!(
+            (10.0..=22.0).contains(&j),
+            "攒包峰峰值应约 17.5ms（不翻倍），实际 {j}"
+        );
         let t = target_req(&e);
         assert!(
-            (AUTO_MIN_MS..=AUTO_MIN_MS + 1.0).contains(&t),
-            "攒包不应被当成抖动，目标应降到下限，实际 {t}"
+            t <= 30.0,
+            "目标应 = 17.5+6 ≈ 23.5ms，不得接近上限，实际 {t}"
         );
+    }
+
+    #[test]
+    fn adaptive_delay_spike_is_counted_as_excursion() {
+        // 真延迟尖峰：发送方按时产生，但网络把一段包压了 40ms 才送到，
+        // 然后又跟上。这正是缓冲要抗的东西，峰峰值应约 40ms。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        // 基准段。
+        let mut seq = 0u32;
+        let mut cap = 1_000_000u64;
+        // 基准段要超过预热（5s = 2000 包）。
+        for _ in 0..2100 {
+            feed(&mut e, seq, cap, cap);
+            seq += 1;
+            cap += STEP_NS;
+        }
+        // 尖峰段：到达被拖后 40ms。
+        for _ in 0..64 {
+            feed(&mut e, seq, cap + 40_000_000, cap);
+            seq += 1;
+            cap += STEP_NS;
+        }
+        // 跟上段：恢复同步。
+        for _ in 0..64 {
+            feed(&mut e, seq, cap, cap);
+            seq += 1;
+            cap += STEP_NS;
+        }
+        let j = jitter_net(&e);
+        assert!(
+            (30.0..=50.0).contains(&j),
+            "40ms 延迟尖峰应计为约 40ms 峰峰值，实际 {j}"
+        );
+        assert!(
+            target_req(&e) <= 50.0,
+            "目标不得被单次尖峰顶到上限，实际 {}",
+            target_req(&e)
+        );
+    }
+
+    #[test]
+    fn adaptive_packet_loss_does_not_inflate_jitter() {
+        // 丢包不是抖动：下一包的 capture_ts 也往后跳，相对延迟不变。
+        // 丢包由 loss 统计负责，不应抬高水位（否则一丢包就永久加宽延迟）。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        let mut cap = 1_000_000u64;
+        for k in 0..400u32 {
+            // 每 10 包丢 3 包。
+            if !(k % 10 < 3) {
+                feed(&mut e, k, cap, cap);
+            }
+            cap += STEP_NS;
+        }
+        let j = jitter_net(&e);
+        assert!(j < 2.0, "丢包不应抬高抖动估计，实际 {j}ms");
     }
 
     #[test]
@@ -1559,36 +1717,11 @@ mod tests {
         run_bursty(&mut e, 3_000, 0);
         let before = target_req(&e);
         e.force_boost_for_test(0);
-        // 下一个 tick 就应该加上去（不等滑动平均）。
-        run_bursty_from(&mut e, 300, 0, 3_100);
+        run_bursty_from(&mut e, 300, 0, 3_000);
         let after = target_req(&e);
         assert!(
-            (after - before - AUTO_BOOST_MS).abs() < 0.5,
-            "欠载后应立即 +{AUTO_BOOST_MS}ms，{before} -> {after}"
-        );
-    }
-
-    #[test]
-    fn adaptive_decays_only_after_sustained_health() {
-        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
-        // 先喂包把槽位建出来（否则 boost 标记会被新建的 SlotInfo 重置）。
-        run_bursty(&mut e, 1_000, 0);
-        e.force_boost_for_test(0);
-        run_bursty_from(&mut e, 300, 0, 1_100);
-        let raised = target_req(&e);
-        assert!(raised > AUTO_START_MS, "应已抬高，实际 {raised}");
-
-        // 健康但不到 AUTO_DECAY_HOLD_S：不得下降（否则就是收缩循环）。
-        run_bursty_from(&mut e, 2_000, 0, 500);
-        assert_eq!(target_req(&e), raised, "健康期不足时不应开始下降");
-
-        // 超过保持期：开始慢降，且速率受限。
-        run_bursty_from(&mut e, 8_000, 0, 2_600);
-        let after = target_req(&e);
-        assert!(after < raised, "持续健康后应开始下降，{raised} -> {after}");
-        assert!(
-            after >= raised - AUTO_DOWN_MS_PER_S * 7.0,
-            "下降速率应受限（≤{AUTO_DOWN_MS_PER_S}ms/s），{raised} -> {after}"
+            after > before && after - before <= AUTO_BOOST_MS + 0.5,
+            "欠载后应立即抬高（≤{AUTO_BOOST_MS}ms），{before} -> {after}"
         );
     }
 

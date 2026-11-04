@@ -1576,6 +1576,8 @@ mod tests {
                 underruns: u,
                 overruns: 0,
                 drift_ppm: 0.0,
+                ctrl_err_ms: 0.0,
+                ctrl_integ: 0.0,
             }]
         };
         let snaps = vec![(1_000u64, mk(0)), (2_000, mk(1)), (3_000, mk(4))];

@@ -28,6 +28,7 @@ const TICK: Duration = Duration::from_millis(25);
 pub fn run(
     name: Option<&str>,
     jitter_target_ms: f32,
+    auto_target: bool,
     group: &str,
     group_password: &str,
 ) -> Result<(), String> {
@@ -73,7 +74,7 @@ pub fn run(
     let (mut engine, mut rt) = ReceiverEngine::new(EngineConfig {
         device_name: name.clone(),
         jitter_target_ms,
-        auto_target: true,
+        auto_target,
         max_sources: MAX_SOURCES,
     });
     let filter = Arc::new(StreamFilter::new());
@@ -229,7 +230,7 @@ pub fn run(
                 quiet_ticks = 0;
                 for st in stats {
                     eprintln!(
-                        "[stat] src {} \"{}\"{} buf {:.1}ms rtt {:.1}ms loss {:.2}% underruns {} overruns {} level {:.1}dBFS jitter {:.2}ms drift {:+.0}ppm",
+                        "[stat] src {} \"{}\"{} buf {:.1}ms rtt {:.1}ms loss {:.2}% underruns {} overruns {} level {:.1}dBFS jitter {:.2}ms drift {:+.0}ppm tgt {:.1}ms err {:+.2}ms integ {:+.1}",
                         st.stream_id,
                         st.name,
                         if st.muted { " [muted]" } else { "" },
@@ -240,7 +241,10 @@ pub fn run(
                         st.overruns,
                         st.level_dbfs,
                         st.jitter_ms,
-                        st.drift_ppm
+                        st.drift_ppm,
+                        st.target_ms,
+                        st.ctrl_err_ms,
+                        st.ctrl_integ
                     );
                 }
             }

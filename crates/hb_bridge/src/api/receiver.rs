@@ -322,6 +322,8 @@ mod tests {
             underruns: 0,
             overruns: 0,
             drift_ppm: 0.0,
+            ctrl_err_ms: 0.0,
+            ctrl_integ: 0.0,
         }
     }
 }

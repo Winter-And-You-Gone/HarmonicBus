@@ -45,6 +45,10 @@ pub struct SourceStats {
     pub underruns: u64,
     pub overruns: u64,
     pub drift_ppm: f32,
+    /// 诊断：PI 当前水位误差（ms，目标−实测）。
+    pub ctrl_err_ms: f32,
+    /// 诊断：PI 积分器值（KI×它 = 对比率的积分贡献）。
+    pub ctrl_integ: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -142,6 +142,8 @@ enum JitterPreset {
     Wired,
     /// 40 ms target (5 GHz WiFi).
     Wifi,
+    /// 连续自适应（起烋 20ms，AIMD 在 12–60ms 内选）。
+    Auto,
 }
 
 impl JitterPreset {
@@ -149,7 +151,13 @@ impl JitterPreset {
         match self {
             JitterPreset::Wired => hb_core::types::WIRED_TARGET_MS,
             JitterPreset::Wifi => hb_core::types::WIFI_TARGET_MS,
+            JitterPreset::Auto => hb_core::engine::AUTO_START_MS,
         }
+    }
+
+    /// 是否走自适应档。
+    fn is_auto(self) -> bool {
+        matches!(self, JitterPreset::Auto)
     }
 }
 
@@ -211,6 +219,7 @@ fn main() -> ExitCode {
         }) => receiver::run(
             name.as_deref(),
             jitter.target_ms(),
+            jitter.is_auto(),
             group.as_deref().unwrap_or(""),
             group_password.as_deref().unwrap_or(""),
         ),
