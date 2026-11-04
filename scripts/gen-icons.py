@@ -42,6 +42,19 @@ HARMONY_ICONS = [
 ]
 HARMONY_SIZE = 512
 
+# 启动窗口图标单独一张 256×256。
+#
+# DevEco 的 start-window-icon-check 建议启动图标不超过 256×256：
+# 它只在启动那一瞬显示，512 只会白白拖慢启动。
+# 不能直接把 app_icon 降到 256——桌面图标也用它，会变模糊。
+START_ICON_SIZE = 256
+START_ICONS = [
+    os.path.join(
+        ROOT, "harmonyos", "entry", "src", "main", "resources", "base", "media",
+        "start_window_icon.png",
+    ),
+]
+
 WINDOWS_ICO = os.path.join(ROOT, "app", "windows", "runner", "resources", "app_icon.ico")
 # 托盘图标必须与软件图标是同一份字节：app/test/real_bridge_test.dart 里有
 # 「托盘图标与软件图标一致」的断言（现场反馈过两处图标不一致）。
@@ -86,6 +99,13 @@ def main() -> int:
             continue
         resize_square(src, HARMONY_SIZE).save(out, "PNG", optimize=True)
         written.append((out, HARMONY_SIZE))
+
+    for out in START_ICONS:
+        if not os.path.isdir(os.path.dirname(out)):
+            print(f"skip (no dir): {out}")
+            continue
+        resize_square(src, START_ICON_SIZE).save(out, "PNG", optimize=True)
+        written.append((out, START_ICON_SIZE))
 
     if os.path.isdir(os.path.dirname(WINDOWS_ICO)):
         # ico 用多尺寸，Windows 会按显示场景挑最合适的一档。

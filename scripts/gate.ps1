@@ -133,6 +133,30 @@ try {
     } else {
         Write-Step 'Flutter: skipped (-SkipFlutter)'
     }
+
+    Write-Step 'ArkTS: DevEco CodeLinter'
+    # 鸿蒙那边一直没有静态检查：cargo 只管 Rust，dart analyze 只管 Flutter，
+    # ArkTS 靠人肉眼看。deveco-cli 的 check lint 补这个空。
+    #
+    # 只有 **Error** 才阻塞门禁：默认规则集里的 performance 建议（例如
+    # 「优先用 @Builder 而不是自定义组件」）属于重构方向而非错误，
+    # 它们会一直在那里，拿来当门禁条件只会逼着人把门禁关掉。
+    $DevecoCli = Get-Command devecocli -ErrorAction SilentlyContinue
+    if ($null -eq $DevecoCli) {
+        Write-Host '  (skipped: devecocli not installed — npm i -g @deveco/deveco-cli)' -ForegroundColor Yellow
+    } else {
+        $lintOut = & $DevecoCli.Source check lint harmonyos 2>&1 | Out-String
+        $lintOut -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 30 | ForEach-Object {
+            Write-Host "  $_"
+        }
+        # 报告末行是 `Summary: Issues: N | Errors: N | Warnings: N | Suggestions: N`
+        if ($lintOut -match 'Errors:\s*(\d+)') {
+            $errCount = [int]$Matches[1]
+            if ($errCount -gt 0) {
+                throw "GATE FAILED: ArkTS lint (errors $errCount)"
+            }
+        }
+    }
 } finally {
     Pop-Location
 }
