@@ -102,6 +102,25 @@ New-Item -ItemType Directory -Force -Path $LibDir | Out-Null
 Copy-Item $built (Join-Path $LibDir 'libhb_bridge.so') -Force
 Write-Host "staged $(Join-Path $LibDir 'libhb_bridge.so')"
 
+# 关键：清掉 CMake 增量产物。
+#
+# `libhb.so` 是 CMake 把 NAPI 隔模与预置的 `libhb_bridge.so` 链接而成的。
+# 但 `libhb_bridge.so` 是一个“已存在的文件”，不是 CMake 自己生成的目标，
+# 它不会因为这个文件时间戳变化而重新链接。
+# 后果：**Rust 代码改了、cargo 重编了、HAP 也重打了，
+# 但应用里跑的还是旧库**。调试时会反复怀疑自己的改动没生效。
+# 所以每次都强制重链（只多几秒）。
+$cxxDirs = @(
+    (Join-Path $HarmonyDir 'entry\.cxx'),
+    (Join-Path $HarmonyDir 'entry\build\default\intermediates\cmake')
+)
+foreach ($d in $cxxDirs) {
+    if (Test-Path $d) {
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "cleared CMake cache: $d"
+    }
+}
+
 # -ArmOnly：临时把 entry 的 abiFilters 改成只有 arm64-v8a，
 # 构建完再恢复。abiFilters 生效的是 module 级那份
 # （harmonyos/entry/build-profile.json5），改 app 级没用。

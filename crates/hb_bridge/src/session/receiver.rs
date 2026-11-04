@@ -632,8 +632,9 @@ impl ReceiverCore {
         let avg_gap = self.shared.avg_arrival_gap_us.load(Ordering::Relaxed);
         let worst_gap = self.shared.worst_arrival_gap_us.load(Ordering::Relaxed);
         let burst = self.shared.burst_pkts.load(Ordering::Relaxed);
+        let (cb_n, cb_last, cb_max, res_err, fill_iters) = hb_core::engine::diag_counters();
         let mut out = format!(
-            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={}\n",
+            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
             self.jitter_target_ms,
@@ -641,6 +642,11 @@ impl ReceiverCore {
             avg_gap as f32 / 1000.0,
             worst_gap as f32 / 1000.0,
             burst,
+            cb_n,
+            cb_last,
+            cb_max,
+            res_err,
+            fill_iters,
         );
         let sources = self.shared.sources.lock().unwrap();
         if sources.is_empty() {

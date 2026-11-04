@@ -49,6 +49,14 @@ pub struct SourceStats {
     pub ctrl_err_ms: f32,
     /// 诊断：PI 积分器值（KI×它 = 对比率的积分贡献）。
     pub ctrl_integ: f32,
+    /// 诊断：播放回调次数。
+    pub cb_count: u64,
+    /// 诊断：最近一次回调要求的帧数。
+    pub cb_frames: u32,
+    /// 诊断：重采样器报错次数。
+    pub res_err: u64,
+    /// 诊断：`fill_ready` 迭代次数。
+    pub fill_iters: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

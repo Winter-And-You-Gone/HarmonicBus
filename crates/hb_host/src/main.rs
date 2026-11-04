@@ -97,6 +97,12 @@ enum Command {
         /// Password for a protected group; omit when the group is open.
         #[arg(long)]
         group_password: Option<String>,
+        /// 合成音源：不打开声卡，直接以实时节拍推全零 PCM。
+        ///
+        /// 用于无声诊断：包照样 400pps 流动、接收端播放回调照样跑，
+        /// 但 PC 与平板都不会发出任何声音。
+        #[arg(long)]
+        synthetic: bool,
         /// Insert a PROBE pulse every N audio packets (0 = off) for latency
         /// benches; each pulse is one extra 1-frame packet (protocol §2).
         #[arg(long, default_value_t = 0)]
@@ -230,11 +236,13 @@ fn main() -> ExitCode {
             group,
             group_password,
             probe_every,
+            synthetic,
         }) => match parse_peer(peer) {
             Ok(p) => sender::run(
                 p,
                 name.as_deref(),
                 device.as_deref(),
+                *synthetic,
                 *probe_every,
                 group.as_deref().unwrap_or(""),
                 group_password.as_deref().unwrap_or(""),

@@ -28,6 +28,7 @@ pub fn run(
     peer: SocketAddr,
     name: Option<&str>,
     device: Option<&str>,
+    synthetic: bool,
     probe_every: u32,
     group: &str,
     group_password: &str,
@@ -68,10 +69,42 @@ pub fn run(
 
     // Capture (RT callback) → ring → sender thread (docs/ffi.md discipline).
     let (mut tx, mut rx) = pcm_ring(RING_FRAMES);
-    let capture = hb_audio_win::start_loopback_capture(device, move |pcm, ts| {
-        tx.push(pcm, ts);
-    })
-    .map_err(|e| format!("start loopback capture: {e}"))?;
+    // 合成源：不碰声卡，按实时节拍推全零 PCM（完全无声）。
+    //
+    // 用途：排查接收端播放回调/重采样吞吐问题时，必须有持续数据流
+    // 但又不能真的放出声音。WASAPI loopback 在系统静音时不产帧，
+    // 所以必须绕开它。
+    let capture: Box<dyn std::any::Any> = if synthetic {
+        let stop = Arc::clone(&stop);
+        let handle = std::thread::Builder::new()
+            .name("hb-synth".into())
+            .spawn(move || {
+                let mut tx = tx;
+                let mut frame: u64 = 0;
+                let chunk_frames: u64 = 480; // 10ms @48k
+                let zero = vec![0.0f32; (chunk_frames * 2) as usize];
+                let mut next = Instant::now();
+                while !stop.load(Ordering::SeqCst) {
+                    tx.push(&zero, frame * 1_000_000_000 / 48_000);
+                    frame += chunk_frames;
+                    next += Duration::from_millis(10);
+                    let now = Instant::now();
+                    if next > now {
+                        std::thread::sleep(next - now);
+                    } else {
+                        next = now;
+                    }
+                }
+            })
+            .map_err(|e| format!("spawn synthetic source: {e}"))?;
+        Box::new(handle)
+    } else {
+        let dev = hb_audio_win::start_loopback_capture(device, move |pcm, ts| {
+            tx.push(pcm, ts);
+        })
+        .map_err(|e| format!("start loopback capture: {e}"))?;
+        Box::new(dev)
+    };
     eprintln!(
         "capturing {} — streaming to {target}{probe}",
         device.unwrap_or("default output"),

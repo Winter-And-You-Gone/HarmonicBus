@@ -33,8 +33,16 @@ pub(crate) struct OH_AudioStreamBuilder {
 const AUDIOSTREAM_TYPE_RENDERER: i32 = 1;
 /// `OH_AudioStream_SampleFormat`: `AUDIOSTREAM_SAMPLE_F32LE = 4`.
 const AUDIOSTREAM_SAMPLE_F32LE: i32 = 4;
-/// `OH_AudioStream_LatencyMode`: `AUDIOSTREAM_LATENCY_MODE_LOW = 0`.
-const AUDIOSTREAM_LATENCY_MODE_LOW: i32 = 0;
+/// `OH_AudioStream_LatencyMode`（`native_audiostream_base.h`）：
+///
+///     AUDIOSTREAM_LATENCY_MODE_NORMAL = 0
+///     AUDIOSTREAM_LATENCY_MODE_FAST   = 1
+///
+/// 注意：这里没有 `_LOW` 这个枚举名（早期代码注释写错了）。
+/// 传 0 = NORMAL，实测平板回调一次要 **4458 帧（92.9ms）**，
+/// 而缓冲只有 40–60ms——每次回调都必然抽空，
+/// 表现为 underruns 与 overruns 同时持续增长。改用 FAST 收窄回调粒度。
+const AUDIOSTREAM_LATENCY_MODE_FAST: i32 = 1;
 /// `OH_AudioStream_Result`: `AUDIOSTREAM_SUCCESS = 0`.
 const AUDIOSTREAM_SUCCESS: i32 = 0;
 /// `OH_AudioData_Callback_Result`: `AUDIO_DATA_CALLBACK_RESULT_VALID = 0`.
@@ -168,7 +176,7 @@ pub(crate) fn run(job: PlaybackJob) {
         let r = unsafe { OH_AudioStreamBuilder_SetSampleFormat(builder, AUDIOSTREAM_SAMPLE_F32LE) };
         check("set sample format", r)?;
         let r =
-            unsafe { OH_AudioStreamBuilder_SetLatencyMode(builder, AUDIOSTREAM_LATENCY_MODE_LOW) };
+            unsafe { OH_AudioStreamBuilder_SetLatencyMode(builder, AUDIOSTREAM_LATENCY_MODE_FAST) };
         check("set latency mode", r)?;
         // Media usage: keeps the stream alive under the media policy and on
         // the media volume curve (vs. ringtone/voice-call routing).

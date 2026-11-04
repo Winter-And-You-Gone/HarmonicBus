@@ -324,6 +324,10 @@ mod tests {
             drift_ppm: 0.0,
             ctrl_err_ms: 0.0,
             ctrl_integ: 0.0,
+            cb_count: 0,
+            cb_frames: 0,
+            res_err: 0,
+            fill_iters: 0,
         }
     }
 }

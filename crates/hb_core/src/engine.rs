@@ -210,6 +210,29 @@ fn monotonic_ns() -> u64 {
     start.elapsed().as_nanos() as u64
 }
 
+// ---------------- 诊断计数器（仅为排查而存在）----------------
+//
+// 实地现象：平板上 underruns 与 overruns 同时持续增长（ready 反复被抽空，
+// fifo 同时堆满），而同链路 Windows 不复现。要分辨是“回调粒度太大”
+// 还是“重采样器报错被静默吞掉”，必须直接数。
+static CB_COUNT: AtomicU64 = AtomicU64::new(0);
+static CB_LAST_FRAMES: AtomicU32 = AtomicU32::new(0);
+static CB_MAX_FRAMES: AtomicU32 = AtomicU32::new(0);
+static RES_ERR_COUNT: AtomicU64 = AtomicU64::new(0);
+static FILL_ITERS: AtomicU64 = AtomicU64::new(0);
+
+/// 诊断：一次操作里的回调粒度与重采样错误。
+/// 返回 (callbacks, last_frames, max_frames, res_errs, fill_iters)。
+pub fn diag_counters() -> (u64, u32, u32, u64, u64) {
+    (
+        CB_COUNT.load(Ordering::Relaxed),
+        CB_LAST_FRAMES.load(Ordering::Relaxed),
+        CB_MAX_FRAMES.load(Ordering::Relaxed),
+        RES_ERR_COUNT.load(Ordering::Relaxed),
+        FILL_ITERS.load(Ordering::Relaxed),
+    )
+}
+
 fn frames_from_ms(ms: f32) -> usize {
     (ms as f64 * SR / 1000.0) as usize
 }
@@ -250,6 +273,10 @@ struct SlotShared {
     ctrl_integ_bits: AtomicU64,
     /// 诊断：实际应用到重采样器的比率。
     ctrl_ratio_bits: AtomicU64,
+    /// 诊断：播放回调次数。
+    cb_count: AtomicU64,
+    /// 诊断：最近一次回调要求的帧数。
+    cb_frames: AtomicU32,
     /// RT：重采样输出电平 EWMA（dBFS，f32 bits）。
     level_dbfs_bits: AtomicU32,
     underruns: AtomicU64,
@@ -466,10 +493,16 @@ impl SourceRt {
                 &mut [&mut out0[0], &mut out1[0]],
                 None,
             );
+            FILL_ITERS.fetch_add(1, Ordering::Relaxed);
             let (_, out_used) = match res {
                 Ok(v) => v,
                 // 常量参数下不会发生；发生则丢本块保继续（不 panic 拖垮 RT 线程）。
-                Err(_) => continue,
+                // 诊断：这里静默丢掉了已经从 fifo 取出的 CHUNK_FRAMES 帧，
+                // 若频繁发生就是“fifo 堆满 + ready 抽空”的直接原因。
+                Err(_) => {
+                    RES_ERR_COUNT.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
             };
             for j in 0..out_used.min(self.res_out[0].len()) {
                 self.ready.push_back(self.res_out[0][j]);
@@ -577,6 +610,15 @@ impl ReceiverRt {
     /// 只做 `out[i] += …`，绝不写 0/清空——调用方负责预清零；无锁、无分配。
     pub fn mix_into(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
+        // 诊断：记下平台实际要求的每次帧数（回调粒度）。
+        // 平板异常的关键分辨点：回调若远大于缓冲深度，
+        // 单次回调内就会把 ready 抽空（表现为 underruns 持续增长）。
+        CB_COUNT.fetch_add(1, Ordering::Relaxed);
+        CB_LAST_FRAMES.store(frames as u32, Ordering::Relaxed);
+        for sh in self.shared.iter() {
+            sh.cb_count.fetch_add(1, Ordering::Relaxed);
+            sh.cb_frames.store(frames as u32, Ordering::Relaxed);
+        }
         self.drain_ring();
         if frames == 0 {
             return;
@@ -1226,6 +1268,12 @@ impl ReceiverEngine {
                     drift_ppm: f32_of(&sh.drift_ppm_bits),
                     ctrl_err_ms: f32_of(&sh.ctrl_err_bits),
                     ctrl_integ: f64::from_bits(sh.ctrl_integ_bits.load(Ordering::Relaxed)) as f32,
+                    // 诊断：两个来源同时报（Arc 共享 vs 全局静态），
+                    // 能一次区分“mix_into 没跑”与“Arc 两份”。
+                    cb_count: CB_COUNT.load(Ordering::Relaxed),
+                    cb_frames: CB_LAST_FRAMES.load(Ordering::Relaxed),
+                    res_err: RES_ERR_COUNT.load(Ordering::Relaxed),
+                    fill_iters: FILL_ITERS.load(Ordering::Relaxed),
                 }
             })
             .collect()
