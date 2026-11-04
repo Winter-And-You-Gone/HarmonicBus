@@ -7,28 +7,25 @@
  * generated theme (ui-contract/tokens.json), never from a literal in a page —
  * that is what keeps the two platforms from drifting apart.
  *
- * # 为什么这些都是 @Component 而不是 @Builder（2026-11-04 实测）
+ * # 为什么这些用 @Builder 而不是 @Component（2026-11-04）
  *
  * DevEco CodeLinter 的 `@performance/avoid-overusing-custom-component-check`
- * 会对本文件报 7 条「建议优先用 @Builder」。**照做会出 bug，别做。**
+ * 要求将纯展示型小组件改为 @Builder 。**这条建议是对的**，
+ * 但必须用对传参方式。
  *
- * 实测过程：把 `HbBadge` / `HbButton` / `HbSegmented` / `HbNotice` 改成全局
- * `@Builder` 函数（参数改为位置传值），编译通过、lint 通过、静态外观也正常，
- * 但接收端的「启动接收」点了之后：
+ * 官方文档（FAQ faqs-arkui-1078）：@Builder 参数……
  *
- * ```
- * 诊断: receiver: running=true    ← Rust 侧会话确实起来了
- *       ui: rxRunning=true        ← ArkTS 状态也确实是 true
- * 界面: 徽章仍显示「已停止」，按钮仍显示「启动接收」
- * ```
+ * | 传参方式 | 参数变化时能否刷新 UI |
+ * | --- | --- |
+ * | 按值传递（位置传原始值） | **不能** |
+ * | 按引用传递（传对象字面量） | 能 |
  *
- * 根因：全局 `@Builder` 是**普通函数调用**，`this.rxRunning` 作为实参求值后
- * 不会建立响应式依赖；而 `@Component` 的 `@Prop` 会把父组件状态绑进来。
- * 这些组件全都依赖页面状态（运行态、连接态、错误文案、选中项），所以必须
- * 保持组件形态。
+ * 所以这里一律用**单个对象参数**（`类名 Params`），调用点直接传
+ * `{ ... }` 字面量——这才是按引用，状态变化才会重绘。
  *
- * 真正该改 @Builder 的是**纯静态、无状态依赖**的装饰性片段——本文件里没有。
- * 该规则的 7 条警告属于误报，门禁只看 Error，不因它们失败。
+ * 实测踩过的坑：一开始改成位置传参（`HbButton(label, true, running, ...)`），
+ * 编译、lint、静态外观全部正常，但点「启动接收」后徽章仍显示「已停止」——
+ * 因为按值传递不会因参数变化而刷新。当时误判为“规则误报”，实际是写法错了。
  */
 
 import {
@@ -147,27 +144,28 @@ export struct HbCard {
 }
 
 /** 页内提示条（静音采集 / 连接问题 / 平台不支持）。 */
-@Component
-export struct HbNotice {
-  @Prop message: string = '';
-  @Prop tone: Tone = Tone.Warn;
+/** HbNotice 参数。调用点直接传字面量以触发按引用传递。 */
+export class HbNoticeParams {
+  message: string = '';
+  tone: Tone = Tone.Warn;
+}
 
-  build() {
-    Row({ space: NoticeSpec.iconGap }) {
-      Circle({ width: NoticeSpec.iconSize / 2, height: NoticeSpec.iconSize / 2 })
-        .fill(toneColor(this.tone));
-      Text(this.message)
-        .fontSize(TextSize.bodySmall)
-        .fontColor(toneColor(this.tone))
-        .layoutWeight(1);
-    }
-    .width('100%')
-    .padding({ left: NoticeSpec.padX, right: NoticeSpec.padX, top: NoticeSpec.padY, bottom: NoticeSpec.padY })
-    .backgroundColor(withAlpha(toneColor(this.tone), 0.08))
-    .borderRadius(NoticeSpec.radius)
-    .border({ width: 1, color: withAlpha(toneColor(this.tone), 0.25) })
-    .alignItems(VerticalAlign.Top);
+@Builder
+export function HbNotice(p: HbNoticeParams) {
+  Row({ space: NoticeSpec.iconGap }) {
+    Circle({ width: NoticeSpec.iconSize / 2, height: NoticeSpec.iconSize / 2 })
+      .fill(toneColor(p.tone));
+    Text(p.message)
+      .fontSize(TextSize.bodySmall)
+      .fontColor(toneColor(p.tone))
+      .layoutWeight(1);
   }
+  .width('100%')
+  .padding({ left: NoticeSpec.padX, right: NoticeSpec.padX, top: NoticeSpec.padY, bottom: NoticeSpec.padY })
+  .backgroundColor(withAlpha(toneColor(p.tone), 0.08))
+  .borderRadius(NoticeSpec.radius)
+  .border({ width: 1, color: withAlpha(toneColor(p.tone), 0.25) })
+  .alignItems(VerticalAlign.Top);
 }
 
 /**
@@ -180,66 +178,71 @@ export struct HbNotice {
  * 宽度与 Flutter 一致是“包住内容”（minimumSize Size(0, h) + 水平内距），
  * 不是整行：状态卡里它和徽章同行，拉满会把徽章挤掉。
  */
-@Component
-export struct HbButton {
-  @Prop label: string = '';
-  @Prop primary: boolean = true;
-  @Prop isEnabled: boolean = true;
+/** HbButton 参数。调用点直接传字面量以触发按引用传递。 */
+export class HbButtonParams {
+  label: string = '';
+  primary: boolean = true;
+  isEnabled: boolean = true;
   /** 自适应宽度：用于与徽章同行的状态按钮（对齐 Flutter 的 FilledButton.icon）。 */
-  @Prop compact: boolean = false;
+  compact: boolean = false;
   /**
    * 开关态：决定图标是 play 还是 stop。
    *
    * Flutter 那边是 `Icon(running ? stop_outlined : play_arrow_outlined, size: 16)`，
    * 图标和文案同步切换。
    */
-  @Prop running: boolean = false;
+  running: boolean = false;
   onTap: () => void = () => {
   };
+}
 
-  @Styles
-  pressedStyle() {
-    .opacity(0.86)
-  }
+/**
+ * 按下反馈。全局 @Styles：@Builder 里没有 `this`，
+ * 原来写在组件内部的 @Styles 方法用不了。
+ */
+@Styles
+function pressedStyle() {
+  .opacity(0.86)
+}
 
-  /**
-   * 不用 ArkUI 的 `Button`，直接用样式化的 `Row`。
-   *
-   * 两个实测坑：
-   * 1. `Button` 对 `.borderRadius()` 不生效——`Capsule` 下是胶囊、`Normal` 下是锐角，
-   *    两种都不会按传入半径圆角；而 Flutter 那边是 radius 8。
-   * 2. `Button` 带 builder 子组件时 `.width('auto')` 不收紧，会把按钮撑到溢出卡片。
-   *
-   * `Row` 没有这两个问题：宽度默认包住内容，背景按传入半径圆角。
-   */
-  build() {
-    Row({ space: 6 }) {
-      Image(this.running ? $rawfile('ic_stop.svg') : $rawfile('ic_play.svg'))
-        .width(ControlSpec.iconSize)
-        .height(ControlSpec.iconSize)
-        .fillColor(this.primary ? Colors.primaryForeground : Colors.foreground)
-        .objectFit(ImageFit.Contain);
-      Text(this.label)
-        .fontSize(ControlSpec.fieldFontMobile)
-        .fontWeight(Weights.regular)
-        .fontColor(this.primary ? Colors.primaryForeground : Colors.foreground);
-    }
-    .height(ControlSpec.buttonHeightMobile)
-    .width(this.compact ? 'auto' : '100%')
-    .padding({ left: ControlSpec.buttonPadX, right: ControlSpec.buttonPadX })
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor(this.primary ? Colors.brandButton : Color.Transparent)
-    .borderRadius(ControlSpec.radius)
-    .border({
-      width: this.primary ? 0 : 1,
-      color: this.primary ? Colors.brandButton : Colors.border,
-    })
-    .clip(true)
-    .enabled(this.isEnabled)
-    .opacity(this.isEnabled ? 1 : 0.5)
-    .stateStyles({ pressed: this.pressedStyle })
-    .onClick(() => this.onTap());
+/**
+ * 主/次按钮：与 Flutter 的 FilledButton / OutlinedButton 同一份几何。
+ *
+ * ArkUI 的 `Button(label)` 默认是 **Capsule**（胶囊）形状，`borderRadius` 压不住它——
+ * 实测就是一个椭圆按钮，而 Flutter 那边是 radius 8 的圆角矩形。
+ * 必须`type: ButtonType.Normal` 才能拿到矩形底座。
+ *
+ * 宽度与 Flutter 一致是“包住内容”（minimumSize Size(0, h) + 水平内距），
+ * 不是整行：状态卡里它和徽章同行，拉满会把徽章挤掉。
+ */
+@Builder
+export function HbButton(p: HbButtonParams) {
+  Row({ space: 6 }) {
+    Image(p.running ? $rawfile('ic_stop.svg') : $rawfile('ic_play.svg'))
+      .width(ControlSpec.iconSize)
+      .height(ControlSpec.iconSize)
+      .fillColor(p.primary ? Colors.primaryForeground : Colors.foreground)
+      .objectFit(ImageFit.Contain);
+    Text(p.label)
+      .fontSize(ControlSpec.fieldFontMobile)
+      .fontWeight(Weights.regular)
+      .fontColor(p.primary ? Colors.primaryForeground : Colors.foreground);
   }
+  .height(ControlSpec.buttonHeightMobile)
+  .width(p.compact ? 'auto' : '100%')
+  .padding({ left: ControlSpec.buttonPadX, right: ControlSpec.buttonPadX })
+  .justifyContent(FlexAlign.Center)
+  .backgroundColor(p.primary ? Colors.brandButton : Color.Transparent)
+  .borderRadius(ControlSpec.radius)
+  .border({
+    width: p.primary ? 0 : 1,
+    color: p.primary ? Colors.brandButton : Colors.border,
+  })
+  .clip(true)
+  .enabled(p.isEnabled)
+  .opacity(p.isEnabled ? 1 : 0.5)
+  .stateStyles({ pressed: pressedStyle })
+  .onClick(() => p.onTap());
 }
 
 /**
@@ -288,63 +291,66 @@ export struct HbField {
 }
 
 /** 分段控件：浅灰槽 + 白底选中项（对应 Flutter 的 HbSegmentedGroove）。 */
-@Component
-export struct HbSegmented {
-  @Prop options: string[] = [];
-  @Prop selected: number = 0;
+/** HbSegmented 参数。调用点直接传字面量以触发按引用传递。 */
+export class HbSegmentedParams {
+  options: string[] = [];
+  selected: number = 0;
   onSelect: (index: number) => void = () => {
   };
+}
 
-  build() {
-    Row({ space: 2 }) {
-      ForEach(
-        this.options,
-        (label: string, index: number) => {
-          Text(label)
-            .fontSize(TextSize.labelMedium)
-            .fontColor(this.selected === index ? Colors.foreground : Colors.foregroundSubtle)
-            .padding({ left: Dimens.sm, right: Dimens.sm, top: 4, bottom: 4 })
-            .backgroundColor(this.selected === index ? Colors.panel : Color.Transparent)
-            .borderRadius(TabsSpec.itemRadius)
-            .border({
-              width: this.selected === index ? 1 : 0,
-              color: Colors.border,
-            })
-            .onClick(() => this.onSelect(index));
-        },
-        (label: string) => label,
-      );
-    }
-    .padding(TabsSpec.pad)
-    .backgroundColor(Colors.muted)
-    .borderRadius(TabsSpec.radius);
+/** 分段控件：浅灰槽 + 白底选中项（对应 Flutter 的 HbSegmentedGroove）。 */
+@Builder
+export function HbSegmented(p: HbSegmentedParams) {
+  Row({ space: 2 }) {
+    ForEach(
+      p.options,
+      (label: string, index: number) => {
+        Text(label)
+          .fontSize(TextSize.labelMedium)
+          .fontColor(p.selected === index ? Colors.foreground : Colors.foregroundSubtle)
+          .padding({ left: Dimens.sm, right: Dimens.sm, top: 4, bottom: 4 })
+          .backgroundColor(p.selected === index ? Colors.panel : Color.Transparent)
+          .borderRadius(TabsSpec.itemRadius)
+          .border({
+            width: p.selected === index ? 1 : 0,
+            color: Colors.border,
+          })
+          .onClick(() => p.onSelect(index));
+      },
+      (label: string) => label,
+    );
   }
+  .padding(TabsSpec.pad)
+  .backgroundColor(Colors.muted)
+  .borderRadius(TabsSpec.radius);
 }
 
 /** 状态徽章：ZCode `badge` —— 胶囊（rounded-full）、高 20、px-2、10px 字、无圆点。 */
-@Component
-export struct HbBadge {
-  @Prop label: string = '';
-  @Prop tone: Tone = Tone.Neutral;
+/** HbBadge 参数。调用点直接传字面量以触发按引用传递。 */
+export class HbBadgeParams {
+  label: string = '';
+  tone: Tone = Tone.Neutral;
+}
 
-  build() {
-    Row() {
-      Text(this.label)
-        .fontSize(BadgeSpec.font)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(toneColor(this.tone));
-    }
-    .height(BadgeSpec.height)
-    .alignItems(VerticalAlign.Center)
-    .padding({
-      left: BadgeSpec.padX,
-      right: BadgeSpec.padX,
-      top: BadgeSpec.padY,
-      bottom: BadgeSpec.padY,
-    })
-    .backgroundColor(toneBackground(this.tone))
-    .borderRadius(Dimens.radiusFull);
+@Builder
+export function HbBadge(p: HbBadgeParams) {
+  Row() {
+    Text(p.label)
+      .fontSize(BadgeSpec.font)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(toneColor(p.tone));
   }
+  .height(BadgeSpec.height)
+  .alignItems(VerticalAlign.Center)
+  .padding({
+    left: BadgeSpec.padX,
+    right: BadgeSpec.padX,
+    top: BadgeSpec.padY,
+    bottom: BadgeSpec.padY,
+  })
+  .backgroundColor(toneBackground(p.tone))
+  .borderRadius(Dimens.radiusFull);
 }
 
 // ---------------------------------------------------------------------------

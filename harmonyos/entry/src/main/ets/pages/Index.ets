@@ -940,6 +940,7 @@ struct Index {
               });
               Blank();
               HbButton({
+                isEnabled: true,
                 label: this.rxRunning ? this.S().stopReceiver : this.S().startReceiver,
                 // Flutter 用的是 FilledButton.icon，运行中也是黑底白字的“停止”，
                 // 不是次按钮。之前这里写 primary: !running，跑起来按钮就变白了。
@@ -1157,6 +1158,7 @@ struct Index {
           });
           Blank();
           HbButton({
+            isEnabled: true,
             label: this.txRunning ? this.S().stopSending : this.S().startSending,
             primary: true,
             running: this.txRunning,
