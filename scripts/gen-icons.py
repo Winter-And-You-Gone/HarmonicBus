@@ -9,6 +9,8 @@
     HarmonyOS harmonyos/entry/src/main/resources/base/media/app_icon.png (512)
               harmonyos/AppScope/resources/base/media/app_icon.png     (512)
     Windows   app/windows/runner/resources/app_icon.ico             (16..256 多尺寸)
+    应用内   app/assets/brand_mark.png                              (72, 标题栏 18dp @4x)
+              harmonyos/entry/src/main/resources/rawfile/brand_mark.png (72)
 
 设计说明：
     logo.png 是黑底霓虹线条，四角不透明。直接塞进圆形/圆角图标会露出黑角，
@@ -52,6 +54,22 @@ START_ICONS = [
     os.path.join(
         ROOT, "harmonyos", "entry", "src", "main", "resources", "base", "media",
         "start_window_icon.png",
+    ),
+]
+
+# 应用内品牌标识（标题栏 "HarmonicBus" 前面那个 18×18 方块）。
+#
+# 用的就是软件图标本身，而不是再画一个图标字体。
+# 之前两端都用 Material 的 graphic_eq（波形线框）当品牌标，
+# 与 logo.png 的霓虹波浪完全不是一回事——用户反馈
+# “软件图标已经换了，软件内的图标还没换”。
+# 72px = 18dp × 4，够高分屏展示。
+BRAND_MARK_SIZE = 72
+BRAND_MARKS = [
+    os.path.join(ROOT, "app", "assets", "brand_mark.png"),
+    os.path.join(
+        ROOT, "harmonyos", "entry", "src", "main", "resources", "rawfile",
+        "brand_mark.png",
     ),
 ]
 
@@ -99,6 +117,13 @@ def main() -> int:
             continue
         resize_square(src, HARMONY_SIZE).save(out, "PNG", optimize=True)
         written.append((out, HARMONY_SIZE))
+
+    for out in BRAND_MARKS:
+        if not os.path.isdir(os.path.dirname(out)):
+            print(f"skip (no dir): {out}")
+            continue
+        resize_square(src, BRAND_MARK_SIZE).save(out, "PNG", optimize=True)
+        written.append((out, BRAND_MARK_SIZE))
 
     for out in START_ICONS:
         if not os.path.isdir(os.path.dirname(out)):

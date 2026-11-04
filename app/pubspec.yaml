@@ -70,6 +70,8 @@ flutter:
   # 集成资产：托盘图标（32bpp ICO，16+32 双尺寸，stdlib 生成）。
   assets:
     - assets/tray_icon.ico
+    # 标题栏品牌标识（与软件图标同源）。
+    - assets/brand_mark.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

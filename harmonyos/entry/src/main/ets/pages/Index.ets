@@ -744,19 +744,17 @@ struct Index {
   @Builder
   TitleBar() {
     Row() {
-      // 品牌块：黑底圆角方块 + 白色波形图标（Flutter `_BrandMark`）。
-      Stack() {
-        Image($rawfile('ic_graphic_eq.svg'))
-          .width(12)
-          .height(12)
-          .fillColor(Colors.primaryForeground)
-          .objectFit(ImageFit.Contain);
-      }
-      .width(18)
-      .height(18)
-      .backgroundColor(Colors.foreground)
-      .borderRadius(Dimens.radiusSm)
-      .alignContent(Alignment.Center);
+      // 品牌块：直接用软件图标同源的图（黑底霓虹波浪）。
+      //
+      // 之前是黑底圆角方块 + 白色波形图标，与 logo.png 不是一回事；
+      // 用户反馈“软件图标已经换了，软件内的还没换”。
+      // logo 本身就是黑底，不需要再垫底色，只保留圆角裁剪。
+      Image($rawfile('brand_mark.png'))
+        .width(18)
+        .height(18)
+        .objectFit(ImageFit.Cover)
+        .borderRadius(Dimens.radiusSm)
+        .clip(true);
 
       Text('HarmonicBus')
         .fontSize(12.5)

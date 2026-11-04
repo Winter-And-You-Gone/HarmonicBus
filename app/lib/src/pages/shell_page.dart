@@ -761,15 +761,20 @@ class _BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.palette;
-    return Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(
-        color: c.foreground,
-        borderRadius: BorderRadius.circular(Dimens.radiusSm),
+    // 用软件图标同源的图（黑底霓虹波浪），而不是再画一个图标字体。
+    //
+    // 之前是黑底圆角方块 + 白色 graphic_eq 图标，与 logo.png 完全不是
+    // 一回事；用户反馈“软件图标已经换了，软件内的还没换”。
+    // logo 本身就是黑底，所以不需要再垫一层背景色。
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(Dimens.radiusSm),
+      child: Image.asset(
+        'assets/brand_mark.png',
+        width: 18,
+        height: 18,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
       ),
-      child: Icon(Icons.graphic_eq_outlined, size: 12, color: c.onBrand),
     );
   }
 }
