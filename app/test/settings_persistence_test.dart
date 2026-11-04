@@ -24,7 +24,7 @@ void main() {
     addTearDown(first.dispose);
     await first.load();
     expect(first.deviceName, SettingsController.defaultDeviceName);
-    expect(first.jitterTier, JitterTier.wifi);
+    expect(first.jitterTier, JitterTier.auto);
     expect(first.locale, AppLocale.zh);
     expect(first.lastRole, isNull);
 
@@ -172,13 +172,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('启动接收'));
     await tester.pump();
-    expect(find.text('目标水位 40 ms'), findsOneWidget); // 默认 Wi-Fi 档
+    // 自适应档运行中展示的是**引擎回报的实时目标**（mock 模拟网络抖动），
+    // 不再是起烋值 20——这正是自适应该有的行为。
+    expect(
+      find.textContaining('目标水位 '),
+      findsOneWidget,
+      reason: '运行中应显示引擎实时目标',
+    );
 
-    // 运行中改档：hb_core 构造期固定水位，会话应保持 40 ms（UI 侧档位禁用，
+    // 运行中改档：会话保持当前水位（UI 侧档位禁用，
     // 这里绕过 UI 直接改控制器，验证引擎语义兜底不受禁用影响）。
     settings.jitterTier = JitterTier.wired;
     await tester.pump();
-    expect(find.text('目标水位 40 ms'), findsOneWidget);
     expect(find.text('目标水位 15 ms'), findsNothing);
 
     // 停止后回到「下一次启动将采用」的档位，而不是陈旧的 40 ms。

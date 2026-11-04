@@ -116,7 +116,8 @@ struct Index {
   @State deviceName: string = Prefs.get('deviceName', 'HarmonyOS');
   @State groupName: string = Prefs.get('groupName', '');
   @State groupPassword: string = Prefs.get('groupPassword', '');
-  @State jitterMs: number = Number(Prefs.get('jitterMs', '40'));
+  // 默认 -1 = 自适应（新装用户不必懂网络，引擎自己选目标水位）。
+  @State jitterMs: number = Number(Prefs.get('jitterMs', '-1'));
 
   // Receiver
   @State rxRunning: boolean = false;
@@ -210,6 +211,13 @@ struct Index {
   aboutToAppear(): void {
     // 主题要在首帧之前定下来，否则会先闪一下浅色。
     // 回调里改 themeRev：用户手动切换、或系统配色变化时都走这条。
+    // 自适应档的起烋目标是 20ms（与 Rust AUTO_START_MS 一致），
+    // 不能沿用 @State 声明里的 40 —— 否则未开始接收时就显示“自动 · 40”。
+    if (this.jitterMs < 0) {
+      this.rxTargetMs = 20;
+    } else {
+      this.rxTargetMs = this.jitterMs;
+    }
     initThemeMode(this.getUIContext(), () => {
       this.themeRev = this.themeRev + 1;
       this.syncSystemBar();
@@ -315,7 +323,8 @@ struct Index {
         this.groupName,
         this.groupPassword,
       );
-      this.rxTargetMs = this.jitterMs;
+      // 自适应档传 -1；当前水位由引擎回报的 targetMs 决定。
+    this.rxTargetMs = this.jitterMs < 0 ? 20 : this.jitterMs;
       this.rxRunning = true;
       this.rxMeters.clear();
       this.rxHistory.clear();
@@ -410,6 +419,20 @@ struct Index {
     this.rxSources = state.sources;
     this.rxMaxGap = state.maxArrivalGapMs;
     this.rxAvgGap = state.avgArrivalGapMs;
+    // 自适应档：把引擎实际选中的目标同步到界面/图表基准线。
+    if (this.jitterMs < 0 && state.sources.length > 0) {
+      let sum = 0;
+      let n = 0;
+      for (const source of state.sources) {
+        if (source.targetMs > 0) {
+          sum += source.targetMs;
+          n += 1;
+        }
+      }
+      if (n > 0) {
+        this.rxTargetMs = sum / n;
+      }
+    }
 
     const levels: number[] = [];
     for (const source of state.sources) {
@@ -994,13 +1017,22 @@ struct Index {
               isFirst: true,
             }) {
               HbSegmented({
-                options: [`${this.S().wired} · 15`, `${this.S().wifi} · 40`, `${this.S().stable} · 85`],
-                selected: this.jitterMs === 15 ? 0 : this.jitterMs === 40 ? 1 : 2,
+                options: [
+                  // 自适应档把引擎当前选中的毫秒直接标出来；
+                  // 否则用户看不出“自动”到底选了多少。
+                  this.jitterMs < 0
+                    ? `${this.S().autoTier} · ${this.rxTargetMs.toFixed(0)}`
+                    : this.S().autoTier,
+                  `${this.S().wired} · 15`,
+                  `${this.S().wifi} · 40`,
+                  `${this.S().stable} · 85`,
+                ],
+                selected: this.jitterMs < 0 ? 0 : this.jitterMs === 15 ? 1 : this.jitterMs === 40 ? 2 : 3,
                 onSelect: (index: number) => {
                   if (this.rxRunning) {
                     return;
                   }
-                  const next = index === 0 ? 15 : index === 1 ? 40 : 85;
+                  const next = index === 0 ? -1 : index === 1 ? 15 : index === 2 ? 40 : 85;
                   this.jitterMs = next;
                   Prefs.set('jitterMs', `${next}`);
                 },

@@ -30,6 +30,9 @@ use hb_audio_ohos::OutputHandle as PlatformOutputHandle;
 use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
+
+/// 自适应模式的起烋目标（ms）。由 `hb_core` 定义，这里转导出供 API 层用。
+pub(crate) const AUTO_START_MS_HINT: f32 = hb_core::engine::AUTO_START_MS;
 use hb_net::{
     AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, ReceiverInviter,
     ServerConfig, ServerEvent, StreamFilter,
@@ -71,7 +74,10 @@ pub(crate) enum PlaybackMode {
 pub(crate) struct ReceiverOptions {
     pub name: String,
     /// Jitter buffer target watermark in ms (engine clamps to 2..=250).
+    /// When `auto_target` is set this is only the starting point.
     pub jitter_target_ms: f32,
+    /// Continuously adapt the target watermark from measured network jitter.
+    pub auto_target: bool,
     /// Group this receiver serves (docs/protocol.md §1「群组」).
     pub group: String,
     /// Group password; empty = open group.
@@ -89,6 +95,13 @@ pub(crate) struct ReceiverOptions {
 }
 
 impl ReceiverOptions {
+    /// Enable continuous adaptive target watermark (builder style so existing
+    /// call sites keep compiling unchanged).
+    pub(crate) fn with_auto_target(mut self, auto: bool) -> Self {
+        self.auto_target = auto;
+        self
+    }
+
     pub(crate) fn production(
         name: String,
         jitter_target_ms: f32,
@@ -99,6 +112,7 @@ impl ReceiverOptions {
         Self {
             name,
             jitter_target_ms,
+            auto_target: false,
             group,
             password,
             ctrl_bind: SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
@@ -230,6 +244,7 @@ impl ReceiverCore {
         let (mut engine, rt) = ReceiverEngine::new(EngineConfig {
             device_name: opts.name.clone(),
             jitter_target_ms: opts.jitter_target_ms,
+            auto_target: true,
             max_sources: MAX_SOURCES,
         });
         let filter = Arc::new(StreamFilter::new());

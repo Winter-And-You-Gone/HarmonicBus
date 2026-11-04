@@ -234,6 +234,7 @@ impl SenderCore {
                     let cfg = EngineConfig {
                         device_name: name,
                         jitter_target_ms: WIFI_TARGET_MS,
+                        auto_target: false,
                         max_sources: 1,
                     };
                     let mut engine: Option<SenderEngine> = None;

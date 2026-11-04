@@ -70,6 +70,7 @@ class Strings {
     required this.wired,
     required this.wifi,
     required this.stable,
+    required this.autoTier,
     required this.gapLabel,
     required this.presetHint,
     required this.runtimeSettings,
@@ -269,6 +270,9 @@ class Strings {
   /// 稳定档（85ms，Wi-Fi 有周期性停顿时用）。
   final String stable;
 
+  /// 抖动档位的“自适应”选项。
+  final String autoTier;
+
   /// 折线图图例：逐包到达间隔。
   final String gapLabel;
   final String presetHint;
@@ -451,8 +455,9 @@ class Strings {
     wired: '有线',
     wifi: 'Wi-Fi',
     stable: '稳定',
+    autoTier: '自动',
     gapLabel: '间隔',
-    presetHint: '有线目标 15 ms / Wi-Fi 40 ms / 稳定 85 ms；运行中的会话沿用启动时水位',
+    presetHint: '自动按实测抖动在 12–60 ms 内选目标；有线 15 / Wi-Fi 40 / 稳定 85 为固定档，运行中不可改',
     runtimeSettings: '运行设置',
     jitterTier: '抖动档位',
     jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
@@ -479,7 +484,7 @@ class Strings {
     autoStart: '开机自启',
     autoStartHint: '暂未支持，后续版本开放',
     autoSaveHint: '设置会即时保存，无需手动确认',
-    versionFooter: 'HarmonicBus v1.30.0',
+    versionFooter: 'HarmonicBus v1.31.0',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
@@ -593,6 +598,7 @@ class Strings {
     wired: 'Wired',
     wifi: 'Wi-Fi',
     stable: 'Stable',
+    autoTier: 'Auto',
     gapLabel: 'Gap',
     presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
     runtimeSettings: 'Runtime settings',
@@ -622,7 +628,7 @@ class Strings {
     autoStart: 'Launch at startup',
     autoStartHint: 'Not available yet; coming in a later release',
     autoSaveHint: 'Settings are saved as soon as you change them',
-    versionFooter: 'HarmonicBus v1.30.0',
+    versionFooter: 'HarmonicBus v1.31.0',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',

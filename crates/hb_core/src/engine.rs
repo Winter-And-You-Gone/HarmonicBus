@@ -101,6 +101,48 @@ const CATCHUP_MAX_MS: f32 = 20.0;
 /// 突发保护：单包到来时 FIFO 水位 + 本包超过 目标+40ms 即视为“停顿后的
 /// 陈旧积压”，丢弃该包并把 FIFO 裁回目标（现场：Wi-Fi 停顿 605ms 后涌入）。
 const BURST_MARGIN_MS: f32 = 40.0;
+
+// ---------------- 自适应目标水位（连续式） ----------------
+//
+// 为什么不能用水位 MAD 当输入：那个量是“缓冲水位对均值的偏差”，
+// 而水位本身正被 PI 控制器拉向 target。拿它去改 target = 在闭环里
+// 套一个闭环，会振荡。这里改用 RFC 3550 那套“到达间隔差 − 发送
+// 时间戳差”：只看网络侧的到达抖动，不受缓冲水位反馈影响。
+/// 自适应下限（ms）。再低就抵不住系统调度抖动。
+const AUTO_MIN_MS: f32 = 12.0;
+/// 自适应上限（ms）。
+///
+/// 为什么是 60 而不是手动档的 85：本软件是屏幕音频转发，配视频看时
+/// 音频延迟就是口型不同步。60ms 已接近可容忍上限；
+/// 85 留给“纯听、不在乎同步”的手动场景。
+const AUTO_MAX_MS: f32 = 60.0;
+/// 目标 = K × 平均绝对抖动 + 余量。
+///
+/// RFC 3550 的 J 是平均绝对偏差（约 0.8σ），取 K=3 则大致覆盖 3σ，
+/// 尾部丢包/抖动才不会打穿。
+const AUTO_K: f32 = 3.0;
+const AUTO_HEADROOM_MS: f32 = 8.0;
+/// 变化死区：小于它不动，防抖。
+const AUTO_DEADBAND_MS: f32 = 3.0;
+/// 下降速率上限 ms/s。降要慢——快降会反复“收缩→欠载→重缓冲”。
+const AUTO_DOWN_MS_PER_S: f32 = 2.0;
+/// 欠载后的快速补偿（ms）：上升立刻生效。
+const AUTO_BOOST_MS: f32 = 8.0;
+/// 控制器更新周期（s）。
+const AUTO_TICK_S: f32 = 0.1;
+/// 会话起始目标（ms）。
+///
+/// 不从最低起步（开局会欠载）、也不从高处慢慢降。
+pub const AUTO_START_MS: f32 = 20.0;
+/// 单样本到达偏差的截断上限（ms）。
+///
+/// Wi-Fi 停顿 600ms 这类瞬时事件会把 J 一下拉高；截断后单次最多
+/// 把 J 拉高 6左右，几秒内能自然衰减回去，不会永久臆胀。
+const AUTO_SAMPLE_CAP_MS: f32 = 100.0;
+/// 目标变化超过这个量就复位 PI 积分器（ms），避免积分饱和带着错误方向。
+const AUTO_RETUNE_MS: f32 = 6.0;
+/// RFC 3550 式抖动 EWMA 增益：J += (样本 - J)/16。
+const JITTER_GAIN: f32 = 1.0 / 16.0;
 /// 增益一阶平滑（每帧系数 @48k，时间常数 ~10ms），防调增益爆音。
 const GAIN_SMOOTH: f32 = 0.002;
 const GAIN_MIN_DB: f32 = -120.0;
@@ -115,6 +157,13 @@ const READY_CAP_FRAMES: usize = SEG_FRAMES + 160;
 
 fn clamp_target_ms(ms: f32) -> f32 {
     ms.clamp(TARGET_MIN_MS, TARGET_MAX_MS)
+}
+
+/// 单调时钟（ns）。抖动测量只关心差值，不关心起点。
+fn monotonic_ns() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let start = START.get_or_init(std::time::Instant::now);
+    start.elapsed().as_nanos() as u64
 }
 
 fn frames_from_ms(ms: f32) -> usize {
@@ -141,8 +190,14 @@ struct SlotShared {
     muted: AtomicBool,
     /// RT：fifo+ready 水位（帧）。
     level_frames: AtomicU32,
-    /// RT：水位 MAD 的 EWMA（ms，f32 bits）≈ 抖动估计。
+    /// RT：水位 MAD 的 EWMA（ms，f32 bits）——**仅作展示**，不再当自适应输入。
     jitter_mad_bits: AtomicU32,
+    /// 网络侧抖动（RFC 3550 式，ms，f32 bits）。非 RT 写，展示用。
+    jitter_net_bits: AtomicU32,
+    /// 非 RT（控制器）→ RT：期望的自适应目标水位（ms，f32 bits）。0=未启用。
+    target_req_bits: AtomicU32,
+    /// RT → 非 RT：当前**实际生效**的目标水位（ms，f32 bits）。
+    target_ms_bits: AtomicU32,
     /// RT：(ratio-1)*1e6（f32 bits）。
     drift_ppm_bits: AtomicU32,
     /// RT：重采样输出电平 EWMA（dBFS，f32 bits）。
@@ -242,13 +297,28 @@ struct SourceRt {
     sq_seen: bool,
     mean_ms: f64,
     mad_ms: f64,
+    /// 启用自适应目标水位（由 EngineConfig 带入）。
+    auto_target: bool,
+    /// 本实例容量允许的最大目标（ms）。超了就不能再升，
+    /// 否则 fifo 容量不够会在 RT 路径上触发扩容分配。
+    max_target_ms: f32,
 }
 
 impl SourceRt {
-    fn new(target_ms: f32) -> Self {
+    fn new(target_ms: f32, auto_target: bool) -> Self {
         let target_frames = frames_from_ms(target_ms);
         // 缓冲容量 = 2×目标 + 60ms（钳位 [60, 250]ms），留足漂移/抖动余量。
-        let cap_ms = (target_ms * 2.0 + 60.0).clamp(60.0, 250.0);
+        //
+        // 自适应时应按**上限**备容量：目标会在会话中上浮，而 RT 路径
+        // 不能扩容（VecDeque 扩容 = 分配）。
+        let sizing_ms = if auto_target {
+            target_ms.max(AUTO_MAX_MS)
+        } else {
+            target_ms
+        };
+        let cap_ms = (sizing_ms * 2.0 + 60.0).clamp(60.0, 250.0);
+        // 容量反推出的目标上限： cap = 2×target + 60  ⇒  target = (cap-60)/2。
+        let max_target_ms = ((cap_ms - 60.0) / 2.0).max(target_ms);
         let fifo_cap_samples = frames_from_ms(cap_ms) * 2;
         let resampler = build_resampler();
         let out_max = resampler.output_frames_max();
@@ -286,6 +356,8 @@ impl SourceRt {
             sq_seen: false,
             mean_ms: target_ms as f64,
             mad_ms: 0.0,
+            auto_target,
+            max_target_ms,
         };
         // 容量必须 ≥ 写入上限（fifo 满时先丢最老再 push、ready 上界 = 段 + 单块输出），
         // 否则 RT 路径会触发 VecDeque 扩容分配。
@@ -585,6 +657,26 @@ impl ReceiverRt {
             if sh.epoch.load(Ordering::Relaxed) == 0 {
                 continue;
             }
+            // 自适应：把控制器算出的目标实时应用到本实例。
+            //
+            // 目标变了就是 PI 的误差基准变了：差得多时复位积分器，
+            // 否则积分会带着旧方向的饱和值把恢复拖向错误方向。
+            if s.auto_target {
+                let want = f32::from_bits(sh.target_req_bits.load(Ordering::Relaxed));
+                if want > 0.0 {
+                    let capped = want.min(s.max_target_ms);
+                    if (capped - s.target_ms).abs() >= AUTO_RETUNE_MS {
+                        s.drift.reset();
+                    }
+                    if (capped - s.target_ms).abs() > 0.01 {
+                        s.target_ms = capped;
+                        s.target_frames = frames_from_ms(capped);
+                    }
+                }
+            }
+            sh.target_ms_bits
+                .store(s.target_ms.to_bits(), Ordering::Relaxed);
+
             let level_frames = s.measured_frames as u32;
             sh.level_frames.store(level_frames, Ordering::Relaxed);
             // 非 RT 端的"环满丢弃"据此区分预缓冲回收与真实丢音。
@@ -654,6 +746,22 @@ struct SlotInfo {
     late: u64,
     underruns_snapshot: u64,
     rtt_ms: f32,
+
+    // ---- 自适应抖动缓冲（非 RT 侧，网络线程独占）----
+    /// 上一包到达时刻（单调时钟 ns）。None = 还没收到过包。
+    prev_arrival_ns: Option<u64>,
+    /// 上一包的发送端 capture_ts_ns（用于消掉发送节奏）。
+    prev_capture_ns: u64,
+    /// RFC 3550 式到达间抖动 EWMA（ms，平均绝对偏差）。
+    jitter_net_ms: f32,
+    /// 控制器当前选定的目标水位（ms）。
+    auto_target_ms: f32,
+    /// 距上次控制器更新的次数与时间累计（ns）。
+    last_ctrl_ns: u64,
+    /// 上一次回调里 RT 报的欠载数：增加即触发快速上调。
+    underruns_seen: u64,
+    /// 下一次控制器 tick 立即上调目标（欠载后置位）。
+    auto_boost: bool,
 }
 
 impl SlotInfo {
@@ -674,6 +782,13 @@ impl SlotInfo {
             late: 0,
             underruns_snapshot: 0,
             rtt_ms: 0.0,
+            prev_arrival_ns: None,
+            prev_capture_ns: 0,
+            jitter_net_ms: 0.0,
+            auto_target_ms: AUTO_START_MS,
+            last_ctrl_ns: 0,
+            underruns_seen: 0,
+            auto_boost: false,
         }
     }
 
@@ -691,6 +806,13 @@ impl SlotInfo {
         self.late = 0;
         self.underruns_snapshot = 0;
         self.rtt_ms = 0.0;
+        self.prev_arrival_ns = None;
+        self.prev_capture_ns = 0;
+        self.jitter_net_ms = 0.0;
+        self.auto_target_ms = AUTO_START_MS;
+        self.last_ctrl_ns = 0;
+        self.underruns_seen = 0;
+        self.auto_boost = false;
     }
 }
 
@@ -707,6 +829,7 @@ impl ReceiverEngine {
     /// 构造并返回 (非 RT 引擎, RT 混音器)。两句柄经 SPSC 环 + 原子量通信。
     pub fn new(cfg: EngineConfig) -> (Self, ReceiverRt) {
         let target_ms = clamp_target_ms(cfg.jitter_target_ms);
+        let auto_target = cfg.auto_target;
         let shared: Arc<Vec<SlotShared>> =
             Arc::new((0..MAX_SOURCES).map(|_| SlotShared::default()).collect());
         for sh in shared.iter() {
@@ -722,10 +845,20 @@ impl ReceiverEngine {
             events: VecDeque::new(),
             cfg,
         };
+        if auto_target {
+            // 起点就是控制器的初始目标；先写入请求位，
+            // 免得 RT 第一帧拿到 0 而跳回默认。
+            for sh in shared.iter() {
+                sh.target_req_bits
+                    .store(target_ms.to_bits(), Ordering::Relaxed);
+            }
+        }
         let rt = ReceiverRt {
             consumer,
             shared,
-            slots: (0..MAX_SOURCES).map(|_| SourceRt::new(target_ms)).collect(),
+            slots: (0..MAX_SOURCES)
+                .map(|_| SourceRt::new(target_ms, auto_target))
+                .collect(),
             target_frames: frames_from_ms(target_ms),
         };
         (engine, rt)
@@ -756,7 +889,90 @@ impl ReceiverEngine {
             return;
         };
         msg.slot = slot as u8;
+        self.observe_network(slot, &h);
         self.admit(slot, msg);
+    }
+
+    /// 网络侧抖动观测 + 自适应目标水位控制器。
+    ///
+    /// RFC 3550 的做法：对每个包算
+    /// `D = (到达时间差) − (发送时间戳差)`，再 `J += (|D| − J)/16`。
+    /// 相减把两端时钟偏移消掉了，剩下的就是网络侧抖动。
+    fn observe_network(&mut self, slot: usize, h: &PacketHeader) {
+        let now_ns = monotonic_ns();
+        self.observe_network_at(slot, h, now_ns);
+    }
+
+    /// `observe_network` 的可注入时钟版本：实现全在这里，上面只负责取真实时钟。
+    /// 抽出来是为了让控制器能被确定性测试（不依赖真实 sleep）。
+    fn observe_network_at(&mut self, slot: usize, h: &PacketHeader, now_ns: u64) {
+        let info = &mut self.slots[slot];
+
+        // 首包 / 重新入会：只建基准，不出样本。
+        let mut fresh = false;
+        if let Some(prev) = info.prev_arrival_ns
+            && info.prev_capture_ns != 0
+            && h.capture_ts_ns > info.prev_capture_ns
+        {
+            let d_arr_ns = now_ns.saturating_sub(prev) as f64;
+            let d_ts_ns = (h.capture_ts_ns - info.prev_capture_ns) as f64;
+            let sample_ms = (((d_arr_ns - d_ts_ns) / 1.0e6).abs() as f32).min(AUTO_SAMPLE_CAP_MS);
+            info.jitter_net_ms += (sample_ms - info.jitter_net_ms) * JITTER_GAIN;
+            fresh = true;
+        }
+        info.prev_arrival_ns = Some(now_ns);
+        info.prev_capture_ns = h.capture_ts_ns;
+
+        if !fresh {
+            info.last_ctrl_ns = now_ns;
+            return;
+        }
+
+        // 控制器以 AUTO_TICK_S 为节拍（由包到达驱动，不另开线程）。
+        let elapsed = now_ns.saturating_sub(info.last_ctrl_ns);
+        if info.last_ctrl_ns != 0 && (elapsed as f32) < AUTO_TICK_S * 1.0e9 {
+            return;
+        }
+        let dt_s = if info.last_ctrl_ns == 0 {
+            AUTO_TICK_S
+        } else {
+            ((elapsed as f32) / 1.0e9).clamp(AUTO_TICK_S, 1.0)
+        };
+        info.last_ctrl_ns = now_ns;
+
+        self.shared[slot]
+            .jitter_net_bits
+            .store(info.jitter_net_ms.to_bits(), Ordering::Relaxed);
+        if !self.cfg.auto_target {
+            return;
+        }
+
+        let want = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS).clamp(AUTO_MIN_MS, AUTO_MAX_MS);
+        let cur = info.auto_target_ms;
+        let next = if info.auto_boost {
+            // 已经欠载了：不再等滑动平均，直接加。
+            info.auto_boost = false;
+            (cur + AUTO_BOOST_MS).min(AUTO_MAX_MS)
+        } else if want > cur + AUTO_DEADBAND_MS {
+            // 快升：抖动变大就立刻给足，不让下一次欠载发生。
+            want
+        } else if want < cur - AUTO_DEADBAND_MS
+            // 死区是为了“不因小波动而改”，但它不能让稳态停在下限+死区：
+            // 当 want 已经贴住下限、而当前还高时，照样往下收。
+            || (want <= AUTO_MIN_MS && cur > AUTO_MIN_MS)
+        {
+            // 慢降：下降太快会反复“收缩→欠载→重缓冲”。
+            cur - (AUTO_DOWN_MS_PER_S * dt_s).min(cur - want)
+        } else {
+            cur
+        };
+        info.auto_target_ms = next;
+        self.shared[slot]
+            .target_req_bits
+            .store(next.to_bits(), Ordering::Relaxed);
+        self.shared[slot]
+            .jitter_net_bits
+            .store(info.jitter_net_ms.to_bits(), Ordering::Relaxed);
     }
 
     pub fn set_source_gain(&mut self, id: SourceId, db: f32) {
@@ -810,6 +1026,12 @@ impl ReceiverEngine {
                     .push_back(EngineEvent::SourceLeft { stream_id: id });
             } else {
                 let now = sh.underruns.load(Ordering::Relaxed);
+                // 欠载 = 缓冲真的穿了：自适应目标要立刻上调，
+                // 而不是等到滑动平均慢慢跟上来。
+                if now > info.underruns_seen {
+                    info.underruns_seen = now;
+                    info.auto_boost = true;
+                }
                 if now > info.underruns_snapshot {
                     let count = (now - info.underruns_snapshot) as u32;
                     info.underruns_snapshot = now;
@@ -840,7 +1062,17 @@ impl ReceiverEngine {
                     level_dbfs: f32_of(&sh.level_dbfs_bits),
                     buffered_ms: sh.level_frames.load(Ordering::Relaxed) as f32
                         / (SR / 1000.0) as f32,
-                    jitter_ms: f32_of(&sh.jitter_mad_bits),
+                    jitter_ms: {
+                        let net = f32_of(&sh.jitter_net_bits);
+                        // 尚未采到网络抖动时退回水位 MAD，
+                        // 避免界面刚开始显示 0.00ms 假象。
+                        if net > 0.0 {
+                            net
+                        } else {
+                            f32_of(&sh.jitter_mad_bits)
+                        }
+                    },
+                    target_ms: f32_of(&sh.target_ms_bits),
                     rtt_ms: s.rtt_ms,
                     loss_pct: if total > 0 {
                         100.0 * s.lost as f32 / total as f32
@@ -1152,6 +1384,17 @@ mod tests {
         EngineConfig {
             device_name: "t".into(),
             jitter_target_ms: target_ms,
+            // 旧测试验的是固定档位的收敛行为，自适应单独测。
+            auto_target: false,
+            max_sources: MAX_SOURCES,
+        }
+    }
+
+    fn cfg_auto(target_ms: f32) -> EngineConfig {
+        EngineConfig {
+            device_name: "t".into(),
+            jitter_target_ms: target_ms,
+            auto_target: true,
             max_sources: MAX_SOURCES,
         }
     }
@@ -1170,6 +1413,98 @@ mod tests {
             buf[HEADER_LEN + i * 4..HEADER_LEN + i * 4 + 4].copy_from_slice(&s.to_le_bytes());
         }
         buf
+    }
+
+    // ---------- 自适应目标水位 ----------
+
+    /// 喂一包（指定到达时刻与发送时间戳）。
+    fn feed(engine: &mut ReceiverEngine, seq: u32, arrival_ns: u64, capture_ns: u64) {
+        let pkt = audio_pkt(1, seq, capture_ns, &[0.1f32, 0.1f32]);
+        let (h, _) = PacketHeader::decode_packet(&pkt).unwrap();
+        let slot = engine.slot_for(h.stream_id).expect("slot");
+        engine.observe_network_at(slot, &h, arrival_ns);
+        engine.admit(
+            slot,
+            PktMsg {
+                slot: slot as u8,
+                seq,
+                frames: h.frames,
+                samples: [0.0; SAMPLES_PER_PKT],
+            },
+        );
+    }
+
+    /// 2.5ms 一包，共 duration_ms。`jitter_ms` 是每包额外添加的到达偏差（正弦式来回摆）。
+    fn run(engine: &mut ReceiverEngine, duration_ms: u64, jitter_ms: f32) {
+        let step_ns: u64 = 2_500_000;
+        let n = duration_ms * 400 / 1000;
+        for k in 0..n {
+            let capture = 1_000_000u64 + k * step_ns;
+            // 交替±jitter：均值为 0，只有抖动。
+            let signed = if k % 2 == 0 { jitter_ms } else { -jitter_ms };
+            let arrival = (capture as f64 + signed as f64 * 1.0e6) as u64;
+            feed(engine, k as u32, arrival, capture);
+        }
+    }
+
+    fn target_req(engine: &ReceiverEngine) -> f32 {
+        f32::from_bits(engine.shared[0].target_req_bits.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn adaptive_steady_network_settles_to_floor() {
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        // 完美网络：到达与发送完全同步。默认从 20ms 起步，应慢慢降到下限附近。
+        run(&mut e, 20_000, 0.0);
+        let t = target_req(&e);
+        assert!(
+            (AUTO_MIN_MS..=AUTO_MIN_MS + 1.0).contains(&t),
+            "干净网络应降到下限 {AUTO_MIN_MS}ms 附近，实际 {t}"
+        );
+    }
+
+    #[test]
+    fn adaptive_jitter_raises_target_and_respects_ceiling() {
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        // 去回 30ms 的到达抖动：目标必须上升。
+        run(&mut e, 8_000, 30.0);
+        let t = target_req(&e);
+        assert!(t > 20.0, "抖动变大时目标应上调，实际 {t}");
+
+        // 极端抖动：不得突破上限。
+        let (mut e2, _rt2) = ReceiverEngine::new(cfg_auto(20.0));
+        run(&mut e2, 20_000, 400.0);
+        let t2 = target_req(&e2);
+        assert!(
+            t2 <= AUTO_MAX_MS + 0.01,
+            "目标不得超过上限 {AUTO_MAX_MS}ms，实际 {t2}"
+        );
+    }
+
+    #[test]
+    fn adaptive_decays_slowly_after_jitter_subsides() {
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        run(&mut e, 5_000, 25.0);
+        let peak = target_req(&e);
+        assert!(peak > 25.0, "应先被拉高，实际 {peak}");
+
+        // 网络恢复干净 1s：只允许降 AUTO_DOWN_MS_PER_S×1s 左右，
+        // 不得一次性跳回下限（否则就是收缩-欠载往复）。
+        run(&mut e, 1_000, 0.0);
+        let after = target_req(&e);
+        assert!(after <= peak - 1.0, "干净期间应开始下降，{peak} -> {after}");
+        assert!(
+            after >= peak - AUTO_DOWN_MS_PER_S * 1.5,
+            "下降速率应受限（≤{AUTO_DOWN_MS_PER_S}ms/s），{peak} -> {after}"
+        );
+    }
+
+    #[test]
+    fn adaptive_disabled_keeps_fixed_target() {
+        let (mut e, _rt) = ReceiverEngine::new(cfg(40.0));
+        // 关闭自适应时控制器不得写入请求位，行为与从前一致。
+        run(&mut e, 5_000, 50.0);
+        assert_eq!(target_req(&e), 0.0, "固定档位不应发生自适应调整");
     }
 
     // ---------- 发送端 ----------

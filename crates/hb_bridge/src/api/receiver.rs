@@ -122,11 +122,20 @@ impl ReceiverSession {
         if !jitter_ms.is_finite() {
             return Err(anyhow!("jitter target must be finite"));
         }
-        let jitter_ms = jitter_override(jitter_ms).clamp(JITTER_MIN_MS, JITTER_MAX_MS);
+        // 负值 = 自适应（起点用默认）；非负 = 固定档位。
+        // 用符号而不是新增参数，让 FRB / C ABI / 三端调用点都不用改签名。
+        let auto = jitter_ms < 0.0;
+        let jitter_ms = if auto {
+            jitter_override(session::AUTO_START_MS_HINT)
+        } else {
+            jitter_override(jitter_ms)
+        }
+        .clamp(JITTER_MIN_MS, JITTER_MAX_MS);
         let output_device = output_device.filter(|d| !d.trim().is_empty());
-        let core = Arc::new(session::ReceiverCore::start(
-            session::ReceiverOptions::production(name, jitter_ms, group, password, output_device),
-        )?);
+        let opts =
+            session::ReceiverOptions::production(name, jitter_ms, group, password, output_device)
+                .with_auto_target(auto);
+        let core = Arc::new(session::ReceiverCore::start(opts)?);
         // Android keep-alive service probes this registry (foreground
         // service + WifiLock while the receiver runs in the background).
         #[cfg(target_os = "android")]
@@ -307,6 +316,7 @@ mod tests {
             level_dbfs: -20.0,
             buffered_ms: 40.0,
             jitter_ms: 2.0,
+            target_ms: 0.0,
             rtt_ms: 5.0,
             loss_pct: 0.0,
             underruns: 0,

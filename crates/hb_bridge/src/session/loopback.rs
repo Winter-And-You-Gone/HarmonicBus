@@ -94,6 +94,7 @@ fn receiver_and_sender_sessions_interoperate_over_udp_loopback() {
     let rx = ReceiverCore::start(ReceiverOptions {
         name: RX_NAME.into(),
         jitter_target_ms: JITTER_MS,
+        auto_target: false,
         group: String::new(),
         password: String::new(),
         ctrl_bind: loopback(0), // ephemeral: never collides with a running host
@@ -250,6 +251,7 @@ fn capture_device_switch_is_rejected_without_device_capture() {
     let rx = ReceiverCore::start(ReceiverOptions {
         name: "rx-switch".into(),
         jitter_target_ms: JITTER_MS,
+        auto_target: false,
         group: String::new(),
         password: String::new(),
         ctrl_bind: loopback(0),

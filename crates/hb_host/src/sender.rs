@@ -102,6 +102,7 @@ pub fn run(
         let cfg = EngineConfig {
             device_name: name.clone(),
             jitter_target_ms: WIFI_TARGET_MS,
+            auto_target: false,
             max_sources: 1,
         };
         std::thread::Builder::new()

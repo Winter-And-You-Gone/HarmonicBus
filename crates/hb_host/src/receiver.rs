@@ -73,6 +73,7 @@ pub fn run(
     let (mut engine, mut rt) = ReceiverEngine::new(EngineConfig {
         device_name: name.clone(),
         jitter_target_ms,
+        auto_target: true,
         max_sources: MAX_SOURCES,
     });
     let filter = Arc::new(StreamFilter::new());

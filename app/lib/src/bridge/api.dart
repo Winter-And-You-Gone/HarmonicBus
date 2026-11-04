@@ -14,6 +14,12 @@ const double maxGainDb = 12.0;
 /// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms / stable 85ms
 /// 目标水位）。stable 供 Wi-Fi 链路有周期性停顿（扫描/省电）时使用。
 enum JitterTier {
+  /// 连续自适应：由引擎按实测网络抖动在 12–60ms 内自动选目标水位。
+  ///
+  /// 负值是与 Rust 约定的“自适应”哨兵：`hb_receiver_start` / FRB `start`
+  /// 看到负数就开自适应，起烋 20ms。用符号而不新增参数，
+  /// 是为了三端调用点与 C ABI 都不用改签名。
+  auto(-1),
   wired(15),
   wifi(40),
   stable(85);
@@ -21,6 +27,9 @@ enum JitterTier {
   const JitterTier(this.targetMs);
 
   final double targetMs;
+
+  /// 是否为自适应档。
+  bool get isAuto => this == JitterTier.auto;
 }
 
 /// 链路质量分档，对齐 `hb_bridge::api::quality::LinkQuality`（好/中/差）。
@@ -37,6 +46,7 @@ class SourceSnapshot {
     required this.levelDbfs,
     required this.bufferedMs,
     required this.jitterMs,
+    this.targetMs = 0,
     required this.rttMs,
     required this.lossPct,
     required this.underruns,
@@ -63,8 +73,11 @@ class SourceSnapshot {
   /// SourceStats.buffered_ms（抖动缓冲当前水位）
   final double bufferedMs;
 
-  /// SourceStats.jitter_ms（水位对均值的 MAD-EWMA，第 1 期语义见 docs/ffi.md）
+  /// SourceStats.jitter_ms（网络侧到达间抖动，RFC 3550 式）
   final double jitterMs;
+
+  /// 当前生效的目标水位（ms）。自适应时它会随网络变化。
+  final double targetMs;
 
   /// SourceStats.rtt_ms
   final double rttMs;

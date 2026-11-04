@@ -21,6 +21,8 @@ export interface SourceStats {
   levelDbfs: number;
   bufferedMs: number;
   jitterMs: number;
+  /** 当前生效的目标水位（ms）。自适应时它会变。 */
+  targetMs: number;
   rttMs: number;
   lossPct: number;
   underruns: number;
@@ -104,7 +106,10 @@ export class ReceiverSession {
     this.handle = handle;
   }
 
-  /** `jitterMs` ≤ 0 selects the Wi-Fi 40 ms tier. Empty group = default. */
+  /**
+   * `jitterMs` < 0 = 连续自适应（起烋 20ms，由引擎按实测抖动在 12–60ms 内调）；
+   * 0 = Wi-Fi 40ms 固定；正数 = 该固定水位。Empty group = default.
+   */
   static start(name: string, jitterMs: number, group: string, password: string): ReceiverSession {
     const handle = libhb.hbReceiverStart(name, jitterMs, group, password);
     if (handle === 0n) {

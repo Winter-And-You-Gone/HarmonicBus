@@ -27,7 +27,8 @@ class SettingsController extends ChangeNotifier {
   final SettingsStore _store;
 
   String _deviceName = defaultDeviceName;
-  JitterTier _jitterTier = JitterTier.wifi;
+  // 默认自适应：用户不必懂网络，引擎按实测抖动在 12–60ms 选水位。
+  JitterTier _jitterTier = JitterTier.auto;
   AppLocale _locale = AppLocale.zh;
   AppRole? _lastRole;
   String _groupName = '';

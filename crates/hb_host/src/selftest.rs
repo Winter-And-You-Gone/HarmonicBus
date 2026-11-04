@@ -131,6 +131,7 @@ pub fn run_gate(quick: bool) -> Result<(), String> {
     let (mut engine, mut rt) = ReceiverEngine::new(EngineConfig {
         device_name: "selftest".into(),
         jitter_target_ms: target_ms,
+        auto_target: false,
         max_sources: MAX_SOURCES,
     });
 
@@ -202,6 +203,7 @@ pub fn run_gate(quick: bool) -> Result<(), String> {
                     EngineConfig {
                         device_name: "selftest-tx".into(),
                         jitter_target_ms: target_ms,
+                        auto_target: false,
                         max_sources: 1,
                     },
                     STREAM_ID,
@@ -601,6 +603,7 @@ pub fn run_soak(sources: usize, minutes: u64) -> Result<(), String> {
     let (engine, rt) = ReceiverEngine::new(EngineConfig {
         device_name: "soak".into(),
         jitter_target_ms: SOAK_TARGET_MS,
+        auto_target: false,
         max_sources: MAX_SOURCES,
     });
 
@@ -974,6 +977,7 @@ fn soak_sender(
         EngineConfig {
             device_name: format!("soak-{idx}"),
             jitter_target_ms: SOAK_TARGET_MS,
+            auto_target: false,
             max_sources: 1,
         },
         stream_id,
@@ -1252,6 +1256,7 @@ pub fn run_live() -> Result<(), String> {
     let (mut engine, mut rt) = ReceiverEngine::new(EngineConfig {
         device_name: "selftest-live".into(),
         jitter_target_ms: WIRED_TARGET_MS,
+        auto_target: false,
         max_sources: MAX_SOURCES,
     });
     let output = hb_audio_win::open_default_output(move |out| rt.mix_into(out))
@@ -1314,6 +1319,7 @@ pub fn run_live() -> Result<(), String> {
                     EngineConfig {
                         device_name: "selftest-live-tx".into(),
                         jitter_target_ms: WIRED_TARGET_MS,
+                        auto_target: false,
                         max_sources: 1,
                     },
                     LIVE_STREAM_ID,
@@ -1564,6 +1570,7 @@ mod tests {
                 level_dbfs: 0.0,
                 buffered_ms: 0.0,
                 jitter_ms: 0.0,
+                target_ms: 0.0,
                 rtt_ms: 0.0,
                 loss_pct: 0.0,
                 underruns: u,

@@ -1548,8 +1548,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SourceSnapshot dco_decode_source_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return SourceSnapshot(
       streamId: dco_decode_u_32(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -1558,12 +1558,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       levelDbfs: dco_decode_f_32(arr[4]),
       bufferedMs: dco_decode_f_32(arr[5]),
       jitterMs: dco_decode_f_32(arr[6]),
-      rttMs: dco_decode_f_32(arr[7]),
-      lossPct: dco_decode_f_32(arr[8]),
-      underruns: dco_decode_CastedPrimitive_u_64(arr[9]),
-      overruns: dco_decode_CastedPrimitive_u_64(arr[10]),
-      driftPpm: dco_decode_f_32(arr[11]),
-      host: dco_decode_String(arr[12]),
+      targetMs: dco_decode_f_32(arr[7]),
+      rttMs: dco_decode_f_32(arr[8]),
+      lossPct: dco_decode_f_32(arr[9]),
+      underruns: dco_decode_CastedPrimitive_u_64(arr[10]),
+      overruns: dco_decode_CastedPrimitive_u_64(arr[11]),
+      driftPpm: dco_decode_f_32(arr[12]),
+      host: dco_decode_String(arr[13]),
     );
   }
 
@@ -2021,6 +2022,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_levelDbfs = sse_decode_f_32(deserializer);
     var var_bufferedMs = sse_decode_f_32(deserializer);
     var var_jitterMs = sse_decode_f_32(deserializer);
+    var var_targetMs = sse_decode_f_32(deserializer);
     var var_rttMs = sse_decode_f_32(deserializer);
     var var_lossPct = sse_decode_f_32(deserializer);
     var var_underruns = sse_decode_CastedPrimitive_u_64(deserializer);
@@ -2035,6 +2037,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       levelDbfs: var_levelDbfs,
       bufferedMs: var_bufferedMs,
       jitterMs: var_jitterMs,
+      targetMs: var_targetMs,
       rttMs: var_rttMs,
       lossPct: var_lossPct,
       underruns: var_underruns,
@@ -2511,6 +2514,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_32(self.levelDbfs, serializer);
     sse_encode_f_32(self.bufferedMs, serializer);
     sse_encode_f_32(self.jitterMs, serializer);
+    sse_encode_f_32(self.targetMs, serializer);
     sse_encode_f_32(self.rttMs, serializer);
     sse_encode_f_32(self.lossPct, serializer);
     sse_encode_CastedPrimitive_u_64(self.underruns, serializer);

@@ -349,7 +349,23 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     final s = settings.strings;
     final running = widget.snapshot.running;
     final quality = _worstLinkQuality(bridge, widget.snapshot.sources);
-    final targetMs = widget.snapshot.jitterTargetMs;
+    // 自适应时展示引擎当前选中的值（取各源实测均值，
+    // 没有源时退回起烋）；固定档仍用设定值。
+    final autoTier = settings.jitterTier == JitterTier.auto;
+    final liveTargets = widget.snapshot.sources
+        .map((x) => x.targetMs)
+        .where((x) => x > 0);
+    // 自适应档且已有源：用引擎实时值；
+    // 自适应档尚未开始 / 尚无源：用起烋值 20（与 Rust AUTO_START_MS 一致）；
+    // 固定档：用设定值。
+    final double targetMs;
+    if (autoTier) {
+      targetMs = liveTargets.isNotEmpty
+          ? liveTargets.reduce((a, b) => a + b) / liveTargets.length
+          : (running ? widget.snapshot.jitterTargetMs : 20.0);
+    } else {
+      targetMs = widget.snapshot.jitterTargetMs;
+    }
     final groupLabel = settings.effectiveGroupName.isEmpty
         ? s.defaultGroup
         : settings.effectiveGroupName;
@@ -462,6 +478,17 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
                   segments: [
+                    ButtonSegment(
+                      value: JitterTier.auto,
+                      label: HbSegmentChip(
+                        // 自适应档把它当前选中的毫秒直接标出来，
+                        // 否则用户看不出“自动”到底选了多少。
+                        label: autoTier
+                            ? '${s.autoTier} · ${targetMs.toStringAsFixed(0)}'
+                            : s.autoTier,
+                        selected: settings.jitterTier == JitterTier.auto,
+                      ),
+                    ),
                     ButtonSegment(
                       value: JitterTier.wired,
                       label: HbSegmentChip(

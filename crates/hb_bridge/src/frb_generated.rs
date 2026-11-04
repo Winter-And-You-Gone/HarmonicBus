@@ -1469,6 +1469,7 @@ impl SseDecode for crate::api::types::SourceSnapshot {
         let mut var_levelDbfs = <f32>::sse_decode(deserializer);
         let mut var_bufferedMs = <f32>::sse_decode(deserializer);
         let mut var_jitterMs = <f32>::sse_decode(deserializer);
+        let mut var_targetMs = <f32>::sse_decode(deserializer);
         let mut var_rttMs = <f32>::sse_decode(deserializer);
         let mut var_lossPct = <f32>::sse_decode(deserializer);
         let mut var_underruns = <u64>::sse_decode(deserializer);
@@ -1483,6 +1484,7 @@ impl SseDecode for crate::api::types::SourceSnapshot {
             level_dbfs: var_levelDbfs,
             buffered_ms: var_bufferedMs,
             jitter_ms: var_jitterMs,
+            target_ms: var_targetMs,
             rtt_ms: var_rttMs,
             loss_pct: var_lossPct,
             underruns: var_underruns,
@@ -1903,6 +1905,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SourceSnapshot {
             self.level_dbfs.into_into_dart().into_dart(),
             self.buffered_ms.into_into_dart().into_dart(),
             self.jitter_ms.into_into_dart().into_dart(),
+            self.target_ms.into_into_dart().into_dart(),
             self.rtt_ms.into_into_dart().into_dart(),
             self.loss_pct.into_into_dart().into_dart(),
             self.underruns.into_into_dart().into_dart(),
@@ -2256,6 +2259,7 @@ impl SseEncode for crate::api::types::SourceSnapshot {
         <f32>::sse_encode(self.level_dbfs, serializer);
         <f32>::sse_encode(self.buffered_ms, serializer);
         <f32>::sse_encode(self.jitter_ms, serializer);
+        <f32>::sse_encode(self.target_ms, serializer);
         <f32>::sse_encode(self.rtt_ms, serializer);
         <f32>::sse_encode(self.loss_pct, serializer);
         <u64>::sse_encode(self.underruns, serializer);

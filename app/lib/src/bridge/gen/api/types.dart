@@ -110,6 +110,9 @@ class SourceSnapshot {
   final double levelDbfs;
   final double bufferedMs;
   final double jitterMs;
+
+  /// 当前生效的目标水位（ms）。自适应时它会变，界面直接显示。
+  final double targetMs;
   final double rttMs;
   final double lossPct;
   final int underruns;
@@ -128,6 +131,7 @@ class SourceSnapshot {
     required this.levelDbfs,
     required this.bufferedMs,
     required this.jitterMs,
+    required this.targetMs,
     required this.rttMs,
     required this.lossPct,
     required this.underruns,
@@ -145,6 +149,7 @@ class SourceSnapshot {
       levelDbfs.hashCode ^
       bufferedMs.hashCode ^
       jitterMs.hashCode ^
+      targetMs.hashCode ^
       rttMs.hashCode ^
       lossPct.hashCode ^
       underruns.hashCode ^
@@ -164,6 +169,7 @@ class SourceSnapshot {
           levelDbfs == other.levelDbfs &&
           bufferedMs == other.bufferedMs &&
           jitterMs == other.jitterMs &&
+          targetMs == other.targetMs &&
           rttMs == other.rttMs &&
           lossPct == other.lossPct &&
           underruns == other.underruns &&

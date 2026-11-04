@@ -433,6 +433,10 @@ class MockBridge implements HarmonicBusBridge {
       levelDbfs: level,
       bufferedMs: buffered,
       jitterMs: 2.0 + 1.5 * _noise(_tick * 19 + streamId),
+      // 模拟自适应的实时目标（与 Rust 算法同口径：3×抖动+8，钳在 12–60）。
+      targetMs: (3.0 * (2.0 + 1.5 * _noise(_tick * 19 + streamId)) + 8.0)
+          .clamp(12.0, 60.0)
+          .toDouble(),
       rttMs: rtt,
       lossPct: loss,
       underruns: state.underruns,

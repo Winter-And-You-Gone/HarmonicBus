@@ -55,7 +55,9 @@ pub unsafe extern "C" fn hb_free_string(s: *mut c_char) {
 // Receiver
 // ---------------------------------------------------------------------------
 
-/// Start a receiver. `jitter_ms` <= 0 selects the Wi-Fi 40 ms target.
+/// Start a receiver.  `jitter_ms` < 0 selects the **adaptive** target (starts
+/// at 20 ms, then follows measured network jitter); 0 selects the Wi-Fi 40 ms
+/// fixed target; positive picks that fixed watermark.
 /// `group` / `password` may be empty (default group / no password).
 /// Returns a session handle, or null on failure (see [`hb_last_error`]).
 #[unsafe(no_mangle)]
@@ -69,15 +71,21 @@ pub unsafe extern "C" fn hb_receiver_start(
     let name = unsafe { str_arg(name) }.to_owned();
     let group = unsafe { str_arg(group) }.to_owned();
     let password = unsafe { str_arg(password) }.to_owned();
-    let jitter = if jitter_ms > 0.0 {
+    let auto = jitter_ms < 0.0;
+    let jitter = if auto {
+        session::AUTO_START_MS_HINT
+    } else if jitter_ms > 0.0 {
         jitter_ms
     } else {
         hb_core::types::WIFI_TARGET_MS
     };
-    match session::ReceiverCore::start(session::ReceiverOptions::production(
-        // HarmonyOS 的 OHAudio 后端不接受设备选择（系统输出即唯一目标）。
-        name, jitter, group, password, None,
-    )) {
+    match session::ReceiverCore::start(
+        session::ReceiverOptions::production(
+            // HarmonyOS 的 OHAudio 后端不接受设备选择（系统输出即唯一目标）。
+            name, jitter, group, password, None,
+        )
+        .with_auto_target(auto),
+    ) {
         Ok(core) => {
             let core = Arc::new(core);
             session::receiver::register_current(&core);
@@ -243,7 +251,7 @@ unsafe fn core_ref<'a>(handle: *mut c_char) -> Option<&'a session::ReceiverCore>
 
 fn source_json(s: &hb_core::types::SourceStats) -> String {
     format!(
-        "{{\"streamId\":{},\"name\":{},\"gainDb\":{:.3},\"muted\":{},\"levelDbfs\":{:.3},\"bufferedMs\":{:.3},\"jitterMs\":{:.3},\"rttMs\":{:.3},\"lossPct\":{:.4},\"underruns\":{},\"overruns\":{},\"driftPpm\":{:.2}}}",
+        "{{\"streamId\":{},\"name\":{},\"gainDb\":{:.3},\"muted\":{},\"levelDbfs\":{:.3},\"bufferedMs\":{:.3},\"jitterMs\":{:.3},\"targetMs\":{:.3},\"rttMs\":{:.3},\"lossPct\":{:.4},\"underruns\":{},\"overruns\":{},\"driftPpm\":{:.2}}}",
         s.stream_id,
         serde_json::to_string(&s.name).unwrap_or_else(|_| "\"\"".to_owned()),
         s.gain_db,
@@ -251,6 +259,7 @@ fn source_json(s: &hb_core::types::SourceStats) -> String {
         s.level_dbfs,
         s.buffered_ms,
         s.jitter_ms,
+        s.target_ms,
         s.rtt_ms,
         s.loss_pct,
         s.underruns,

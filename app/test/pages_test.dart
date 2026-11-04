@@ -272,11 +272,12 @@ void main() {
     expect(find.byKey(receiverJitterSelectorKey), findsOneWidget);
     expect(find.byKey(receiverGroupNameFieldKey), findsOneWidget);
     expect(find.byKey(receiverGroupPasswordFieldKey), findsOneWidget);
-    expect(find.text('目标水位 40 ms'), findsOneWidget);
+    // 默认自适应档：起烋目标 20ms（与 Rust AUTO_START_MS 一致）。
+    expect(find.text('目标水位 20 ms'), findsOneWidget);
     expect(find.text('群组: 默认群组'), findsOneWidget);
   });
 
-  testWidgets('运行页：接收端可切三档抖动并持久化', (tester) async {
+  testWidgets('运行页：接收端可切抖动档位并持久化', (tester) async {
     final bridge = MockBridge();
     addTearDown(bridge.dispose);
     final settings = SettingsController(bridge: bridge);
@@ -285,7 +286,7 @@ void main() {
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
-    expect(settings.jitterTier, JitterTier.wifi);
+    expect(settings.jitterTier, JitterTier.auto);
 
     await tester.tap(find.text('有线 · 15'));
     await tester.pump();
@@ -331,7 +332,7 @@ void main() {
     );
     expect(passwordField.enabled, isFalse);
     // 运行中提示下次启动生效 + 当前会话水位。
-    expect(find.text('下次启动生效；当前会话 40 ms'), findsOneWidget);
+    expect(find.textContaining('下次启动生效；当前会话 '), findsOneWidget);
 
     await tester.tap(find.text('停止接收'));
     await tester.pump();

@@ -36,7 +36,10 @@ pub struct SourceStats {
     pub muted: bool,
     pub level_dbfs: f32,
     pub buffered_ms: f32,
+    /// 抖动（ms）。现在是网络侧到达间抖动（RFC 3550 式）。
     pub jitter_ms: f32,
+    /// 当前生效的目标水位（ms）。自适应时它会变。
+    pub target_ms: f32,
     pub rtt_ms: f32,
     pub loss_pct: f32,
     pub underruns: u64,
@@ -56,7 +59,13 @@ pub struct SenderStats {
 pub struct EngineConfig {
     pub device_name: String,
     /// 抖动缓冲目标水位 ms（WIRED_TARGET_MS / WIFI_TARGET_MS）。
+    ///
+    /// `auto_target` 为真时这个值只是起点，会话中由控制器自适应调整。
     pub jitter_target_ms: f32,
+    /// 是否启用连续自适应目标水位。
+    ///
+    /// 停用时行为与从前完全一致（固定档位），方便对比与回退。
+    pub auto_target: bool,
     pub max_sources: usize,
 }
 
@@ -65,6 +74,7 @@ impl Default for EngineConfig {
         Self {
             device_name: DEFAULT_NAME.to_owned(),
             jitter_target_ms: WIFI_TARGET_MS,
+            auto_target: false,
             max_sources: MAX_SOURCES,
         }
     }

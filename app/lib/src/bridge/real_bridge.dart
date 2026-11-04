@@ -728,6 +728,7 @@ class RealBridge implements HarmonicBusBridge {
         levelDbfs: s.levelDbfs,
         bufferedMs: s.bufferedMs,
         jitterMs: s.jitterMs,
+        targetMs: s.targetMs,
         rttMs: s.rttMs,
         lossPct: s.lossPct,
         underruns: s.underruns,

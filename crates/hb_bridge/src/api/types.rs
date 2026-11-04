@@ -13,6 +13,8 @@ pub struct SourceSnapshot {
     pub level_dbfs: f32,
     pub buffered_ms: f32,
     pub jitter_ms: f32,
+    /// 当前生效的目标水位（ms）。自适应时它会变，界面直接显示。
+    pub target_ms: f32,
     pub rtt_ms: f32,
     pub loss_pct: f32,
     pub underruns: u64,
@@ -33,6 +35,7 @@ impl From<&SourceStats> for SourceSnapshot {
             level_dbfs: s.level_dbfs,
             buffered_ms: s.buffered_ms,
             jitter_ms: s.jitter_ms,
+            target_ms: s.target_ms,
             rtt_ms: s.rtt_ms,
             loss_pct: s.loss_pct,
             underruns: s.underruns,
