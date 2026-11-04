@@ -820,27 +820,19 @@ class _SenderPageState extends State<SenderPage> {
                     selected: _selectedInstance == null,
                     enabled: !running,
                     onTap: _selectManual,
+                    // 输入框和「手动输入」同行（用户要求），
+                    // 且不给 label——避免标题嵌进描边缺口里。
+                    trailing: _selectedInstance == null
+                        ? HbTextField(
+                            fieldKey: manualHostFieldKey,
+                            controller: _manualCtrl,
+                            enabled: !running,
+                            keyboardType: TextInputType.url,
+                            hint: s.hostManualHint,
+                            onChanged: (_) => setState(() {}),
+                          )
+                        : null,
                   ),
-                  if (_selectedInstance == null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        Dimens.xl,
-                        0,
-                        0,
-                        Dimens.sm,
-                      ),
-                      child: SizedBox(
-                        width: 280,
-                        child: HbTextField(
-                          fieldKey: manualHostFieldKey,
-                          controller: _manualCtrl,
-                          enabled: !running,
-                          keyboardType: TextInputType.url,
-                          hint: s.hostManualHint,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -909,10 +901,17 @@ class _HostTile extends StatelessWidget {
     required this.selected,
     required this.enabled,
     required this.onTap,
+    this.trailing,
   });
 
   final String title;
   final String? subtitle;
+
+  /// 行尾附加控件（目前只有「手动输入」用）。
+  ///
+  /// 用户要求：IP 输入框要和「手动输入」这个选项**同一行**，
+  /// 不能分行。放在行尾而不是另起一行，行高也不会因为输入框而撑大。
+  final Widget? trailing;
 
   /// 长时间没应答：可能已离线。这一行灰显，但仍可点（设备也可能只是丢了几轮
   /// 广播，连接还能成功）。
@@ -952,40 +951,57 @@ class _HostTile extends StatelessWidget {
                   size: 14,
                 ),
                 const SizedBox(width: Dimens.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontSize: 13,
-                          color: !enabled
-                              ? c.disabledText
-                              : (stale ? c.textTertiary : c.foreground),
-                        ),
-                      ),
-                      if (subtitle != null)
-                        Text(
-                          subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(fontSize: 11, color: c.textTertiary),
-                        ),
-                      if (stale)
-                        Text(
-                          staleLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(fontSize: 11, color: c.textTertiary),
-                        ),
-                    ],
+                // 有 trailing 时标题不再 Expanded（否则会把输入框挤到最右）。
+                if (trailing != null) ...[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontSize: 13,
+                      color: !enabled
+                          ? c.disabledText
+                          : (stale ? c.textTertiary : c.foreground),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: Dimens.md),
+                  Expanded(child: trailing!),
+                ] else
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                fontSize: 13,
+                                color: !enabled
+                                    ? c.disabledText
+                                    : (stale ? c.textTertiary : c.foreground),
+                              ),
+                        ),
+                        if (subtitle != null)
+                          Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(fontSize: 11, color: c.textTertiary),
+                          ),
+                        if (stale)
+                          Text(
+                            staleLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(fontSize: 11, color: c.textTertiary),
+                          ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),

@@ -1292,17 +1292,55 @@ struct Index {
               },
               (host: DiscoveredReceiver) => host.instance,
             );
-            HbField({
-              label: this.S().hostManual,
-              hint: this.S().hostManualHint,
-              text: this.manualHost,
-              isEnabled: !this.txRunning,
-              onText: (value: string) => {
-                this.manualHost = value;
+            // 「手动输入」选项 + IP 输入框同行（用户要求）。
+            //
+            // 原来是一个带 label 的 HbField：label 会把文字嵌进输入框
+            // 上沿的描边缺口里，且占一整行。现在不传 label，
+            // 左侧另放一个单选样式的文案，两者并排。
+            Row({ space: Gap.sm }) {
+              Row({ space: Gap.sm }) {
+                // 单选圆点：选中时实心，未选时空心描边。
+                //
+                // 不能用 Circle + border：ArkUI 的 Circle 对半透明 fill
+                // 的描边渲染会裁成半个黑圈（实测就是一个切掉一半的黑块）。
+                // 用两个同心圆叠加代替：外圈填描边色，内圈填背景色。
+                Stack() {
+                  Circle({ width: 14, height: 14 })
+                    .fill(this.selectedAddress.length === 0
+                      ? Colors.foreground
+                      : Colors.foregroundSubtle);
+                  if (this.selectedAddress.length !== 0) {
+                    Circle({ width: 10, height: 10 })
+                      .fill(Colors.panel);
+                  }
+                }
+                .width(14)
+                .height(14);
+                Text(this.S().hostManual)
+                  .fontSize(TextSize.bodyMedium)
+                  .fontColor(Colors.foreground);
+              }
+              .onClick(() => {
+                if (this.txRunning) {
+                  return;
+                }
                 this.selectedAddress = '';
-                Prefs.set('manualHost', value);
-              },
-            });
+              });
+
+              HbField({
+                hint: this.S().hostManualHint,
+                text: this.manualHost,
+                isEnabled: !this.txRunning,
+                onText: (value: string) => {
+                  this.manualHost = value;
+                  this.selectedAddress = '';
+                  Prefs.set('manualHost', value);
+                },
+              })
+                .layoutWeight(1);
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center);
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start);

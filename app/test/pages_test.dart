@@ -152,6 +152,20 @@ void main() {
     await tester.tap(find.text('手动输入'));
     await tester.pump();
     expect(find.byKey(manualHostFieldKey), findsOneWidget);
+
+    // 用户要求：IP 输入框要和「手动输入」**同一行**，
+    // 不能另起一行。用两者的竖直中心判断——分行时会差出
+    // 一个输入框的高度（至少 32px）。
+    final labelCenter = tester.getCenter(find.text('手动输入'));
+    final fieldCenter = tester.getCenter(find.byKey(manualHostFieldKey));
+    expect(
+      (labelCenter.dy - fieldCenter.dy).abs(),
+      lessThan(6),
+      reason: '「手动输入」和 IP 输入框应在同一行',
+    );
+    // 且输入框在文字右侧（不是在下方）。
+    expect(fieldCenter.dx, greaterThan(labelCenter.dx));
+
     await tester.enterText(find.byKey(manualHostFieldKey), '192.168.1.20');
     await tester.pump();
     await tester.ensureVisible(find.text('开始发送'));
