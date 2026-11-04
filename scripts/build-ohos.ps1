@@ -9,11 +9,12 @@
       2. hvigor assembleHap → entry-default-unsigned.hap
          (NAPI shim + AVScreenCapture host in entry/src/main/cpp)
 
-    Requires the DevEco command line tools (auto-detected under F:\HarmonyOS,
-    override with -HarmonyRoot).
+    Requires DevEco Studio (auto-detected under F:\HarmonyOS, override with
+    -HarmonyRoot). Uses DevEco's bundled SDK + hvigor + node so the command
+    line build matches the IDE build exactly (API 26, HarmonyOS 7).
 
 .PARAMETER HarmonyRoot
-    Root that contains command-line-tools/ and DevEco Studio/. Default F:\HarmonyOS.
+    Root that contains DevEco Studio/. Default F:\HarmonyOS.
 
 .PARAMETER Release
     Build the Rust core with optimisations (default) instead of debug.
@@ -39,9 +40,16 @@ Set-StrictMode -Version Latest
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $HarmonyDir = Join-Path $RepoRoot 'harmonyos'
-$CliDir = Join-Path $HarmonyRoot 'command-line-tools'
-$SdkDir = Join-Path $CliDir 'sdk'
+# 2026-11-04：工具链全部改用 **DevEco Studio 自带的那套**（API 26 / 26.0.0.105）。
+#
+# 原先用的是 command-line-tools（API 21），与 DevEco Studio 26.0 自带的
+# API 26 差了 5 个版本：命令行构建和 IDE 构建会用不同 SDK，
+# hdc 也会互相杀。现在只保留一套，彻底消除冲突。
+$DevEcoDir = Join-Path $HarmonyRoot 'DevEco Studio'
+$SdkDir = Join-Path $DevEcoDir 'sdk'
 $NativeDir = Join-Path $SdkDir 'default\openharmony\native'
+$HvigorBin = Join-Path $DevEcoDir 'tools\hvigor\bin'
+$NodeDir = Join-Path $DevEcoDir 'tools\node'
 $LibDir = Join-Path $HarmonyDir 'entry\libs\arm64-v8a'
 $Target = 'aarch64-unknown-linux-ohos'
 
@@ -49,8 +57,11 @@ function Write-Step([string]$Text) {
     Write-Host "`n=== $Text ===" -ForegroundColor Cyan
 }
 
-if (-not (Test-Path $CliDir)) {
-    throw "DevEco command-line-tools not found at $CliDir (pass -HarmonyRoot)"
+if (-not (Test-Path $SdkDir)) {
+    throw "DevEco Studio SDK not found at $SdkDir (pass -HarmonyRoot)"
+}
+if (-not (Test-Path (Join-Path $HvigorBin 'hvigorw.bat'))) {
+    throw "DevEco Studio hvigorw not found at $HvigorBin (pass -HarmonyRoot)"
 }
 
 Write-Step 'Verifying UI contract (Flutter strings -> ArkTS)'
@@ -118,10 +129,10 @@ if ($ArmOnly) {
 
 Write-Step 'Building HAP (hvigor)'
 $env:DEVECO_SDK_HOME = $SdkDir
-$env:PATH = "$CliDir\bin;$CliDir\tool\node;$env:PATH"
+$env:PATH = "$HvigorBin;$NodeDir;$env:PATH"
 Push-Location $HarmonyDir
 try {
-    $hvigor = Join-Path $CliDir 'bin\hvigorw.bat'
+    $hvigor = Join-Path $HvigorBin 'hvigorw.bat'
     & $hvigor --mode module -p product=default -p module=entry@default assembleHap --no-daemon
     if ($LASTEXITCODE -ne 0) { throw "hvigor failed ($LASTEXITCODE)" }
 } finally {

@@ -1,7 +1,11 @@
 # HarmonyOS (OpenHarmony / HarmonyOS NEXT) cross-compilation.
 #
-# Toolchain: DevEco Studio's bundled OHOS SDK native toolchain
-#   F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native
+# Toolchain: **DevEco Studio 自带的 OHOS SDK**（API 26 / 26.0.0.105）
+#   F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native
+#
+# 2026-11-04：原先指向 command-line-tools 的 SDK（API 21）。设备已升到
+# HarmonyOS 7（API 26），DevEco Studio 26.0 自带 API 26——为了让"命令行构建"
+# 和"IDE 构建"用同一套 SDK，统一改到 DevEco 这份，不再维护两套。
 #
 # The `aarch64-unknown-linux-ohos-clang` wrappers in that directory are POSIX
 # shell scripts (they only run on the Linux/macOS DevEco toolchain), so on
@@ -12,23 +16,23 @@
 # Output: target/aarch64-unknown-linux-ohos/release/libhb_bridge.so
 
 [target.aarch64-unknown-linux-ohos]
-linker = "F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/llvm/bin/clang.exe"
+linker = "F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
 rustflags = [
   "-C", "link-arg=--target=aarch64-unknown-linux-ohos",
-  "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=--sysroot=F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native/sysroot",
 ]
 
 [target.armv7-unknown-linux-ohos]
-linker = "F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/llvm/bin/clang.exe"
+linker = "F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
 rustflags = [
   "-C", "link-arg=--target=arm-linux-ohos",
-  "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=--sysroot=F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native/sysroot",
 ]
 
 # x86_64（HarmonyOS 模拟器镜像 tablet_x86 用这个）
 [target.x86_64-unknown-linux-ohos]
-linker = "F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/llvm/bin/clang.exe"
+linker = "F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
 rustflags = [
   "-C", "link-arg=--target=x86_64-linux-ohos",
-  "-C", "link-arg=--sysroot=F:/HarmonyOS/command-line-tools/sdk/default/openharmony/native/sysroot",
+  "-C", "link-arg=--sysroot=F:/HarmonyOS/DevEco Studio/sdk/default/openharmony/native/sysroot",
 ]

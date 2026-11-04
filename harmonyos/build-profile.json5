@@ -4,8 +4,17 @@
     "products": [
       {
         "name": "default",
-        "compatibleSdkVersion": "5.0.0(12)",
-        "targetSdkVersion": "6.0.1(21)",
+        // 2026-11-04：设备已升 HarmonyOS 7（API 26），DevEco Studio 26.0 自带 SDK 也是 API 26。
+        //
+        // hvigor 强制规则（错误 00306042）：
+        //   * API 10–25：三个字段必须是**数字**（如 12）
+        //   * API 26+   ：必须是**字符串**（如 '26.0.0'）
+        // 不能混用，所以要用 26 就得两个都写字符串。
+        //
+        // 代价：compatibleSdkVersion=26 意味着这个包**只能装 HarmonyOS 7+**。
+        // 现在只有一台测试机且已升到 7，接受这个取舍。
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "strictMode": {

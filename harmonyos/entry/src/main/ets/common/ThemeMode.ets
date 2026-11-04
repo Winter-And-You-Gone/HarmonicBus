@@ -8,7 +8,7 @@
  * 两套常量，`Colors` 按这里的开关动态取值。本文件只负责"现在该用哪套"。
  */
 
-import { mediaquery } from '@kit.ArkUI';
+import { mediaquery, UIContext } from '@kit.ArkUI';
 import { Prefs } from './Prefs';
 import { setDarkPalette } from './generated/Theme';
 
@@ -30,6 +30,15 @@ let systemDark: boolean = false;
 /** 系统深色监听的取消函数。 */
 let unlisten: (() => void) | null = null;
 
+/**
+ * UI 上下文。
+ *
+ * 2026-11-04（API 26）：模块级的 `mediaquery.matchMediaSync` 从 API 18 起废弃，
+ * 官方要求改用 `UIContext.getMediaQuery()`——因为它靠 UI 执行上下文，
+ * 在模块层直接调会“上下文不明确”。由页面在 initThemeMode 时传入。
+ */
+let uiCtx: UIContext | null = null;
+
 /** 当前模式。 */
 export function themeMode(): AppThemeMode {
   return mode;
@@ -48,7 +57,10 @@ export function isDark(): boolean {
  */
 function probeSystem(): boolean {
   try {
-    const query = mediaquery.matchMediaSync('(dark-mode: true)');
+    if (uiCtx === null) {
+      return false;
+    }
+    const query = uiCtx.getMediaQuery().matchMediaSync('(dark-mode: true)');
     return query.matches;
   } catch (error) {
     // 取不到就当作浅色：宁可白底刺眼，也不要黑底不可读。
@@ -62,7 +74,10 @@ function watchSystem(onChange: () => void): void {
     return;
   }
   try {
-    const query = mediaquery.matchMediaSync('(dark-mode: true)');
+    if (uiCtx === null) {
+      return;
+    }
+    const query = uiCtx.getMediaQuery().matchMediaSync('(dark-mode: true)');
     query.on('change', (result: mediaquery.MediaQueryResult) => {
       systemDark = result.matches;
       if (mode === AppThemeMode.System) {
@@ -81,7 +96,8 @@ function watchSystem(onChange: () => void): void {
  * 必须在首帧渲染前调用（Index.ets 的 aboutToAppear），否则第一帧会用
  * 浅色调色板闪一下。
  */
-export function initThemeMode(onChange: () => void): void {
+export function initThemeMode(ctx: UIContext, onChange: () => void): void {
+  uiCtx = ctx;
   const saved: string = Prefs.get(KEY, AppThemeMode.System as string);
   mode = saved === AppThemeMode.Dark
     ? AppThemeMode.Dark

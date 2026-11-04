@@ -15,7 +15,6 @@
  * anything itself — that is what keeps it identical to the Android build.
  */
 
-import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import {
   DiscoverySession,
@@ -194,7 +193,7 @@ struct Index {
    */
   private syncSystemBar(): void {
     try {
-      const ctx = getContext(this) as common.UIAbilityContext;
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       applySystemBar(ctx, isDark());
     } catch (error) {
       // 拿不到上下文就算了：顶多系统栏保持默认。
@@ -211,7 +210,7 @@ struct Index {
   aboutToAppear(): void {
     // 主题要在首帧之前定下来，否则会先闪一下浅色。
     // 回调里改 themeRev：用户手动切换、或系统配色变化时都走这条。
-    initThemeMode(() => {
+    initThemeMode(this.getUIContext(), () => {
       this.themeRev = this.themeRev + 1;
       this.syncSystemBar();
     });
@@ -323,7 +322,7 @@ struct Index {
       this.rxCharts.clear();
       this.rxTimer = setInterval(() => this.pollReceiver(), 1000);
     } catch (error) {
-      promptAction.showToast({
+      this.getUIContext().getPromptAction().showToast({
         message: this.S().errStartFailedFmt.replace('{detail}', error.message),
       });
     }
@@ -496,13 +495,13 @@ struct Index {
   private startSender(): void {
     const peer = this.selectedAddress.length > 0 ? this.selectedAddress : this.manualHost;
     if (peer.length === 0) {
-      promptAction.showToast({ message: this.S().hostManual });
+      this.getUIContext().getPromptAction().showToast({ message: this.S().hostManual });
       return;
     }
     // 回环强制拦截（与 Android/Windows 一致）：本机正在收该 IP 的音频时，
     // 向它推流会形成正反馈哮叫。这是安全限制，不能手动绕过。
     if (this.loopbackBlocked(peer)) {
-      promptAction.showToast({ message: this.S().loopbackBlocked });
+      this.getUIContext().getPromptAction().showToast({ message: this.S().loopbackBlocked });
       return;
     }
     try {
@@ -529,7 +528,7 @@ struct Index {
       );
     } catch (error) {
       this.txError = this.S().errStartFailedFmt.replace('{detail}', error.message);
-      promptAction.showToast({ message: this.txError });
+      this.getUIContext().getPromptAction().showToast({ message: this.txError });
       DiagnosticsLog.add(`sender start failed: ${error.message}`);
     }
   }
@@ -668,8 +667,8 @@ struct Index {
     pasteboard
       .getSystemPasteboard()
       .setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text))
-      .then(() => promptAction.showToast({ message: doneMessage }))
-      .catch(() => promptAction.showToast({ message: doneMessage }));
+      .then(() => this.getUIContext().getPromptAction().showToast({ message: doneMessage }))
+      .catch(() => this.getUIContext().getPromptAction().showToast({ message: doneMessage }));
   }
 
   private roleTitle(): string {
