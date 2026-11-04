@@ -6,6 +6,29 @@
  * same badge tones, same metre behaviour. Every number here comes from the
  * generated theme (ui-contract/tokens.json), never from a literal in a page —
  * that is what keeps the two platforms from drifting apart.
+ *
+ * # 为什么这些都是 @Component 而不是 @Builder（2026-11-04 实测）
+ *
+ * DevEco CodeLinter 的 `@performance/avoid-overusing-custom-component-check`
+ * 会对本文件报 7 条「建议优先用 @Builder」。**照做会出 bug，别做。**
+ *
+ * 实测过程：把 `HbBadge` / `HbButton` / `HbSegmented` / `HbNotice` 改成全局
+ * `@Builder` 函数（参数改为位置传值），编译通过、lint 通过、静态外观也正常，
+ * 但接收端的「启动接收」点了之后：
+ *
+ * ```
+ * 诊断: receiver: running=true    ← Rust 侧会话确实起来了
+ *       ui: rxRunning=true        ← ArkTS 状态也确实是 true
+ * 界面: 徽章仍显示「已停止」，按钮仍显示「启动接收」
+ * ```
+ *
+ * 根因：全局 `@Builder` 是**普通函数调用**，`this.rxRunning` 作为实参求值后
+ * 不会建立响应式依赖；而 `@Component` 的 `@Prop` 会把父组件状态绑进来。
+ * 这些组件全都依赖页面状态（运行态、连接态、错误文案、选中项），所以必须
+ * 保持组件形态。
+ *
+ * 真正该改 @Builder 的是**纯静态、无状态依赖**的装饰性片段——本文件里没有。
+ * 该规则的 7 条警告属于误报，门禁只看 Error，不因它们失败。
  */
 
 import {
