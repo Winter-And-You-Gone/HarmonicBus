@@ -27,8 +27,12 @@ class SettingsController extends ChangeNotifier {
   final SettingsStore _store;
 
   String _deviceName = defaultDeviceName;
-  // 默认自适应：用户不必懂网络，引擎按实测抖动在 12–60ms 选水位。
-  JitterTier _jitterTier = JitterTier.auto;
+  // 默认仍为 Wi-Fi 40ms 固定档。
+  //
+  // 自适应已实现并在真机验证过“目标会实时变”，但 2026-11-04 实测发现
+  // 同一链路上 overruns 高达百万级（而 underruns 仅百级）——缓冲在**溢出**而非不足。
+  // 在那个流控问题查清之前，不把自适应做成默认，免得默认体验退化。
+  JitterTier _jitterTier = JitterTier.wifi;
   AppLocale _locale = AppLocale.zh;
   AppRole? _lastRole;
   String _groupName = '';

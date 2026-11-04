@@ -116,8 +116,9 @@ struct Index {
   @State deviceName: string = Prefs.get('deviceName', 'HarmonyOS');
   @State groupName: string = Prefs.get('groupName', '');
   @State groupPassword: string = Prefs.get('groupPassword', '');
-  // 默认 -1 = 自适应（新装用户不必懂网络，引擎自己选目标水位）。
-  @State jitterMs: number = Number(Prefs.get('jitterMs', '-1'));
+  // 默认 Wi-Fi 40ms 固定档；自适应（-1）可选但暂不做默认。
+  // 原因见 settings_controller.dart 同名注释：实测发现 overruns 百万级，先查流控。
+  @State jitterMs: number = Number(Prefs.get('jitterMs', '40'));
 
   // Receiver
   @State rxRunning: boolean = false;
