@@ -65,6 +65,29 @@ Rust 侧对应新增：
 - DevEco Studio 命令行工具：`F:\HarmonyOS\command-line-tools`（含 SDK 6.0.1 / API 21）
 - 仓库根 `.cargo/config.toml` 已指向该 SDK 的 `clang.exe` 与 sysroot
 
+### hdc 用哪一份（容易踩的坑）
+
+机器上通常有**两个 hdc**，版本可能不同：
+
+| 来源 | 用途 |
+|---|---|
+| `F:\HarmonyOS\command-line-tools\sdk\default\openharmony\toolchains\hdc.exe` | 构建工具链自带 |
+| `F:\HarmonyOS\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe` | DevEco Studio 自带 |
+
+hdc 是 client/server：第一次调用会拉起常驻 server 并占用 **127.0.0.1:8710**。
+两个版本的 server 抢同一个端口，DevEco 的「Harmony 调试连接器」发现当前 server
+不是自己那套时会**杀掉并替换**，弹窗提示「hdc版本与DevEco Studio自带的版本不一致」。
+
+**结论：装机和调试统一用 DevEco Studio 自带的那份**，避免和自己的 IDE 互杀：
+
+```powershell
+$hdc = 'F:\HarmonyOS\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe'
+& $hdc list targets
+```
+
+构建（hvigorw / node / clang）仍然用 `command-line-tools`，那部分不受影响。
+`scripts/build-ohos.ps1` 只用它编译，不调 hdc。
+
 一键构建：
 
 ```powershell
