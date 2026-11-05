@@ -241,6 +241,13 @@ static CB_LAST_FRAMES: AtomicU32 = AtomicU32::new(0);
 static CB_MAX_FRAMES: AtomicU32 = AtomicU32::new(0);
 static RES_ERR_COUNT: AtomicU64 = AtomicU64::new(0);
 static FILL_ITERS: AtomicU64 = AtomicU64::new(0);
+/// 诊断：单次回调请求的帧数**大于该槽位缓冲目标**的回调次数。
+///
+/// 出现即代表平台契约被破坏：一次回调要播的音频比抖动缓冲能存的还多，无论目标
+/// 水位怎么调都必然欠载（切碎了也补不回来）。真机案例：OHAudio 延迟模式传错枚举
+/// 值，回调 4458 帧 = 92.9ms，而目标是 20–60ms——症状正是 underruns 与 overruns
+/// 同时增长。这里只计数、不打日志（RT 路径禁止 syscall），由诊断面板读出来。
+static CB_OVER_TARGET: AtomicU64 = AtomicU64::new(0);
 
 /// 诊断：一次操作里的回调粒度与重采样错误。
 /// 返回 (callbacks, last_frames, max_frames, res_errs, fill_iters)。
@@ -256,6 +263,14 @@ pub fn diag_counters() -> (u64, u32, u32, u64, u64) {
 
 fn frames_from_ms(ms: f32) -> usize {
     (ms as f64 * SR / 1000.0) as usize
+}
+
+/// 诊断：本次进程里「单次回调请求帧数 > 槽位缓冲目标」的回调次数。
+///
+/// 非零即说明平台回调粒度已经大于抖动缓冲深度——这是必然欠载，不是抖动问题，
+/// 调目标水位没有用（见 `CB_OVER_TARGET`）。
+pub fn diag_callbacks_over_target() -> u64 {
+    CB_OVER_TARGET.load(Ordering::Relaxed)
 }
 
 /// 环上消息：已解码、已清洗（非有限值→0）、已定槽的音频负载。
@@ -635,9 +650,16 @@ impl ReceiverRt {
         // 单次回调内就会把 ready 抽空（表现为 underruns 持续增长）。
         CB_COUNT.fetch_add(1, Ordering::Relaxed);
         CB_LAST_FRAMES.store(frames as u32, Ordering::Relaxed);
-        for sh in self.shared.iter() {
+        let mut over_target = false;
+        for (s, sh) in self.slots.iter().zip(self.shared.iter()) {
             sh.cb_count.fetch_add(1, Ordering::Relaxed);
             sh.cb_frames.store(frames as u32, Ordering::Relaxed);
+            if frames > s.target_frames {
+                over_target = true;
+            }
+        }
+        if over_target {
+            CB_OVER_TARGET.fetch_add(1, Ordering::Relaxed);
         }
         self.drain_ring();
         if frames == 0 {
@@ -2882,6 +2904,32 @@ mod tests {
         let mut empty: [f32; 0] = [];
         rt.mix_into(&mut empty);
         assert!(!eng.stats().is_empty());
+    }
+
+    #[test]
+    fn oversized_callback_is_counted_as_a_platform_violation() {
+        // 回调 4458 帧（92.9ms）> 目标 40ms：一次回调要的比缓冲能存的还多，
+        // 必然欠载——这是平台契约问题，必须能被诊断出来而不是当成抖动去调参。
+        // 真机案例：OHAudio 延迟模式错值（4458 帧 vs 目标 20–60ms）。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(40.0));
+        eng.on_udp_packet_stamped(&audio_pkt(1, 0, 0, &[0.1; SAMPLES_PER_PKT]), 0);
+        let before = diag_callbacks_over_target();
+        let mut big = vec![0.0f32; 4_458 * 2];
+        rt.mix_into(&mut big);
+        assert!(
+            diag_callbacks_over_target() > before,
+            "超大回调必须被计为平台契约违规"
+        );
+
+        // 正常 5ms 回调（240 帧 < 40ms 目标）不应计数。
+        let before = diag_callbacks_over_target();
+        let mut normal = vec![0.0f32; 240 * 2];
+        rt.mix_into(&mut normal);
+        assert_eq!(
+            diag_callbacks_over_target(),
+            before,
+            "正常回调粒度不应计入违规"
+        );
     }
 
     #[test]

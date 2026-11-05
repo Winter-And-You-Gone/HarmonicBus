@@ -662,9 +662,10 @@ impl ReceiverCore {
         let worst_gap = self.shared.worst_arrival_gap_us.load(Ordering::Relaxed);
         let burst = self.shared.burst_pkts.load(Ordering::Relaxed);
         let ingress_us = self.shared.ingress_max_us.load(Ordering::Relaxed);
+        let cb_over = hb_core::engine::diag_callbacks_over_target();
         let (cb_n, cb_last, cb_max, res_err, fill_iters) = hb_core::engine::diag_counters();
         let mut out = format!(
-            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n",
+            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms cb_over_target={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
             self.jitter_target_ms,
@@ -673,12 +674,19 @@ impl ReceiverCore {
             worst_gap as f32 / 1000.0,
             burst,
             ingress_us as f32 / 1000.0,
+            cb_over,
             cb_n,
             cb_last,
             cb_max,
             res_err,
             fill_iters,
         );
+        if cb_over > 0 {
+            out.push_str(
+                "  ⚠ 播放回调粒度 > 抖动缓冲目标：每次回调必然欠载，调目标水位无效——\
+                 检查平台回调帧数（见上面的 cb max）。\n",
+            );
+        }
         let sources = self.shared.sources.lock().unwrap();
         if sources.is_empty() {
             out.push_str("  sources: none\n");
