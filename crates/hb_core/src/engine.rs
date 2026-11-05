@@ -36,10 +36,13 @@
 //! 音频包追加插入一个**额外**探测包（frames=1、载荷 [1.0, 1.0]、占用一个 seq、不消耗
 //! 采集时间轴）——契约未规定 probe 是否额外占用 seq，此处选择插入而非替换，避免破坏音频。
 //!
-//! 抖动统计（jitter_ms）：ffi.md 的 `on_udp_packet(buf)` 不携带到达时间戳，
-//! 无法直接测网络抖动，故用「缓冲水位对均值的平均绝对偏差」（RT 侧 EWMA）作为
-//! 抖动估计——这正是抖动缓冲实际吸收的量。`capture_ts_ns` 按协议不用于混音对齐，
-//! 引擎当前仅透传不使用（统计显示可用性留给宿主）。
+//! 抖动统计（jitter_ms）：非 RT 侧用**累积相对延迟的峰峰值**估计网络抖动
+//! （r += 到达间隔 − capture_ts 间隔，窗口内 max−min），`capture_ts_ns` 正是
+//! 这个估计的时钟基准；RT 侧的水位 MAD 仅作展示回退。
+//!
+//! 到达时间戳由宿主在 **socket 收到包的那一刻**打，经 `on_udp_packet_stamped`
+//! 传入；若改成引擎侧取时，收包线程→引擎线程的排空延迟会被算成网络抖动。
+//! 引擎自带的 `on_udp_packet(buf)` 保留给「收即喂」的简单宿主（时间戳=调用时刻）。
 //!
 //! PI 漂移补偿（协议 §3）：误差 = 目标水位 − 实际水位，ratio = 1 + clamp(Kp·err +
 //! Ki·∫err, ±1%)，rubato `SincFixedIn`（120 帧块、2ch）按该比率逐块重采样。
@@ -217,6 +220,15 @@ fn monotonic_ns() -> u64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(std::time::Instant::now);
     start.elapsed().as_nanos() as u64
+}
+
+/// 本引擎的单调时基（ns）。
+///
+/// 供**跨线程打时间戳**用：收包线程在 socket 收到包的那一刻取一次，连数据一起
+/// 交给 [`ReceiverEngine::on_udp_packet_stamped`]。全进程共用一个起点，所以不同
+/// 线程取到的值可以直接相减。
+pub fn now_ns() -> u64 {
+    monotonic_ns()
 }
 
 // ---------------- 诊断计数器（仅为排查而存在）----------------
@@ -1028,16 +1040,23 @@ impl ReceiverEngine {
     }
 
     /// 网络线程喂入收到的 UDP 包（含头）。非法包静默丢弃（解析容错，不 panic）。
+    ///
+    /// 时间戳在这里取（=出队时刻）。能拿到 socket 接收时刻的调用方应改用
+    /// [`Self::on_udp_packet_stamped`]，否则宿主线程的排空节拍会被算进网络抖动。
     pub fn on_udp_packet(&mut self, buf: &[u8]) {
-        self.on_udp_packet_at(buf, monotonic_ns());
+        self.on_udp_packet_stamped(buf, now_ns());
     }
 
-    /// 可注入时钟版本：整条接收链路（抖动观测 + 乱序结算 + 入环）都在这里。
+    /// 带**到达时间戳**的入口：`arrival_ns` 必须是 socket 收到包那一刻取的
+    /// [`now_ns()`]。
     ///
-    /// 抽出来是为了让**端到端**仿真能用虚拟时间驱动：`observe_network_at` 只解决
-    /// 了控制器单测，而「控制器选出的目标 → RT 实际应用 → 播放回调抽取」这条
-    /// 链路过去只能上真机验证，真机上的 underrun/overrun 恰好全部发生在这里。
-    fn on_udp_packet_at(&mut self, buf: &[u8], now_ns: u64) {
+    /// 为什么必须由调用方给：接收端把 UDP 收包线程与引擎所属线程分开（宿主装配），
+    /// 中间隔着 mpsc。若在引擎侧才取时间，线程唤醒与批量排空的延迟会整段变成
+    /// “到达间隔”——抖动估计把**调度噪声**当成网络抖动。socket 侧打戳之后，
+    /// 估计器只看见链路本身。
+    ///
+    /// 同一时间戳也用于端到端仿真（虚拟时钟），两条路径共用同一份实现。
+    pub fn on_udp_packet_stamped(&mut self, buf: &[u8], arrival_ns: u64) {
         let Ok((h, payload)) = PacketHeader::decode_packet(buf) else {
             return;
         };
@@ -1057,7 +1076,7 @@ impl ReceiverEngine {
             return;
         };
         msg.slot = slot as u8;
-        self.observe_network_at(slot, &h, now_ns);
+        self.observe_network_at(slot, &h, arrival_ns);
         self.admit(slot, msg);
     }
 
@@ -1857,6 +1876,41 @@ mod tests {
     }
 
     // ---------- 发送端 ----------
+
+    #[test]
+    fn stamped_packets_keep_socket_time_not_dequeue_time() {
+        // 宿主先把包排进 mpsc，再在一轮里成批交给引擎（见 bridge/host 的 owner 线程）。
+        // 若引擎用自己取的时间，这批包的“到达间隔”会被压成微秒级，30ms 的真延迟
+        // 尖峰就整段消失。这里就在紧凑循环里喂（等价一次批量排空），走公开入口，
+        // 必须仍能看见 30ms。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let mut seq = 0u32;
+        let mut at = 1_000_000u64;
+        for _ in 0..2_100 {
+            // 预热 5.25s，过后才开始出样本。
+            let p = audio_pkt(1, seq, at, &[0.1; SAMPLES_PER_PKT]);
+            e.on_udp_packet_stamped(&p, at);
+            seq += 1;
+            at += STEP_NS;
+        }
+        for _ in 0..64 {
+            let p = audio_pkt(1, seq, at, &[0.1; SAMPLES_PER_PKT]);
+            e.on_udp_packet_stamped(&p, at + 30_000_000);
+            seq += 1;
+            at += STEP_NS;
+        }
+        for _ in 0..128 {
+            let p = audio_pkt(1, seq, at, &[0.1; SAMPLES_PER_PKT]);
+            e.on_udp_packet_stamped(&p, at);
+            seq += 1;
+            at += STEP_NS;
+        }
+        let j = jitter_net(&e);
+        assert!(
+            (25.0..=40.0).contains(&j),
+            "30ms 到达尖峰应被计入（按传入时间戳而非引擎取时），实际 {j}ms"
+        );
+    }
 
     #[test]
     fn sender_splits_120_frame_packets() {
@@ -3013,7 +3067,7 @@ mod tests {
         while t <= end_ns {
             while next < order.len() && script.pkts[order[next]].arrival_ns <= t {
                 let i = order[next];
-                eng.on_udp_packet_at(&pkts[i], script.pkts[i].arrival_ns);
+                eng.on_udp_packet_stamped(&pkts[i], script.pkts[i].arrival_ns);
                 next += 1;
             }
             if t >= next_poll_ns {
@@ -3227,7 +3281,7 @@ mod tests {
                 base + k * PKT_NS,
                 &[0.1; SAMPLES_PER_PKT],
             );
-            eng.on_udp_packet_at(&p, base + (k + 1) * PKT_NS);
+            eng.on_udp_packet_stamped(&p, base + (k + 1) * PKT_NS);
         }
         out.fill(0.0);
         rt.mix_into(&mut out);
@@ -3263,7 +3317,7 @@ mod tests {
         // 若 ready 里堆着数据、fifo 是空的，按理论量记账会把“溢出”虚报成上千帧。
         let (mut eng, mut rt) = ReceiverEngine::new(cfg(12.0));
         let pkt = audio_pkt(1, 0, 0, &[0.1; SAMPLES_PER_PKT]);
-        eng.on_udp_packet_at(&pkt, 0);
+        eng.on_udp_packet_stamped(&pkt, 0);
         let mut out = vec![0.0f32; SEG_FRAMES * 2];
         rt.mix_into(&mut out); // 同步 epoch，让槽位进入 RT
 
@@ -3286,7 +3340,7 @@ mod tests {
         }
 
         let pkt2 = audio_pkt(1, 1, PKT_NS, &[0.1; SAMPLES_PER_PKT]);
-        eng.on_udp_packet_at(&pkt2, 2 * PKT_NS);
+        eng.on_udp_packet_stamped(&pkt2, 2 * PKT_NS);
         rt.drain_ring();
         assert_eq!(
             rt.slots[0].overruns, 100,

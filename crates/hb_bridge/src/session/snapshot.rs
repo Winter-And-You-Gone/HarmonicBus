@@ -28,6 +28,12 @@ pub(crate) struct RxShared {
     /// 突发投递包数：到达间隔 < 1ms 的包（正常 400pps 节拍为 2.5ms，
     /// 因此这种包只可能来自“攒包后一次性投递”，即 AP/驱动缓冲）。
     pub burst_pkts: AtomicU64,
+    /// 收包线程 → 引擎线程的**出队延迟**会话最大值（µs）。
+    ///
+    /// socket 侧打戳、引擎侧排空，两者之差就是纯宿主开销（mpsc + 线程唤醒 +
+    /// 批量处理）。这个值若接近毫秒级，说明抖动估计里混进了调度噪声；
+    /// 正常情况下应当是几十微秒。
+    pub ingress_max_us: AtomicU32,
 }
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz

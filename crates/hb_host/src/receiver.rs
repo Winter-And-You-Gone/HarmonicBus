@@ -84,8 +84,9 @@ pub fn run(
     let output = hb_audio_win::open_default_output(move |out| rt.mix_into(out))
         .map_err(|e| format!("open default output: {e}"))?;
 
-    // UDP thread: forward raw datagrams to the engine owner (main thread).
-    let (pkt_tx, pkt_rx) = mpsc::channel::<Vec<u8>>();
+    // UDP thread: forward raw datagrams to the engine owner (main thread),
+    // 连同 socket 侧到达时间戳（引擎侧取时间会把线程排空延迟算进网络抖动）。
+    let (pkt_tx, pkt_rx) = mpsc::channel::<(Vec<u8>, u64)>();
     let udp_thread = {
         let audio = Arc::clone(&audio);
         let filter = Arc::clone(&filter);
@@ -96,7 +97,11 @@ pub fn run(
                 loop {
                     match audio.recv_filtered(&mut buf, &filter) {
                         Ok(Some(p)) => {
-                            if pkt_tx.send(buf[..p.packet_bytes].to_vec()).is_err() {
+                            let arrival_ns = hb_core::engine::now_ns();
+                            if pkt_tx
+                                .send((buf[..p.packet_bytes].to_vec(), arrival_ns))
+                                .is_err()
+                            {
                                 break; // main loop gone
                             }
                         }
@@ -134,9 +139,9 @@ pub fn run(
     while !stop.load(Ordering::SeqCst) {
         match pkt_rx.recv_timeout(TICK) {
             Ok(first) => {
-                engine.on_udp_packet(&first);
+                engine.on_udp_packet_stamped(&first.0, first.1);
                 while let Ok(p) = pkt_rx.try_recv() {
-                    engine.on_udp_packet(&p);
+                    engine.on_udp_packet_stamped(&p.0, p.1);
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}

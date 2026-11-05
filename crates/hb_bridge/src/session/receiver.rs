@@ -273,8 +273,10 @@ impl ReceiverCore {
             }
         };
 
-        // UDP thread: forward raw datagrams to the engine owner (host wiring).
-        let (pkt_tx, pkt_rx) = mpsc::channel::<Vec<u8>>();
+        // UDP thread: forward raw datagrams to the engine owner (host wiring),
+        // 连同 socket 侧的到达时间戳一起——引擎侧自己取时间会把线程排空延迟
+        // 算进网络抖动。
+        let (pkt_tx, pkt_rx) = mpsc::channel::<(Vec<u8>, u64)>();
         let udp_thread = {
             let audio = Arc::clone(&audio);
             let filter = Arc::clone(&filter);
@@ -296,6 +298,10 @@ impl ReceiverCore {
                         match audio.recv_filtered(&mut buf, &filter) {
                             Ok(Some(p)) => {
                                 let now = Instant::now();
+                                // 到达时间戳必须在这里取（socket 刚返回），不能留给
+                                // 引擎侧：中间隔着 mpsc 与线程唤醒，那段延迟会被算成
+                                // 网络到达间隔，污染抖动估计。见 hb_core 的同名注释。
+                                let arrival_ns = hb_core::engine::now_ns();
                                 if let Some(l) = last_arrival {
                                     let gap_us = now.duration_since(l).as_micros() as u64;
                                     // 正常节拍 2.5ms/包；<1ms 只可能是攒包后突发投递。
@@ -330,7 +336,10 @@ impl ReceiverCore {
                                     }
                                 }
                                 last_arrival = Some(now);
-                                if pkt_tx.send(buf[..p.packet_bytes].to_vec()).is_err() {
+                                if pkt_tx
+                                    .send((buf[..p.packet_bytes].to_vec(), arrival_ns))
+                                    .is_err()
+                                {
                                     break; // owner gone
                                 }
                             }
@@ -363,10 +372,20 @@ impl ReceiverCore {
                         }
                         match pkt_rx.recv_timeout(TICK) {
                             Ok(first) => {
-                                engine.on_udp_packet(&first);
+                                // 出队延迟 = 排空节拍 + 线程调度，纯宿主开销；记最大值
+                                // 供诊断（若它接近毫秒级，抖动估计就被宿主污染了）。
+                                let mut ingress_us =
+                                    hb_core::engine::now_ns().saturating_sub(first.1) / 1_000;
+                                engine.on_udp_packet_stamped(&first.0, first.1);
                                 while let Ok(p) = pkt_rx.try_recv() {
-                                    engine.on_udp_packet(&p);
+                                    ingress_us = ingress_us
+                                        .max(hb_core::engine::now_ns().saturating_sub(p.1) / 1_000);
+                                    engine.on_udp_packet_stamped(&p.0, p.1);
                                 }
+                                shared.ingress_max_us.fetch_max(
+                                    ingress_us.min(u32::MAX as u64) as u32,
+                                    Ordering::Relaxed,
+                                );
                             }
                             Err(mpsc::RecvTimeoutError::Timeout) => {}
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -642,9 +661,10 @@ impl ReceiverCore {
         let avg_gap = self.shared.avg_arrival_gap_us.load(Ordering::Relaxed);
         let worst_gap = self.shared.worst_arrival_gap_us.load(Ordering::Relaxed);
         let burst = self.shared.burst_pkts.load(Ordering::Relaxed);
+        let ingress_us = self.shared.ingress_max_us.load(Ordering::Relaxed);
         let (cb_n, cb_last, cb_max, res_err, fill_iters) = hb_core::engine::diag_counters();
         let mut out = format!(
-            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n",
+            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
             self.jitter_target_ms,
@@ -652,6 +672,7 @@ impl ReceiverCore {
             avg_gap as f32 / 1000.0,
             worst_gap as f32 / 1000.0,
             burst,
+            ingress_us as f32 / 1000.0,
             cb_n,
             cb_last,
             cb_max,
