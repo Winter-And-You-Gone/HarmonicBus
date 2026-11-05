@@ -24,7 +24,7 @@ void main() {
     addTearDown(first.dispose);
     await first.load();
     expect(first.deviceName, SettingsController.defaultDeviceName);
-    expect(first.jitterTier, JitterTier.wifi);
+    expect(first.jitterTier, JitterTier.auto);
     expect(first.locale, AppLocale.zh);
     expect(first.lastRole, isNull);
 

@@ -27,12 +27,16 @@ class SettingsController extends ChangeNotifier {
   final SettingsStore _store;
 
   String _deviceName = defaultDeviceName;
-  // 默认仍为 Wi-Fi 40ms 固定档。
+  // 默认自适应档。
   //
-  // 自适应已实现并在真机验证过“目标会实时变”，但 2026-11-04 实测发现
-  // 同一链路上 overruns 高达百万级（而 underruns 仅百级）——缓冲在**溢出**而非不足。
-  // 在那个流控问题查清之前，不把自适应做成默认，免得默认体验退化。
-  JitterTier _jitterTier = JitterTier.wifi;
+  // 早期之所以不敢默认，是 2026-11-04 实测到 overruns 百万级、
+  // underruns 同时增长。后来查清楚：**根本原因不在自适应**，
+  // 而是鸿蒙 OHAudio 延迟模式传了错误枚举值（NORMAL=0 当成 LOW），
+  // 导致播放回调一次要 92.9ms，比缓冲还长。修正后回调降到 5ms，
+  // 真机验证：目标 20ms、水位 25–35ms、欠载 45 秒仅 +1。
+  //
+  // 自适应在这条 Wi-Fi 链路上选 ~20ms，比固定 40ms 省一半延迟而稳定性相当。
+  JitterTier _jitterTier = JitterTier.auto;
   AppLocale _locale = AppLocale.zh;
   AppRole? _lastRole;
   String _groupName = '';

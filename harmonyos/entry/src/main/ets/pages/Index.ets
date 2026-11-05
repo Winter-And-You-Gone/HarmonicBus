@@ -116,9 +116,10 @@ struct Index {
   @State deviceName: string = Prefs.get('deviceName', 'HarmonyOS');
   @State groupName: string = Prefs.get('groupName', '');
   @State groupPassword: string = Prefs.get('groupPassword', '');
-  // 默认 Wi-Fi 40ms 固定档；自适应（-1）可选但暂不做默认。
-  // 原因见 settings_controller.dart 同名注释：实测发现 overruns 百万级，先查流控。
-  @State jitterMs: number = Number(Prefs.get('jitterMs', '40'));
+  // 默认 -1 = 自适应档（引擎按实测抖动在 12–60ms 内选目标水位）。
+  // 原因见 settings_controller.dart 同名注释：早期的 overruns 爆表是 OHAudio 延迟模式
+  // 枚举值错误导致的，已修正；真机验证自适应稳定。
+  @State jitterMs: number = Number(Prefs.get('jitterMs', '-1'));
 
   // Receiver
   @State rxRunning: boolean = false;

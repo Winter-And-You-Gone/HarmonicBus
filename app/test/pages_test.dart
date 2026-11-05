@@ -272,8 +272,8 @@ void main() {
     expect(find.byKey(receiverJitterSelectorKey), findsOneWidget);
     expect(find.byKey(receiverGroupNameFieldKey), findsOneWidget);
     expect(find.byKey(receiverGroupPasswordFieldKey), findsOneWidget);
-    // 默认自适应档：起烋目标 20ms（与 Rust AUTO_START_MS 一致）。
-    expect(find.text('目标水位 40 ms'), findsOneWidget);
+    // 默认自适应档：起点目标 20ms（与 Rust AUTO_START_MS 一致）。
+    expect(find.text('目标水位 20 ms'), findsOneWidget);
     expect(find.text('群组: 默认群组'), findsOneWidget);
   });
 
@@ -286,7 +286,7 @@ void main() {
     await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
-    expect(settings.jitterTier, JitterTier.wifi);
+    expect(settings.jitterTier, JitterTier.auto);
 
     await tester.tap(find.text('有线 · 15'));
     await tester.pump();
