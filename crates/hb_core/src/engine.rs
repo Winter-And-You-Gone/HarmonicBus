@@ -148,6 +148,15 @@ const AUTO_SPAN_WINDOW: usize = 1024;
 /// 采集侧真停顿（如 600ms）会造成巨大赤字，但那是真断档，交给突发
 /// 保护兜底；不能让它把常态水位永久拉满。
 const AUTO_DEFICIT_CAP_MS: f32 = 120.0;
+/// 累计相对延迟的重基准阈值（ms）。
+///
+/// `d_arr` 用接收端单调时钟、`d_cap` 用发送端 capture_ts，相减只消掉**常数**
+/// 偏移，消不掉两端晶振的**频率差**（真机 50–100ppm 常见）：累计量会单向漂
+/// 0.1ms/s 量级，约 20 分钟就撞上 ±AUTO_DEFICIT_CAP_MS 的单样本截断。
+/// 一撞截断，峰峰值被削平、`jitter_net` 趋 0、目标掉到下限 → 长会话慢性欠载
+/// （8 小时 soak 必现）。峰峰值对常数平移不变，所以越过阈值就整体平移回零，
+/// 不损失任何信息。
+const AUTO_REBASE_MS: f32 = 40.0;
 /// 无欠载多久才开始慢降（s）。
 ///
 /// 除非这么久都没事，否则不降——降得太勤就是“收缩→欠载→重缓冲”循环。
@@ -602,7 +611,6 @@ pub struct ReceiverRt {
     consumer: rtrb::Consumer<PktMsg>,
     shared: Arc<Vec<SlotShared>>,
     slots: Box<[SourceRt]>,
-    target_frames: usize,
 }
 
 impl ReceiverRt {
@@ -657,19 +665,24 @@ impl ReceiverRt {
             let incoming = pkt.frames as usize;
             if s.level_frames() + incoming > cap + frames_from_ms(BURST_MARGIN_MS) {
                 let over = (s.level_frames() + incoming).saturating_sub(cap);
+                // 只统计**真正裁掉**的帧：`over` 是按总水位（fifo+ready+重采样器
+                // 滞留）算出来的，fifo 可能没有这么多帧可裁（ready 里的是已重采样
+                // 的输出，不能在这里丢）。按 over 记账会把“溢出”虚报成上万帧。
+                let mut dropped = 0usize;
                 for _ in 0..over {
                     if s.fifo.pop_front().is_none() {
                         break;
                     }
                     s.fifo.pop_front();
+                    dropped += 1;
                 }
                 // 还没开始播放就裁掉的积压 = 预缓冲回收（播放设备打开慢
                 // 造成的启动积压），不是抖动缓冲溢出。分开记账，避免每次启动
                 // 都记一笔几百毫秒的"溢出"。
                 if s.ever_played {
-                    s.overruns += over as u64;
+                    s.overruns += dropped as u64;
                 } else {
-                    s.preroll_discards += over as u64;
+                    s.preroll_discards += dropped as u64;
                 }
             }
             for f in 0..incoming {
@@ -711,13 +724,16 @@ impl ReceiverRt {
             if s.measured_frames > high {
                 let drop =
                     (s.measured_frames - s.target_frames).min(frames_from_ms(CATCHUP_MAX_MS));
+                // 同 drain_ring：只统计真正裁掉的帧。
+                let mut dropped = 0usize;
                 for _ in 0..drop {
                     if s.fifo.pop_front().is_none() {
                         break;
                     }
                     s.fifo.pop_front();
+                    dropped += 1;
                 }
-                s.overruns += drop as u64;
+                s.overruns += dropped as u64;
                 s.measured_frames = s.level_frames();
             }
             // 误差 = 目标 − 实际（协议 §3 方向）
@@ -735,7 +751,6 @@ impl ReceiverRt {
     }
 
     fn mix_segment(&mut self, out: &mut [f32], pos: usize, n: usize) {
-        let target_frames = self.target_frames;
         for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
             if sh.epoch.load(Ordering::Relaxed) == 0 {
                 continue;
@@ -745,7 +760,11 @@ impl ReceiverRt {
                 continue;
             }
             s.fill_ready(n);
-            s.play_segment(&mut out[pos * 2..pos * 2 + n * 2], sh, target_frames);
+            // 起播门槛必须用**本槽位当前生效的目标**：自适应会在会话中把它抬到
+            // 60ms，若仍按构造时的起点（如 20ms）起播，一次欠载重缓冲后缓冲只
+            // 回到 20ms，下次同样的停顿照样抽穿 —— 即“欠载↔重缓冲”循环。
+            let target = s.target_frames;
+            s.play_segment(&mut out[pos * 2..pos * 2 + n * 2], sh, target);
         }
     }
 
@@ -868,6 +887,9 @@ struct SlotInfo {
     rel_ready: bool,
     /// 控制器当前选定的目标水位（ms）。
     auto_target_ms: f32,
+    /// 控制器起点（ms）：本引擎配置的目标。换源/重连后回到它，
+    /// 而不是固定的 20ms——用户可能选的是 40/85。
+    start_ms: f32,
     /// 距上次控制器更新的次数与时间累计（ns）。
     last_ctrl_ns: u64,
     /// 上一次回调里 RT 报的欠载数：增加即触发快速上调。
@@ -907,6 +929,7 @@ impl SlotInfo {
             rel_warmup_ts: 0,
             rel_ready: false,
             auto_target_ms: AUTO_START_MS,
+            start_ms: AUTO_START_MS,
             last_ctrl_ns: 0,
             underruns_seen: 0,
             auto_boost: false,
@@ -938,7 +961,7 @@ impl SlotInfo {
         self.rel_warmup = 0;
         self.rel_warmup_ts = 0;
         self.rel_ready = false;
-        self.auto_target_ms = AUTO_START_MS;
+        self.auto_target_ms = self.start_ms;
         self.last_ctrl_ns = 0;
         self.underruns_seen = 0;
         self.auto_boost = false;
@@ -968,10 +991,17 @@ impl ReceiverEngine {
                 .store((-120.0f32).to_bits(), Ordering::Relaxed);
         }
         let (producer, consumer) = RingBuffer::new(RING_PKTS);
+        let mut slots: Box<[SlotInfo]> = (0..MAX_SOURCES).map(|_| SlotInfo::new()).collect();
+        for s in slots.iter_mut() {
+            // 控制器起点 = 配置的目标（用户可能选的是 40/85），
+            // 否则第一次 tick 会把用户的选择拉回固定的 20ms。
+            s.start_ms = target_ms;
+            s.auto_target_ms = target_ms;
+        }
         let engine = Self {
             shared: Arc::clone(&shared),
             producer,
-            slots: (0..MAX_SOURCES).map(|_| SlotInfo::new()).collect(),
+            slots,
             events: VecDeque::new(),
             cfg,
         };
@@ -989,7 +1019,6 @@ impl ReceiverEngine {
             slots: (0..MAX_SOURCES)
                 .map(|_| SourceRt::new(target_ms, auto_target))
                 .collect(),
-            target_frames: frames_from_ms(target_ms),
         };
         (engine, rt)
     }
@@ -1000,6 +1029,15 @@ impl ReceiverEngine {
 
     /// 网络线程喂入收到的 UDP 包（含头）。非法包静默丢弃（解析容错，不 panic）。
     pub fn on_udp_packet(&mut self, buf: &[u8]) {
+        self.on_udp_packet_at(buf, monotonic_ns());
+    }
+
+    /// 可注入时钟版本：整条接收链路（抖动观测 + 乱序结算 + 入环）都在这里。
+    ///
+    /// 抽出来是为了让**端到端**仿真能用虚拟时间驱动：`observe_network_at` 只解决
+    /// 了控制器单测，而「控制器选出的目标 → RT 实际应用 → 播放回调抽取」这条
+    /// 链路过去只能上真机验证，真机上的 underrun/overrun 恰好全部发生在这里。
+    fn on_udp_packet_at(&mut self, buf: &[u8], now_ns: u64) {
         let Ok((h, payload)) = PacketHeader::decode_packet(buf) else {
             return;
         };
@@ -1019,7 +1057,7 @@ impl ReceiverEngine {
             return;
         };
         msg.slot = slot as u8;
-        self.observe_network(slot, &h);
+        self.observe_network_at(slot, &h, now_ns);
         self.admit(slot, msg);
     }
 
@@ -1028,13 +1066,9 @@ impl ReceiverEngine {
     /// RFC 3550 的做法：对每个包算
     /// `D = (到达时间差) − (发送时间戳差)`，再 `J += (|D| − J)/16`。
     /// 相减把两端时钟偏移消掉了，剩下的就是网络侧抖动。
-    fn observe_network(&mut self, slot: usize, h: &PacketHeader) {
-        let now_ns = monotonic_ns();
-        self.observe_network_at(slot, h, now_ns);
-    }
-
-    /// `observe_network` 的可注入时钟版本：实现全在这里，上面只负责取真实时钟。
-    /// 抽出来是为了让控制器能被确定性测试（不依赖真实 sleep）。
+    ///
+    /// `now_ns` 由调用方注入（真实路径取单调时钟，仿真路径取虚拟时钟），
+    /// 控制器因此可以被确定性测试，不依赖真实 sleep。
     fn observe_network_at(&mut self, slot: usize, h: &PacketHeader, now_ns: u64) {
         let info = &mut self.slots[slot];
 
@@ -1050,13 +1084,28 @@ impl ReceiverEngine {
         // 同时产生“+17.5ms 缺口”和“−17.5ms 密集到达”，|D| 把两边都算成偏差，
         // 峰峰值只算净位移——实测旧方法把 3ms RTT 局域网推到 58ms。
         let mut fresh = false;
+        // 注意：不要用 `prev_capture_ns != 0` 当“已初始化”判据。
+        // capture_ts 为 0 是完全合法的发送端时间戳（合成源、以 0 起算的时钟），
+        // 一旦首包恰好是 0，判据永远为假 → 此后所有包都不出样本 →
+        // 自适应控制器整个失效（目标停在起点，欠载也不会抬）。实测复现。
+        // 两者总是成对写入，`prev_arrival_ns.is_some()` 就足以表示“有基准”。
         if let Some(prev_arr) = info.prev_arrival_ns
-            && info.prev_capture_ns != 0
             && h.capture_ts_ns > info.prev_capture_ns
         {
             let d_arr = now_ns.saturating_sub(prev_arr) as f64;
             let d_cap = (h.capture_ts_ns - info.prev_capture_ns) as f64;
             info.rel_delay_frames += (d_arr - d_cap) * SR / 1.0e9;
+
+            // 频差重基准：累计量会因两端晶振频率差单向漂移（见 AUTO_REBASE_MS）。
+            // 平移后窗口内的相对形状不变，峰峰值不受影响。
+            let limit = AUTO_REBASE_MS as f64 * SR / 1000.0;
+            if info.rel_delay_frames.abs() > limit {
+                let shift = info.rel_delay_frames.round() as i32;
+                for v in info.span_ring.iter_mut() {
+                    *v = v.saturating_sub(shift);
+                }
+                info.rel_delay_frames -= shift as f64;
+            }
 
             // 预热：首包后 AUTO_WARMUP_MS 内不出样本。
             //
@@ -1090,9 +1139,23 @@ impl ReceiverEngine {
                 }
             }
             fresh = true;
+            // 基准只跟着「capture 时间前进」的包走。
+            info.prev_arrival_ns = Some(now_ns);
+            info.prev_capture_ns = h.capture_ts_ns;
+        } else if info.prev_arrival_ns.is_none()
+            || h.capture_ts_ns + 1_000_000_000 < info.prev_capture_ns
+        {
+            // 首包，或发送端时钟重置（同槽位重连、capture_ts 大幅回退）：
+            // 重取基准，避免此后所有包都因“时间戳未前进”被永久跳过。
+            info.prev_arrival_ns = Some(now_ns);
+            info.prev_capture_ns = h.capture_ts_ns;
         }
-        info.prev_arrival_ns = Some(now_ns);
-        info.prev_capture_ns = h.capture_ts_ns;
+        // 其余情况 = 乱序或重复包：既不产生样本，也**不回拨基准**。
+        //
+        // 之前这里无条件写回 prev_arrival/prev_capture，乱序包会把基准拨回更早的
+        // capture_ts（重复包则是同一时间戳配更晚的到达时刻），随后那包算出的
+        // “缺口”是假的。实测：1% 重复包就把峰峰值顶到 6ms，且偏移会随时间累积；
+        // 乱序则留下一次性的常数偏移。两者都不是抖动，不该抬高水位。
 
         if !fresh {
             info.last_ctrl_ns = now_ns;
@@ -1778,6 +1841,19 @@ mod tests {
         let (mut e, _rt) = ReceiverEngine::new(cfg(40.0));
         run_bursty(&mut e, 5_000, 8);
         assert_eq!(target_req(&e), 0.0, "固定档位不应发生自适应调整");
+    }
+
+    #[test]
+    fn adaptive_starts_from_configured_target_not_hardcoded_floor() {
+        // 自适应会话的起点必须是配置里的目标（用户可能选 40/85），
+        // 不是写死的 20ms。写死会把用户的选择在第一 tick 拉下来。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(85.0));
+        run_bursty(&mut e, 1_000, 0);
+        assert!(
+            (target_req(&e) - 85.0).abs() < 0.01,
+            "自适应起点应保持配置的 85ms，实际 {}ms",
+            target_req(&e)
+        );
     }
 
     // ---------- 发送端 ----------
@@ -2760,5 +2836,516 @@ mod tests {
         assert_send::<ReceiverEngine>();
         assert_send::<ReceiverRt>();
         assert_send::<SenderEngine>();
+    }
+
+    // ---------- 确定性链路仿真（虚拟时间轴） ----------
+    //
+    // 上面两组测试各只覆盖一半：
+    //   * 自适应控制器用注入时钟单测 `observe_network_at`，**不跑 RT**；
+    //   * 固定档位用 `Sim` 真跑 RT，但包按调用顺序瞬时投递，**没有到达时刻**。
+    // 于是「控制器选出的目标 → RT 实际应用 → 播放回调按粒度抽取」这条链路
+    // 从未被测过，而真机的 underruns/overruns 全部发生在这里。
+    //
+    // 这里把发送节奏、网络投递、播放回调都放到同一条虚拟时间轴上推进：
+    // 不 sleep、不依赖真实时钟，同一脚本必然得到同一结果。
+
+    /// 一包 120 帧（2.5ms @48k），与真实分包一致。
+    const PKT_NS: u64 = 2_500_000;
+
+    #[derive(Clone, Copy)]
+    struct LinkPkt {
+        seq: u32,
+        capture_ns: u64,
+        arrival_ns: u64,
+    }
+
+    /// 链路脚本：只描述「什么时候发、什么时候到」，不含任何时钟。
+    struct LinkScript {
+        pkts: Vec<LinkPkt>,
+    }
+
+    impl LinkScript {
+        /// 理想链路：第 k 包在 k×2.5ms 发出并同时到达。
+        fn steady(n: usize) -> Self {
+            Self {
+                pkts: (0..n)
+                    .map(|k| LinkPkt {
+                        seq: k as u32,
+                        capture_ns: k as u64 * PKT_NS,
+                        arrival_ns: k as u64 * PKT_NS,
+                    })
+                    .collect(),
+            }
+        }
+
+        /// Wi-Fi 驱动攒包：每 `period` 包，把其中 `batch` 包压到批末一起投递。
+        /// 真机形态：每 100ms 攒 8 包 → 到达侧出现 17.5ms 缺口（包数不变）。
+        fn bursts(mut self, batch: usize, period: usize) -> Self {
+            let mut k = 0;
+            while k + batch <= self.pkts.len() {
+                let at = self.pkts[k + batch - 1].arrival_ns;
+                for p in &mut self.pkts[k..k + batch] {
+                    p.arrival_ns = at;
+                }
+                k += period;
+            }
+            self
+        }
+
+        /// 相邻两包互换到达顺序（1 位乱序），每 `every` 包一次。
+        fn swaps(mut self, every: usize) -> Self {
+            let mut k = 1;
+            while k + 1 < self.pkts.len() {
+                let (a, b) = (self.pkts[k].arrival_ns, self.pkts[k + 1].arrival_ns);
+                self.pkts[k].arrival_ns = b;
+                self.pkts[k + 1].arrival_ns = a;
+                k += every;
+            }
+            self
+        }
+
+        /// 每 `every` 包重复投递一份（同 seq、同 capture_ts，晚 0.3ms 到）。
+        fn duplicates(mut self, every: usize) -> Self {
+            let mut out = Vec::with_capacity(self.pkts.len() * 2);
+            for (i, p) in self.pkts.iter().enumerate() {
+                out.push(*p);
+                if (i + 1) % every == 0 {
+                    out.push(LinkPkt {
+                        arrival_ns: p.arrival_ns + 300_000,
+                        ..*p
+                    });
+                }
+            }
+            self.pkts = out;
+            self
+        }
+
+        /// 单次大停顿：从第 `at` 包起压住 `ms`（必然抽穿小缓冲，用于触发欠载）。
+        fn stall_once(mut self, at: usize, ms: u64) -> Self {
+            let len = (ms / (PKT_NS / 1_000_000)) as usize;
+            let end = (at + len).min(self.pkts.len());
+            let base = self.pkts[at].capture_ns;
+            for p in &mut self.pkts[at..end] {
+                p.arrival_ns = base + ms * 1_000_000;
+            }
+            self
+        }
+
+        /// 收发时钟频差：到达时刻按 ppm 整体缩放。
+        ///
+        /// 正 ppm = 发送端 capture 时间戳走得比接收端单调时钟慢（相对延迟单调增长）。
+        /// 真机晶振差 50–100ppm，这里放大几十倍用来在秒级跑出同样的累计漂移。
+        fn skew(mut self, ppm: f64) -> Self {
+            for p in &mut self.pkts {
+                p.arrival_ns = (p.arrival_ns as f64 * (1.0 + ppm * 1e-6)) as u64;
+            }
+            self
+        }
+
+        /// 链路层停顿：每 `every` 包，把接下来 `ms` 内的包压住，结束时一次性放出。
+        /// 真机形态：AP/驱动把 0.4–0.8s 的包攒起来再投（见 latency-budget.md）。
+        fn stalls(mut self, every: usize, ms: u64) -> Self {
+            let len = (ms / (PKT_NS / 1_000_000)) as usize;
+            let mut k = every;
+            while k + len <= self.pkts.len() {
+                let at = self.pkts[k].capture_ns + ms * 1_000_000;
+                for p in &mut self.pkts[k..k + len] {
+                    p.arrival_ns = at;
+                }
+                k += every;
+            }
+            self
+        }
+    }
+
+    struct LinkReport {
+        /// 稳态窗内的增量（窗起点快照之后）。
+        underruns: u64,
+        overruns: u64,
+        buf_mean_ms: f32,
+        buf_min_ms: f32,
+        buf_max_ms: f32,
+        target_ms: f32,
+        jitter_ms: f32,
+        /// 稳态窗内抖动估计的峰值（结尾值可能已经滚出窗口，断言用这个）。
+        jitter_max_ms: f32,
+        drift_ppm: f32,
+        loss_pct: f32,
+    }
+
+    /// 按虚拟时间推进整条链路。
+    ///
+    /// 每个回调步：先把「此刻之前已到达」的包交给引擎（等价于真实回调开头的
+    /// `drain_ring`），再 `mix_into` 取 `cb_frames` 帧——与平台回调的时序一致。
+    fn drive_link(
+        eng: &mut ReceiverEngine,
+        rt: &mut ReceiverRt,
+        script: &LinkScript,
+        cb_frames: usize,
+    ) -> LinkReport {
+        let mut out = vec![0.0f32; cb_frames * 2];
+        let cb_ns = cb_frames as u64 * 1_000_000_000 / HB_FORMAT.sample_rate as u64;
+        let end_ns = script.pkts.iter().map(|p| p.arrival_ns).max().unwrap_or(0);
+        // 稳态窗 = 全程后 40%，前面留给 5s 预热与控制器收敛。
+        let steady_from = end_ns * 6 / 10;
+
+        let pkts: Vec<Vec<u8>> = script
+            .pkts
+            .iter()
+            .map(|p| audio_pkt(1, p.seq, p.capture_ns, &[0.1; SAMPLES_PER_PKT]))
+            .collect();
+        // 按到达时刻排序投递（同刻按 seq，保证确定性）。
+        //
+        // 不能按脚本顺序投递：乱序/抖动会让 arrival_ns 非单调，按脚本序走等于
+        // 把乱序抹平——仿真出来的“链路”比真实链路友好，结论全是假的。
+        let mut order: Vec<usize> = (0..script.pkts.len()).collect();
+        order.sort_by_key(|&i| (script.pkts[i].arrival_ns, script.pkts[i].seq));
+        let verbose = std::env::var_os("HB_LINKSIM_VERBOSE").is_some();
+
+        let (mut buf_sum, mut buf_min, mut buf_max, mut n) = (0.0f64, f32::MAX, f32::MIN, 0u32);
+        let mut jitter_max = 0.0f32;
+        let (mut u0, mut o0, mut taken) = (0u64, 0u64, false);
+        let mut next = 0usize;
+        let mut t = 0u64;
+        // 宿主按 1Hz 轮询 `events()`；`auto_boost` 正是在那里置位的，
+        // 仿真必须照做，否则欠载后的快速上调永远不会发生。
+        let mut next_poll_ns = 1_000_000_000u64;
+        while t <= end_ns {
+            while next < order.len() && script.pkts[order[next]].arrival_ns <= t {
+                let i = order[next];
+                eng.on_udp_packet_at(&pkts[i], script.pkts[i].arrival_ns);
+                next += 1;
+            }
+            if t >= next_poll_ns {
+                let _ = eng.events();
+                next_poll_ns += 1_000_000_000;
+            }
+            out.fill(0.0);
+            rt.mix_into(&mut out);
+            if t >= steady_from {
+                let st = &eng.stats()[0];
+                if !taken {
+                    u0 = st.underruns;
+                    o0 = st.overruns;
+                    taken = true;
+                }
+                buf_sum += st.buffered_ms as f64;
+                buf_min = buf_min.min(st.buffered_ms);
+                buf_max = buf_max.max(st.buffered_ms);
+                jitter_max = jitter_max.max(st.jitter_ms);
+                n += 1;
+            }
+            t += cb_ns;
+        }
+        let stats = eng.stats();
+        let st = &stats[0];
+        let rep = LinkReport {
+            underruns: st.underruns.saturating_sub(u0),
+            overruns: st.overruns.saturating_sub(o0),
+            buf_mean_ms: if n > 0 {
+                (buf_sum / n as f64) as f32
+            } else {
+                0.0
+            },
+            buf_min_ms: if n > 0 { buf_min } else { 0.0 },
+            buf_max_ms: if n > 0 { buf_max } else { 0.0 },
+            target_ms: st.target_ms,
+            jitter_ms: st.jitter_ms,
+            jitter_max_ms: jitter_max,
+            drift_ppm: st.drift_ppm,
+            loss_pct: st.loss_pct,
+        };
+        // 调参用：`HB_LINKSIM_VERBOSE=1 cargo test -p hb_core link_ -- --nocapture`
+        if verbose {
+            eprintln!(
+                "linksim cb={cb_frames}f under={} over={} buf mean/min/max={:.1}/{:.1}/{:.1}ms target={:.1}ms jitter={:.1}ms drift={:.0}ppm loss={:.2}%",
+                rep.underruns,
+                rep.overruns,
+                rep.buf_mean_ms,
+                rep.buf_min_ms,
+                rep.buf_max_ms,
+                rep.target_ms,
+                rep.jitter_ms,
+                rep.drift_ppm,
+                rep.loss_pct
+            );
+        }
+        rep
+    }
+
+    #[test]
+    fn link_auto_absorbs_wifi_batches_without_underrun() {
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        // 20s / 400pps：每 100ms 攒 8 包（到达侧 17.5ms 缺口）。
+        let script = LinkScript::steady(8_000).bursts(8, 40);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            (10.0..=22.0).contains(&r.jitter_ms),
+            "攒包应估成 ~17.5ms 峰峰值，实际 {}ms",
+            r.jitter_ms
+        );
+        assert!(
+            r.target_ms <= 32.0,
+            "目标应覆盖 17.5ms+余量而不是顶到上限，实际 {}ms",
+            r.target_ms
+        );
+        assert_eq!(r.underruns, 0, "稳态窗内不应欠载");
+        // 目标 = 缺口 + 6ms 余量，所以最深水位应≈余量而非被抽穿。
+        assert!(
+            r.buf_min_ms >= 2.0,
+            "水位不得被攒包抽穿，实际最低 {}ms",
+            r.buf_min_ms
+        );
+        assert_eq!(r.loss_pct, 0.0, "包数不变，不应记丢包");
+    }
+
+    #[test]
+    fn link_auto_reordering_does_not_inflate_target() {
+        // 1% 相邻乱序：乱序是投递顺序问题，不是抖动，不得抬高目标水位。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let script = LinkScript::steady(12_000).swaps(37);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            r.jitter_ms < 3.0,
+            "乱序不应被估成抖动，实际 {}ms",
+            r.jitter_ms
+        );
+        assert!(
+            r.target_ms <= 21.0,
+            "目标不应被乱序顶高，实际 {}ms",
+            r.target_ms
+        );
+        assert_eq!(r.underruns, 0, "相邻乱序在乱序窗内应被吸收");
+    }
+
+    #[test]
+    fn link_auto_duplicates_do_not_inflate_target() {
+        // 1% 重复包：重复是同一帧到两次，不是抖动。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let script = LinkScript::steady(12_000).duplicates(50);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            r.jitter_ms < 2.0,
+            "重复包不应被估成抖动，实际 {}ms",
+            r.jitter_ms
+        );
+        assert!(
+            r.target_ms <= 21.0,
+            "目标不应被重复包顶高，实际 {}ms",
+            r.target_ms
+        );
+    }
+
+    #[test]
+    fn link_survives_ohaudio_normal_callback_granularity() {
+        // 真机 bug 复现：OHAudio 延迟模式错值 → 播放回调 4458 帧 = 92.9ms。
+        // 引擎必须能在「单次回调 > 一个分包窗口」下继续工作（分段混音），
+        // 只要目标水位给得够，就不该持续欠载。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(150.0));
+        let script = LinkScript::steady(4_000);
+        let r = drive_link(&mut eng, &mut rt, &script, 4_458);
+        assert_eq!(r.underruns, 0, "水位充足时大回调不应欠载");
+        assert!(
+            (100.0..=200.0).contains(&r.buf_mean_ms),
+            "水位应围绕 150ms 目标摆动，实际 {}ms",
+            r.buf_mean_ms
+        );
+    }
+
+    #[test]
+    fn link_auto_recovers_from_periodic_stalls() {
+        // 周期性链路停顿（真机形态）：每 1.5s 压住 45ms。
+        // 目标必须抬到能覆盖停顿，且**重缓冲后要按新目标起播**，
+        // 否则每次停顿都会再欠载一次，形成“收缩→欠载→重缓冲”循环。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let script = LinkScript::steady(24_000).stalls(600, 45);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            r.target_ms >= 45.0,
+            "目标应覆盖 45ms 停顿，实际 {}ms",
+            r.target_ms
+        );
+        assert!(
+            r.underruns <= 2,
+            "稳态窗内不应每次停顿都欠载，实际 {} 次",
+            r.underruns
+        );
+    }
+
+    #[test]
+    fn link_auto_reactivates_at_adapted_target_after_underrun() {
+        // 先来一次 200ms 大停顿（必然抽穿缓冲 → 至少一次欠载），
+        // 之后每 1.5s 一次 45ms 停顿。
+        //
+        // 重缓冲必须按**已经抬高的目标**起播：若按构造时的起点 20ms 起播，
+        // 缓冲只回到 20ms，下一次 45ms 停顿照样抽穿 → 每次停顿都爆音，
+        // 也就是真机上“欠载↔重缓冲”死循环。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let script = LinkScript::steady(24_000)
+            .stall_once(16_000, 200)
+            .stalls(600, 45);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            r.target_ms >= 45.0,
+            "目标应覆盖 45ms 停顿，实际 {}ms",
+            r.target_ms
+        );
+        assert!(
+            r.underruns <= 2,
+            "重缓冲后应能吸收后续停顿，实际稳态窗欠载 {} 次",
+            r.underruns
+        );
+    }
+
+    #[test]
+    fn reactivation_waits_for_live_target_not_start_value() {
+        // 会话中自适应把目标抬到 ~58ms 后发生一次欠载，重缓冲的起播门槛必须
+        // 是**当前目标**，不是构造时的 20ms。否则只回 20ms 就起播，下一次同样
+        // 的停顿必定再抽穿——就是“欠载↔重缓冲”循环。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let script = LinkScript::steady(8_000).stalls(600, 45);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            r.target_ms >= 50.0,
+            "预热阶段应把目标抬到 ~58ms，实际 {}ms",
+            r.target_ms
+        );
+
+        // 饥饿 300ms：把缓冲抽穿，进入重缓冲态。
+        let mut out = vec![0.0f32; SEG_FRAMES * 2];
+        for _ in 0..30 {
+            out.fill(0.0);
+            rt.mix_into(&mut out);
+        }
+
+        // 只补 30ms 音频（够不到 58ms 门槛），推进一次回调。
+        let base = 8_000u64 * PKT_NS;
+        for k in 0..12u64 {
+            let p = audio_pkt(
+                1,
+                8_000 + k as u32,
+                base + k * PKT_NS,
+                &[0.1; SAMPLES_PER_PKT],
+            );
+            eng.on_udp_packet_at(&p, base + (k + 1) * PKT_NS);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        assert!(
+            out.iter().all(|v| *v == 0.0),
+            "30ms 水位低于 {:.0}ms 目标，不应起播（旧行为按 20ms 起点就会起播）",
+            r.target_ms
+        );
+    }
+
+    #[test]
+    fn link_estimator_survives_long_clock_skew() {
+        // 收发晶振频差（这里放大到 4000ppm，让 60s 跑出真机 20 分钟的累计漂移）。
+        // 累计量会漂到 -240ms，远超单样本 ±120ms 的截断；若不做重基准，
+        // 截断把峰峰值削平，之后连 40ms 的真停顿都测不出来 → 目标掉到下限。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        // 注意顺序：先造停顿（在 capture 时间域），再施加频差缩放，
+        // 否则停顿的绝对时刻与缩放后的到达时刻不在同一坐标系，会变成重排。
+        let script = LinkScript::steady(24_000)
+            .stall_once(23_800, 40)
+            .skew(-4000.0);
+        let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+        assert!(
+            r.jitter_max_ms >= 25.0,
+            "40ms 真停顿必须仍被估出（累计量不得被截断削平），实际峰值 {}ms",
+            r.jitter_max_ms
+        );
+    }
+
+    #[test]
+    fn burst_trim_counts_only_frames_actually_dropped() {
+        // 裁剪量按「总水位」算（fifo+ready+重采样器滞留），但只有 fifo 能裁。
+        // 若 ready 里堆着数据、fifo 是空的，按理论量记账会把“溢出”虚报成上千帧。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(12.0));
+        let pkt = audio_pkt(1, 0, 0, &[0.1; SAMPLES_PER_PKT]);
+        eng.on_udp_packet_at(&pkt, 0);
+        let mut out = vec![0.0f32; SEG_FRAMES * 2];
+        rt.mix_into(&mut out); // 同步 epoch，让槽位进入 RT
+
+        // 人为造出「水位很高、但 fifo 只有 100 帧可裁」的状态：
+        // ready 里 6000 帧（不能在这里丢），fifo 只有 100 帧。
+        {
+            let s = &mut rt.slots[0];
+            s.fifo.clear();
+            s.ready.clear();
+            for _ in 0..100 {
+                s.fifo.push_back(0.0);
+                s.fifo.push_back(0.0);
+            }
+            for _ in 0..6_000 {
+                s.ready.push_back(0.0);
+                s.ready.push_back(0.0);
+            }
+            s.ever_played = true;
+            s.overruns = 0;
+        }
+
+        let pkt2 = audio_pkt(1, 1, PKT_NS, &[0.1; SAMPLES_PER_PKT]);
+        eng.on_udp_packet_at(&pkt2, 2 * PKT_NS);
+        rt.drain_ring();
+        assert_eq!(
+            rt.slots[0].overruns, 100,
+            "只应统计真正裁掉的 100 帧（fifo 全部），不得按理论超出量虚计（旧实现会记 ~5600）"
+        );
+    }
+
+    #[test]
+    fn link_chaos_keeps_invariants() {
+        // 固定种子：延迟随机游走 0–25ms、0.5% 丢包、0.5% 重复，跑 60s。
+        //
+        // 为什么延迟用**随机游走**而不是逐包独立随机：独立同分布会让后发的包
+        // 先到，制造出远超乱序窗（4 包）的重排，实测丢包率被算成 43%——
+        // 那不是“链路差”，是“链路坏”，且真实 Wi-Fi 的抖动是缓变的。
+        // 游走模型保持到达顺序，只让延迟缓慢起伏，更接近真机。
+        for seed in [7u64, 11, 13] {
+            let mut rng = XorShift::new(seed);
+            let mut pkts = Vec::with_capacity(25_000);
+            let mut seq = 0u32;
+            let mut delay_ns = 0.0f64;
+            for k in 0..24_000u64 {
+                let capture = k * PKT_NS;
+                delay_ns = (delay_ns + (rng.f64() - 0.5) * 1.5e6).clamp(0.0, 25.0e6);
+                if rng.f64() < 0.005 {
+                    continue;
+                }
+                let arrival = capture + delay_ns as u64;
+                pkts.push(LinkPkt {
+                    seq,
+                    capture_ns: capture,
+                    arrival_ns: arrival,
+                });
+                if rng.f64() < 0.005 {
+                    pkts.push(LinkPkt {
+                        seq,
+                        capture_ns: capture,
+                        arrival_ns: arrival + 300_000,
+                    });
+                }
+                seq += 1;
+            }
+            let script = LinkScript { pkts };
+            let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+            let r = drive_link(&mut eng, &mut rt, &script, SEG_FRAMES);
+            assert!(
+                r.buf_mean_ms > 0.0 && r.buf_mean_ms <= 250.0,
+                "seed {seed}: 水位越界 {}ms",
+                r.buf_mean_ms
+            );
+            assert!(
+                (AUTO_MIN_MS..=AUTO_MAX_MS).contains(&r.target_ms),
+                "seed {seed}: 目标越出自适应域 {}ms",
+                r.target_ms
+            );
+            assert!(
+                r.loss_pct < 5.0,
+                "seed {seed}: 顺序到达的链路不应记大量丢包，实际 {}%",
+                r.loss_pct
+            );
+        }
     }
 }

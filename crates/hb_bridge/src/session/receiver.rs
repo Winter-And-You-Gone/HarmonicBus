@@ -124,6 +124,21 @@ impl ReceiverOptions {
     }
 }
 
+/// 引擎配置：`auto_target` 必须来自调用方。
+///
+/// `api/receiver.rs` 用 `jitter_ms < 0` 表达「自适应」，非负表达固定档
+/// （15/40/85 三档），解析后经 `with_auto_target` 传到这里。
+/// 这里曾经硬编码 `true`：用户选固定档实际全走自适应，且控制器起点固定
+/// 20ms，选了 85ms 也会被第一次 tick 拉下来——三档等于形同虚设。
+fn engine_config(opts: &ReceiverOptions) -> EngineConfig {
+    EngineConfig {
+        device_name: opts.name.clone(),
+        jitter_target_ms: opts.jitter_target_ms,
+        auto_target: opts.auto_target,
+        max_sources: MAX_SOURCES,
+    }
+}
+
 /// Control command forwarded from the FRB facade to the engine-owner thread
 /// (the engine is `Send` non-`Sync` and owned there).
 enum CtrlCmd {
@@ -241,12 +256,7 @@ impl ReceiverCore {
             None
         };
 
-        let (mut engine, rt) = ReceiverEngine::new(EngineConfig {
-            device_name: opts.name.clone(),
-            jitter_target_ms: opts.jitter_target_ms,
-            auto_target: true,
-            max_sources: MAX_SOURCES,
-        });
+        let (mut engine, rt) = ReceiverEngine::new(engine_config(&opts));
         let filter = Arc::new(StreamFilter::new());
 
         // Playback driver. On failure: nothing has been spawned yet except
@@ -851,6 +861,31 @@ fn drop_local_senders(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 手动固定档（jitter_ms ≥ 0）必须真的关掉自适应。
+    ///
+    /// 现场语义：`api/receiver.rs` 用 `jitter_ms < 0` 表达自适应，非负是固定档
+    /// （15/40/85）。这一层曾经硬编码 `auto_target: true`，于是三档全部走自适应，
+    /// 且控制器起点固定 20ms —— 用户选 85ms 实际得到 ~20ms，三档形同虚设。
+    #[test]
+    fn engine_config_follows_the_requested_jitter_mode() {
+        let fixed =
+            ReceiverOptions::production("t".into(), 85.0, String::new(), String::new(), None)
+                .with_auto_target(false);
+        let cfg = engine_config(&fixed);
+        assert!(!cfg.auto_target, "固定档不得启用自适应");
+        assert_eq!(cfg.jitter_target_ms, 85.0, "固定档必须保留用户选的目标");
+
+        let auto = ReceiverOptions::production(
+            "t".into(),
+            hb_core::engine::AUTO_START_MS,
+            String::new(),
+            String::new(),
+            None,
+        )
+        .with_auto_target(true);
+        assert!(engine_config(&auto).auto_target, "自适应档必须启用自适应");
+    }
 
     fn beacon(name: &str, ip: [u8; 4]) -> hb_net::SenderBeacon {
         hb_net::SenderBeacon {
