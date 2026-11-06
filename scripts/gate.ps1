@@ -12,6 +12,7 @@
       1. Rust      cargo fmt --check / clippy -D warnings / test --workspace
       2. Contract  export-ui-contract.py + gen-ui-tokens.py --check
                    (文案 zh/en 键集合对称、生成文件与 JSON 一致)
+      2b. JNI      check-jni-symbols.py (Kotlin external fun ↔ Rust 导出符号)
       3. Flutter   dart format --set-exit-if-changed / flutter analyze / flutter test
 
     Everything here is read-only apart from `export-ui-contract.py`, which
@@ -109,6 +110,12 @@ try {
     $python = Resolve-Tool 'python' @('C:\Python312\python.exe')
     Invoke-Step 'export-ui-contract.py' { & $python scripts\export-ui-contract.py }
     Invoke-Step 'gen-ui-tokens.py --check' { & $python scripts\gen-ui-tokens.py --check }
+
+    # JNI 符号与 Kotlin 包名是**运行时**才解析的：不一致时 loadLibrary 照样成功，
+    # 首次调用才抛 UnsatisfiedLinkError。2026-11-07 就因包名改名而漏改符号，
+    # 用户授权录屏后应用直接闪退。这里静态比对两边的名字。
+    Write-Step 'JNI: Kotlin external funs <-> Rust exports'
+    Invoke-Step 'check-jni-symbols.py' { & $python scripts\check-jni-symbols.py }
 
     if (-not $SkipFlutter) {
         $Flutter = Resolve-Tool 'flutter' @('X:\flutter\bin\flutter.bat')

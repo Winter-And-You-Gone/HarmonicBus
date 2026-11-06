@@ -41,11 +41,15 @@ object ReceiverBridge {
      * notification's "停止接收" action. Idempotent and non-RT.
      */
     fun requestStopSession() {
-        if (available) nativeRequestStopReceiverSession()
+        try {
+            if (available) nativeRequestStopReceiverSession()
+        } catch (t: Throwable) {
+            android.util.Log.w("hb-receiver", "nativeRequestStopReceiverSession failed", t)
+        }
     }
 
     // Symbol names must stay in lockstep with receiver_android.rs (JNI
-    // mangling: Java_dev_harmonicbus_harmonic_1bus_playback_ReceiverBridge_<name>).
+    // mangling: Java_xyz_haoea_harmonicbus_playback_ReceiverBridge_<name>).
     private external fun nativeReceiverActive(): Boolean
 
     private external fun nativeRequestStopReceiverSession()

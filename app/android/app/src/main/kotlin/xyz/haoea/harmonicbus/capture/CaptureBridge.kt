@@ -42,21 +42,46 @@ object CaptureBridge : NativeCaptureLink, SessionStopper {
         false
     }
 
-    override fun attachFeed(): Long = if (available) nativeAttachFeed() else 0L
+    /**
+     * 所有 native 调用都必须经 try/catch：JNI 符号与 Kotlin 包名不匹配时抛出的是
+     * `UnsatisfiedLinkError`（一个 Error，不是 Exception），漏掉一处就会让整个进程
+     * 闪退——2026-11-07 现场：包名改到 `xyz.haoea.harmonicbus` 后 Rust 侧符号没跟着
+     * 改，`attachFeed()` 没有兜底，用户一授权录屏就闪退。
+     */
+    override fun attachFeed(): Long = try {
+        if (available) nativeAttachFeed() else 0L
+    } catch (t: Throwable) {
+        android.util.Log.w(TAG, "nativeAttachFeed failed", t)
+        0L
+    }
 
-    override fun pushPcm(handle: Long, samples: FloatArray, tsNs: Long): Boolean =
+    override fun pushPcm(handle: Long, samples: FloatArray, tsNs: Long): Boolean = try {
         available && nativePushPcm(handle, samples, tsNs)
+    } catch (t: Throwable) {
+        // RT 路径：只在异常时打日志（正常每 10ms 一次，日志会淹掉 logcat）。
+        android.util.Log.w(TAG, "nativePushPcm failed", t)
+        false
+    }
 
     override fun detachFeed(handle: Long) {
-        if (available && handle != 0L) nativeDetachFeed(handle)
+        try {
+            if (available && handle != 0L) nativeDetachFeed(handle)
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "nativeDetachFeed failed", t)
+        }
     }
 
     override fun requestStopSession() {
-        if (available) nativeRequestStopSession()
+        try {
+            if (available) nativeRequestStopSession()
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "nativeRequestStopSession failed", t)
+        }
     }
 
     // Symbol names must stay in lockstep with android_feed.rs (JNI mangling:
-    // Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_<name>).
+    // Java_xyz_haoea_harmonicbus_capture_CaptureBridge_<name>). 改包名/改类名
+    // 必须同时改两边，否则 native 方法解析失败。scripts/check-jni-symbols.py 会拦。
     private external fun nativeSenderActive(): Boolean
 
     private external fun nativeAttachFeed(): Long

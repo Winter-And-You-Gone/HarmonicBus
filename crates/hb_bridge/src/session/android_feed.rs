@@ -68,7 +68,7 @@ pub(crate) fn unregister_if(core: &SenderCore) {
 /// Kotlin `CaptureBridge.nativeSenderActive()` — the authorization state
 /// machine's session probe (polled, non-RT).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_nativeSenderActive(
+pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_capture_CaptureBridge_nativeSenderActive(
     _env: JNIEnv,
     _class: JClass,
 ) -> jboolean {
@@ -79,7 +79,7 @@ pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridg
 /// of the session and hand it to Kotlin as an owning handle. Not an RT call
 /// (capture start path, before the reader thread exists).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_nativeAttachFeed(
+pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_capture_CaptureBridge_nativeAttachFeed(
     _env: JNIEnv,
     _class: JClass,
 ) -> jlong {
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridg
 /// time. Returns false when there is no handle, the timestamp is negative,
 /// or the chunk was dropped (ring full / malformed — counted in pcm_drops).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_nativePushPcm(
+pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_capture_CaptureBridge_nativePushPcm(
     mut env: JNIEnv,
     _class: JClass,
     handle: jlong,
@@ -127,7 +127,7 @@ pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridg
 /// Kotlin `CaptureBridge.nativeDetachFeed(handle)` — reclaim the ring producer
 /// (capture teardown, non-RT). Exactly-once contract, see module docs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_nativeDetachFeed(
+pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_capture_CaptureBridge_nativeDetachFeed(
     _env: JNIEnv,
     _class: JClass,
     handle: jlong,
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridg
 /// consent denied / projection revoked: full stop path (bye flushed + worker
 /// teardown + registry clear). Idempotent; non-RT (coordinator thread).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn Java_dev_harmonicbus_harmonic_1bus_capture_CaptureBridge_nativeRequestStopSession(
+pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_capture_CaptureBridge_nativeRequestStopSession(
     _env: JNIEnv,
     _class: JClass,
 ) {
