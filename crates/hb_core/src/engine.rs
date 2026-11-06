@@ -275,9 +275,14 @@ pub fn diag_callbacks_over_target() -> u64 {
 
 /// 环上消息：已解码、已清洗（非有限值→0）、已定槽的音频负载。
 /// seq 仅供非 RT 端乱序结算使用，RT 端按到达序混音（协议 §2）。
+///
+/// `epoch`：入环时该槽位的代数。槽位复用后，环里可能还压着上一代流的包
+/// （RT 停顿、批量排空时尤其明显）；只按到达序混音会把这些旧音频混进新流，
+/// 必须按 epoch 丢弃。
 #[derive(Clone)]
 struct PktMsg {
     slot: u8,
+    epoch: u32,
     seq: u32,
     frames: u16,
     samples: [f32; SAMPLES_PER_PKT],
@@ -377,6 +382,9 @@ struct SourceRt {
     epoch_seen: u32,
     target_frames: usize,
     target_ms: f32,
+    /// 本引擎配置的初始目标（ms）。epoch 变化（槽位复用/重连）时回到它，
+    /// 否则新流会继承上一条流被自适应抬上去的目标。
+    start_ms: f32,
     fifo: VecDeque<f32>,
     fifo_cap_samples: usize,
     ready: VecDeque<f32>,
@@ -440,6 +448,7 @@ impl SourceRt {
             epoch_seen: 0,
             target_frames,
             target_ms,
+            start_ms: target_ms,
             fifo: VecDeque::with_capacity(fifo_cap_samples),
             fifo_cap_samples,
             ready: VecDeque::with_capacity(READY_CAP_FRAMES * 2),
@@ -482,6 +491,9 @@ impl SourceRt {
     /// 槽位被新流复用（epoch 变化）：清缓冲、复位 PI/包络/统计。容量保留，不 realloc。
     fn reset(&mut self, epoch: u32) {
         self.epoch_seen = epoch;
+        // 新的一代流：目标回到本引擎的初始值，别继承上一代被抬高的水位。
+        self.target_ms = self.start_ms;
+        self.target_frames = frames_from_ms(self.start_ms);
         self.fifo.clear();
         self.ready.clear();
         self.resampler.reset();
@@ -690,6 +702,11 @@ impl ReceiverRt {
                     // 槽位已回收前滞留的旧包，丢弃。
                     continue;
                 }
+            }
+            // 槽位复用：环里可能还压着上一代流的包（RT 停顿/批量排空时常见）。
+            // 只按到达序混音会把旧音频混进新流，按 epoch 丢弃。
+            if pkt.epoch != s.epoch_seen {
+                continue;
             }
             // 突发保护（2026-10-28 现场裁定 + 21:12 修正）：链路停顿
             // （Wi-Fi 扫描/省电）或播放回调晚启动时，几百毫秒的旧包会在几毫秒
@@ -1084,6 +1101,8 @@ impl ReceiverEngine {
         };
         let mut msg = PktMsg {
             slot: 0,
+            // 真正的代数在 `deliver` 里按槽位写入（解码时还不知道落哪个槽）。
+            epoch: 0,
             seq: h.seq,
             frames: h.frames,
             samples: [0.0; SAMPLES_PER_PKT],
@@ -1403,6 +1422,34 @@ impl ReceiverEngine {
         info.joined = true; // reset_for_release 清了 joined，这里恢复
         info.epoch = info.epoch.wrapping_add(1);
         self.shared[i].epoch.store(info.epoch, Ordering::Relaxed);
+        // 复用槽位：共享侧的“上一代流”状态必须清掉。
+        //
+        // 不清的话：新流会继承旧目标（旧流被抬高到 60ms 就一直 60ms），
+        // 旧欠载计数还会让 `events()` 第一次轮询误判“新流在欠载”，
+        // 发一条 UnderrunBurst 并触发 +8ms boost。
+        let start = clamp_target_ms(self.cfg.jitter_target_ms);
+        {
+            let sh = &self.shared[i];
+            sh.playing.store(false, Ordering::Relaxed);
+            sh.level_frames.store(0, Ordering::Relaxed);
+            sh.underruns.store(0, Ordering::Relaxed);
+            sh.overruns.store(0, Ordering::Relaxed);
+            sh.dormant_epoch.store(0, Ordering::Relaxed);
+            sh.jitter_net_bits
+                .store(0.0f32.to_bits(), Ordering::Relaxed);
+            sh.jitter_mad_bits
+                .store(0.0f32.to_bits(), Ordering::Relaxed);
+            sh.target_ms_bits.store(start.to_bits(), Ordering::Relaxed);
+            // 自适应：目标请求位回到起点；固定档位保持 0（RT 不看它）。
+            sh.target_req_bits.store(
+                if self.cfg.auto_target {
+                    start.to_bits()
+                } else {
+                    0
+                },
+                Ordering::Relaxed,
+            );
+        }
         self.shared[i]
             .gain_lin_bits
             .store(1.0f32.to_bits(), Ordering::Relaxed);
@@ -1416,6 +1463,7 @@ impl ReceiverEngine {
 
     fn deliver(&mut self, slot: usize, mut msg: PktMsg) {
         msg.slot = slot as u8;
+        msg.epoch = self.slots[slot].epoch;
         match self.producer.push(msg) {
             Ok(()) => self.slots[slot].delivered += 1,
             // RT 端停滞（环满）。开始播放前环满 = 播放设备还没打开，属于预缓冲
@@ -1727,6 +1775,7 @@ mod tests {
             slot,
             PktMsg {
                 slot: slot as u8,
+                epoch: 0,
                 seq,
                 frames: h.frames,
                 samples: [0.0; SAMPLES_PER_PKT],
@@ -2938,6 +2987,84 @@ mod tests {
         assert_send::<ReceiverEngine>();
         assert_send::<ReceiverRt>();
         assert_send::<SenderEngine>();
+    }
+
+    #[test]
+    fn stale_ring_packets_from_previous_epoch_are_dropped() {
+        // 槽位复用：环里可能还压着上一代流的包（RT 停顿/批量排空时常见）。
+        // 只按到达序混音会把这些旧音频混进新流。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(40.0));
+        eng.on_udp_packet_stamped(&audio_pkt(1, 0, 0, &[0.1; SAMPLES_PER_PKT]), 0);
+        rt.drain_ring();
+        rt.slots[0].fifo.clear();
+
+        eng.producer
+            .push(PktMsg {
+                slot: 0,
+                epoch: eng.slots[0].epoch,
+                seq: 1,
+                frames: 120,
+                samples: [0.5; SAMPLES_PER_PKT],
+            })
+            .unwrap();
+
+        // 槽位被新流复用（epoch 变化），新流首包随后入环。
+        eng.slots[0].epoch += 1;
+        let new_epoch = eng.slots[0].epoch;
+        eng.shared[0].epoch.store(new_epoch, Ordering::Relaxed);
+        eng.on_udp_packet_stamped(
+            &audio_pkt(1, 1, PKT_NS, &[0.1; SAMPLES_PER_PKT]),
+            2 * PKT_NS,
+        );
+
+        rt.drain_ring();
+        assert_eq!(
+            rt.slots[0].fifo.len(),
+            240,
+            "只应接受新 epoch 的 120 帧；旧 epoch 的包必须丢弃（旧实现会留 480 样本）"
+        );
+    }
+
+    #[test]
+    fn slot_reuse_clears_shared_and_rt_state() {
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        eng.on_udp_packet_stamped(&audio_pkt(1, 0, 0, &[0.1; SAMPLES_PER_PKT]), 0);
+
+        // 人为写成“上一代流遗留”的状态：旧计数、旧目标（被自适应抬到 60）。
+        eng.shared[0].underruns.store(99, Ordering::Relaxed);
+        eng.shared[0].overruns.store(88, Ordering::Relaxed);
+        eng.shared[0].playing.store(true, Ordering::Relaxed);
+        eng.shared[0].level_frames.store(1_234, Ordering::Relaxed);
+        eng.shared[0].dormant_epoch.store(1, Ordering::Relaxed);
+        eng.shared[0]
+            .target_req_bits
+            .store(60.0f32.to_bits(), Ordering::Relaxed);
+        rt.slots[0].target_ms = 60.0;
+        rt.slots[0].target_frames = frames_from_ms(60.0);
+
+        // 流 1 离开，流 2 复用同一槽位。
+        eng.slots[0].joined = false;
+        eng.on_udp_packet_stamped(&audio_pkt(2, 0, 0, &[0.1; SAMPLES_PER_PKT]), 0);
+
+        assert_eq!(eng.shared[0].underruns.load(Ordering::Relaxed), 0);
+        assert_eq!(eng.shared[0].overruns.load(Ordering::Relaxed), 0);
+        assert!(!eng.shared[0].playing.load(Ordering::Relaxed));
+        assert_eq!(eng.shared[0].level_frames.load(Ordering::Relaxed), 0);
+        assert_eq!(eng.shared[0].dormant_epoch.load(Ordering::Relaxed), 0);
+        let t = f32::from_bits(eng.shared[0].target_req_bits.load(Ordering::Relaxed));
+        assert!(
+            (t - AUTO_START_MS).abs() < 0.01,
+            "自适应目标应回到起点 {AUTO_START_MS}ms，实际 {t}"
+        );
+
+        // RT 侧同样要回到起点，不能继承上一代被抬高的 60ms。
+        let mut out = vec![0.0f32; SEG_FRAMES * 2];
+        rt.mix_into(&mut out);
+        assert!(
+            (rt.slots[0].target_ms - AUTO_START_MS).abs() < 0.01,
+            "RT 目标应回到起点，实际 {}",
+            rt.slots[0].target_ms
+        );
     }
 
     // ---------- 确定性链路仿真（虚拟时间轴） ----------
