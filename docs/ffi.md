@@ -10,6 +10,10 @@
 ReceiverEngine::new(cfg: EngineConfig) -> (ReceiverEngine, ReceiverRt)
 // 网络线程调用：喂一个收到的 UDP 包（含头）
 fn on_udp_packet(&mut self, buf: &[u8])
+// 推荐：带 socket 侧到达时间戳（`hb_core::engine::now_ns()` 取值）
+fn on_udp_packet_stamped(&mut self, buf: &[u8], arrival_ns: u64)
+// 引擎单调时基（ns）：跨线程打时间戳用，全进程同一基准
+pub fn now_ns() -> u64
 // RT 线程调用于 ReceiverRt：混音写入 out（f32 interleaved）；欠载源静音淡出，绝不清空 out 未写区域
 fn mix_into(&mut self, out: &mut [f32])
 // 控制线程调用（UI/远程 meta）
@@ -22,7 +26,7 @@ fn stats(&self) -> Vec<SourceStats>
 fn events(&mut self) -> Vec<EngineEvent>
 ```
 
-- `jitter_ms` 第 1 期语义：抖动缓冲水位对均值的平均绝对偏差之 EWMA（即缓冲实际吸收的量）。v2 计划：`on_udp_packet` 增加 `now_ns` 参数直测到达抖动。
+- `jitter_ms`（`SourceStats`）：网络侧抖动 = **累积相对延迟的峰峰值**（`r += 到达间隔 − capture_ts 间隔`，1024 包窗口内 max−min），由非 RT 侧计算；RT 侧的水位 MAD 仅作展示回退。到达时间戳由宿主在 **socket 收到包时**取 `hb_core::engine::now_ns()`，经 `on_udp_packet_stamped` 传入；`on_udp_packet` 仍可用，但时间戳=调用时刻，会把宿主线程的 mpsc 排队与批量排空延迟算进抖动。
 - `hb_audio_win`：`open_default_output` 的 pull 为 **FnMut**（RT 线程需持有 ReceiverRt 的 &mut）；`AudioError` 变体为 `NoDevice(String)/Backend(String)/UnsupportedFormat{channels,sample_rate,bits}`；采集时间戳 = WASAPI QPC（开机起 ns），全网"本机单调钟"均指各机器自身 QPC/CLOCK_MONOTONIC，跨机不可直接比较。
 - RT 无分配纪律第 1 期以构造性保证 + hb_host 分配计数压测验证（hb_core 自身禁 unsafe，无法自带计数分配器）。
 

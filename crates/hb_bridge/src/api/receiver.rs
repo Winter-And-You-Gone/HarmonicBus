@@ -122,15 +122,10 @@ impl ReceiverSession {
         if !jitter_ms.is_finite() {
             return Err(anyhow!("jitter target must be finite"));
         }
-        // 负值 = 自适应（起点用默认）；非负 = 固定档位。
-        // 用符号而不是新增参数，让 FRB / C ABI / 三端调用点都不用改签名。
-        let auto = jitter_ms < 0.0;
-        let jitter_ms = if auto {
-            jitter_override(session::AUTO_START_MS_HINT)
-        } else {
-            jitter_override(jitter_ms)
-        }
-        .clamp(JITTER_MIN_MS, JITTER_MAX_MS);
+        // 0 = Wi-Fi 40ms 档（与 C ABI / HarmonyOS 契约一致），不是 2ms。
+        // 语义统一在 `session::resolve_jitter_request`，别再各写一套。
+        let (auto, requested) = session::resolve_jitter_request(jitter_ms);
+        let jitter_ms = jitter_override(requested).clamp(JITTER_MIN_MS, JITTER_MAX_MS);
         let output_device = output_device.filter(|d| !d.trim().is_empty());
         let opts =
             session::ReceiverOptions::production(name, jitter_ms, group, password, output_device)

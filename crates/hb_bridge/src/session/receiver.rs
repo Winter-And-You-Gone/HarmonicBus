@@ -31,8 +31,30 @@ use hb_audio_win::OutputHandle as PlatformOutputHandle;
 use hb_core::engine::ReceiverEngine;
 use hb_core::types::{EngineConfig, MAX_SOURCES, SourceId};
 
-/// 自适应模式的起烋目标（ms）。由 `hb_core` 定义，这里转导出供 API 层用。
+/// 自适应模式的起始目标（ms）。由 `hb_core` 定义，这里转导出供 API 层用。
 pub(crate) const AUTO_START_MS_HINT: f32 = hb_core::engine::AUTO_START_MS;
+
+/// 解析宿主传来的 `jitter_ms`：FRB 与 C ABI 共用同一套语义。
+///
+/// - `< 0`：连续自适应，起点 20ms；
+/// - `0`：Wi-Fi 40ms 固定档（历史哨兵，见 `NativeCore.ets` 与 `ohos_api` 的契约）；
+/// - `> 0`：该固定水位。
+///
+/// 返回 `(是否自适应, 目标 ms)`，目标已 clamp 到 2..=250。
+///
+/// 两个入口曾经各写一套：C ABI 把 0 当 40ms，FRB 把 0 clamp 成 2ms —— 同一个 0
+/// 在 Flutter 与 HarmonyOS 上差了 20 倍水位。抽成一个函数，避免以后再分叉。
+pub(crate) fn resolve_jitter_request(jitter_ms: f32) -> (bool, f32) {
+    let auto = jitter_ms < 0.0;
+    let requested = if auto {
+        AUTO_START_MS_HINT
+    } else if jitter_ms == 0.0 {
+        hb_core::types::WIFI_TARGET_MS
+    } else {
+        jitter_ms
+    };
+    (auto, requested.clamp(2.0, 250.0))
+}
 use hb_net::{
     AUDIO_PORT, AudioSocket, BroadcastResponder, CTRL_PORT, ControlServer, ReceiverInviter,
     ServerConfig, ServerEvent, StreamFilter,
@@ -914,6 +936,22 @@ mod tests {
         )
         .with_auto_target(true);
         assert!(engine_config(&auto).auto_target, "自适应档必须启用自适应");
+    }
+
+    /// 同一个 `jitter_ms` 在 Flutter（FRB）与 HarmonyOS（C ABI）上必须得到同样的结果。
+    ///
+    /// 曾经：C ABI 把 0 当 Wi-Fi 40ms，FRB 把 0 clamp 成 2ms —— 同一个 0 差 20 倍水位。
+    #[test]
+    fn jitter_request_semantics_are_shared() {
+        assert_eq!(resolve_jitter_request(-1.0), (true, AUTO_START_MS_HINT));
+        assert_eq!(
+            resolve_jitter_request(0.0),
+            (false, hb_core::types::WIFI_TARGET_MS)
+        );
+        assert_eq!(resolve_jitter_request(15.0), (false, 15.0));
+        assert_eq!(resolve_jitter_request(85.0), (false, 85.0));
+        // 越界 clamp 到 2..=250，与 set_jitter_target_now 同口径。
+        assert_eq!(resolve_jitter_request(1_000.0), (false, 250.0));
     }
 
     fn beacon(name: &str, ip: [u8; 4]) -> hb_net::SenderBeacon {

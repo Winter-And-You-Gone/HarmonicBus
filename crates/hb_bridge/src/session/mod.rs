@@ -31,6 +31,6 @@ mod loopback;
 pub(crate) use discovery::DiscoveryCore;
 #[cfg(not(target_env = "ohos"))]
 pub(crate) use discovery::SnapshotEntry;
-pub(crate) use receiver::AUTO_START_MS_HINT;
+pub(crate) use receiver::resolve_jitter_request;
 pub(crate) use receiver::{ReceiverCore, ReceiverOptions};
 pub(crate) use sender::{CaptureMode, SenderCore, SenderOptions};

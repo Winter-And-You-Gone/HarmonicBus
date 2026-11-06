@@ -71,14 +71,7 @@ pub unsafe extern "C" fn hb_receiver_start(
     let name = unsafe { str_arg(name) }.to_owned();
     let group = unsafe { str_arg(group) }.to_owned();
     let password = unsafe { str_arg(password) }.to_owned();
-    let auto = jitter_ms < 0.0;
-    let jitter = if auto {
-        session::AUTO_START_MS_HINT
-    } else if jitter_ms > 0.0 {
-        jitter_ms
-    } else {
-        hb_core::types::WIFI_TARGET_MS
-    };
+    let (auto, jitter) = session::resolve_jitter_request(jitter_ms);
     match session::ReceiverCore::start(
         session::ReceiverOptions::production(
             // HarmonyOS 的 OHAudio 后端不接受设备选择（系统输出即唯一目标）。
