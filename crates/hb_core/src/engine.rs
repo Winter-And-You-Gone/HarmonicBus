@@ -80,8 +80,14 @@ const ENV_STEP: f32 = 1.0 / FADE_FRAMES as f32;
 /// 乱序窗（包数）：覆盖 LAN 常见 ±1..3 交错；洞未补齐时交付最多停滞 (窗+1)×2.5ms
 /// （窗 4 → 12.5ms），更深的乱序按丢包+late 结算。窗越大单洞停滞越久，越易欠载。
 const REORDER_WINDOW: usize = 4;
-/// 环容量（包）：8 源 × ~80ms 突发余量。
-const RING_PKTS: usize = 256;
+/// 环容量（包）。
+///
+/// 按「最坏一次排空要收多少包」定容，不是按平均速率：
+/// 播放线程被抢占时，8 个源会在这段窗口里各自继续产包，一次 `drain_ring`
+/// 要一次收完。8 源 × 100ms（40 包/源）= 320 包，原 256 会在**每轮**丢 64 包
+/// ——实测 loss 19.51%，且连锁导致欠载（少收 20% 音频，缓冲被抽干）。
+/// 512 = 8 源 × 160ms，给 100ms 抢占留 60% 余量；约 0.5 MiB。
+const RING_PKTS: usize = 512;
 /// 源静默宽限期（协议 §1：保留槽位 5s 再释放），以播放帧计。
 const GRACE_FRAMES: u64 = SR as u64 * 5;
 /// 重采样比率钳位 ±1%（协议 §3 2026-10-27 裁定：真机两端时钟差可超过
@@ -3202,47 +3208,73 @@ mod tests {
         loss_pct: f32,
     }
 
-    /// 按虚拟时间推进整条链路。
+    /// 展开后的一包：先合并所有流，再按 (到达时刻, 流, seq) 全局排序。
+    #[derive(Clone, Copy)]
+    struct PlanPkt {
+        arrival_ns: u64,
+        stream: u32,
+        seq: u32,
+        capture_ns: u64,
+    }
+
+    /// 把 N 条流的脚本摊平成一条全局到达序列。
+    ///
+    /// 排序键带 stream/seq 是为了**确定性**：同一到达时刻的多个包谁先进环，
+    /// 会影响多源下的环占用顺序，必须固定。
+    fn flatten(streams: &[(u32, &LinkScript)]) -> Vec<PlanPkt> {
+        let mut plan: Vec<PlanPkt> = Vec::new();
+        for (id, script) in streams {
+            plan.extend(script.pkts.iter().map(|p| PlanPkt {
+                arrival_ns: p.arrival_ns,
+                stream: *id,
+                seq: p.seq,
+                capture_ns: p.capture_ns,
+            }));
+        }
+        plan.sort_by_key(|p| (p.arrival_ns, p.stream, p.seq));
+        plan
+    }
+
+    /// 按虚拟时间推进整条链路（单源/多源共用）。
     ///
     /// 每个回调步：先把「此刻之前已到达」的包交给引擎（等价于真实回调开头的
     /// `drain_ring`），再 `mix_into` 取 `cb_frames` 帧——与平台回调的时序一致。
-    fn drive_link(
+    ///
+    /// 返回逐源一行，顺序与 `ids` 一致。
+    fn drive_plan(
         eng: &mut ReceiverEngine,
         rt: &mut ReceiverRt,
-        script: &LinkScript,
+        plan: &[PlanPkt],
         cb_frames: usize,
-    ) -> LinkReport {
+        ids: &[u32],
+    ) -> Vec<LinkReport> {
         let mut out = vec![0.0f32; cb_frames * 2];
         let cb_ns = cb_frames as u64 * 1_000_000_000 / HB_FORMAT.sample_rate as u64;
-        let end_ns = script.pkts.iter().map(|p| p.arrival_ns).max().unwrap_or(0);
+        let end_ns = plan.last().map_or(0, |p| p.arrival_ns);
         // 稳态窗 = 全程后 40%，前面留给 5s 预热与控制器收敛。
         let steady_from = end_ns * 6 / 10;
 
-        let pkts: Vec<Vec<u8>> = script
-            .pkts
-            .iter()
-            .map(|p| audio_pkt(1, p.seq, p.capture_ns, &[0.1; SAMPLES_PER_PKT]))
-            .collect();
-        // 按到达时刻排序投递（同刻按 seq，保证确定性）。
-        //
-        // 不能按脚本顺序投递：乱序/抖动会让 arrival_ns 非单调，按脚本序走等于
-        // 把乱序抹平——仿真出来的“链路”比真实链路友好，结论全是假的。
-        let mut order: Vec<usize> = (0..script.pkts.len()).collect();
-        order.sort_by_key(|&i| (script.pkts[i].arrival_ns, script.pkts[i].seq));
-        let verbose = std::env::var_os("HB_LINKSIM_VERBOSE").is_some();
+        let n_ids = ids.len();
+        let mut u0 = vec![0u64; n_ids];
+        let mut o0 = vec![0u64; n_ids];
+        let mut buf_sum = vec![0f64; n_ids];
+        let mut buf_min = vec![f32::MAX; n_ids];
+        let mut buf_max = vec![f32::MIN; n_ids];
+        let mut jit_max = vec![0f32; n_ids];
+        let mut cnt = vec![0u32; n_ids];
+        let mut taken = false;
 
-        let (mut buf_sum, mut buf_min, mut buf_max, mut n) = (0.0f64, f32::MAX, f32::MIN, 0u32);
-        let mut jitter_max = 0.0f32;
-        let (mut u0, mut o0, mut taken) = (0u64, 0u64, false);
+        let verbose = std::env::var_os("HB_LINKSIM_VERBOSE").is_some();
         let mut next = 0usize;
         let mut t = 0u64;
         // 宿主按 1Hz 轮询 `events()`；`auto_boost` 正是在那里置位的，
         // 仿真必须照做，否则欠载后的快速上调永远不会发生。
         let mut next_poll_ns = 1_000_000_000u64;
         while t <= end_ns {
-            while next < order.len() && script.pkts[order[next]].arrival_ns <= t {
-                let i = order[next];
-                eng.on_udp_packet_stamped(&pkts[i], script.pkts[i].arrival_ns);
+            while next < plan.len() && plan[next].arrival_ns <= t {
+                let p = &plan[next];
+                let bytes = audio_pkt(p.stream, p.seq, p.capture_ns, &[0.1; SAMPLES_PER_PKT]);
+                eng.on_udp_packet_stamped(&bytes, p.arrival_ns);
                 next += 1;
             }
             if t >= next_poll_ns {
@@ -3252,54 +3284,101 @@ mod tests {
             out.fill(0.0);
             rt.mix_into(&mut out);
             if t >= steady_from {
-                let st = &eng.stats()[0];
-                if !taken {
-                    u0 = st.underruns;
-                    o0 = st.overruns;
-                    taken = true;
+                for st in eng.stats() {
+                    let Some(i) = ids.iter().position(|id| *id == st.stream_id) else {
+                        continue;
+                    };
+                    if !taken {
+                        u0[i] = st.underruns;
+                        o0[i] = st.overruns;
+                    }
+                    buf_sum[i] += st.buffered_ms as f64;
+                    buf_min[i] = buf_min[i].min(st.buffered_ms);
+                    buf_max[i] = buf_max[i].max(st.buffered_ms);
+                    jit_max[i] = jit_max[i].max(st.jitter_ms);
+                    cnt[i] += 1;
                 }
-                buf_sum += st.buffered_ms as f64;
-                buf_min = buf_min.min(st.buffered_ms);
-                buf_max = buf_max.max(st.buffered_ms);
-                jitter_max = jitter_max.max(st.jitter_ms);
-                n += 1;
+                taken = true;
             }
             t += cb_ns;
         }
+
         let stats = eng.stats();
-        let st = &stats[0];
-        let rep = LinkReport {
-            underruns: st.underruns.saturating_sub(u0),
-            overruns: st.overruns.saturating_sub(o0),
-            buf_mean_ms: if n > 0 {
-                (buf_sum / n as f64) as f32
-            } else {
-                0.0
-            },
-            buf_min_ms: if n > 0 { buf_min } else { 0.0 },
-            buf_max_ms: if n > 0 { buf_max } else { 0.0 },
-            target_ms: st.target_ms,
-            jitter_ms: st.jitter_ms,
-            jitter_max_ms: jitter_max,
-            drift_ppm: st.drift_ppm,
-            loss_pct: st.loss_pct,
-        };
+        let mut rows = Vec::with_capacity(n_ids);
+        for (k, id) in ids.iter().enumerate() {
+            let st = stats.iter().find(|s| s.stream_id == *id);
+            let (und, ovr, target, jit, drift, loss) = match st {
+                Some(s) => (
+                    s.underruns.saturating_sub(u0[k]),
+                    s.overruns.saturating_sub(o0[k]),
+                    s.target_ms,
+                    s.jitter_ms,
+                    s.drift_ppm,
+                    s.loss_pct,
+                ),
+                None => (0, 0, 0.0, 0.0, 0.0, 0.0),
+            };
+            rows.push(LinkReport {
+                underruns: und,
+                overruns: ovr,
+                buf_mean_ms: if cnt[k] > 0 {
+                    (buf_sum[k] / cnt[k] as f64) as f32
+                } else {
+                    0.0
+                },
+                buf_min_ms: if cnt[k] > 0 { buf_min[k] } else { 0.0 },
+                buf_max_ms: if cnt[k] > 0 { buf_max[k] } else { 0.0 },
+                target_ms: target,
+                jitter_ms: jit,
+                jitter_max_ms: jit_max[k],
+                drift_ppm: drift,
+                loss_pct: loss,
+            });
+        }
         // 调参用：`HB_LINKSIM_VERBOSE=1 cargo test -p hb_core link_ -- --nocapture`
         if verbose {
-            eprintln!(
-                "linksim cb={cb_frames}f under={} over={} buf mean/min/max={:.1}/{:.1}/{:.1}ms target={:.1}ms jitter={:.1}ms drift={:.0}ppm loss={:.2}%",
-                rep.underruns,
-                rep.overruns,
-                rep.buf_mean_ms,
-                rep.buf_min_ms,
-                rep.buf_max_ms,
-                rep.target_ms,
-                rep.jitter_ms,
-                rep.drift_ppm,
-                rep.loss_pct
-            );
+            for (k, r) in rows.iter().enumerate() {
+                eprintln!(
+                    "linksim src={} cb={cb_frames}f under={} over={} buf mean/min/max={:.1}/{:.1}/{:.1}ms target={:.1}ms jitter={:.1}ms drift={:.0}ppm loss={:.2}%",
+                    ids[k],
+                    r.underruns,
+                    r.overruns,
+                    r.buf_mean_ms,
+                    r.buf_min_ms,
+                    r.buf_max_ms,
+                    r.target_ms,
+                    r.jitter_ms,
+                    r.drift_ppm,
+                    r.loss_pct
+                );
+            }
         }
-        rep
+        rows
+    }
+
+    /// 单源便捷入口（既有断言都走这条）。
+    fn drive_link(
+        eng: &mut ReceiverEngine,
+        rt: &mut ReceiverRt,
+        script: &LinkScript,
+        cb_frames: usize,
+    ) -> LinkReport {
+        let plan = flatten(&[(1u32, script)]);
+        let mut rows = drive_plan(eng, rt, &plan, cb_frames, &[1u32]);
+        rows.pop().expect("single stream yields one row")
+    }
+
+    /// 多源入口：N 条流共享同一个引擎、同一条虚拟时间轴。
+    fn drive_multi(
+        eng: &mut ReceiverEngine,
+        rt: &mut ReceiverRt,
+        streams: &[(u32, LinkScript)],
+        cb_frames: usize,
+    ) -> Vec<LinkReport> {
+        let refs: Vec<(u32, &LinkScript)> = streams.iter().map(|(id, s)| (*id, s)).collect();
+        let ids: Vec<u32> = streams.iter().map(|(id, _)| *id).collect();
+        let plan = flatten(&refs);
+        drive_plan(eng, rt, &plan, cb_frames, &ids)
     }
 
     #[test]
@@ -3575,6 +3654,81 @@ mod tests {
                 "seed {seed}: 顺序到达的链路不应记大量丢包，实际 {}%",
                 r.loss_pct
             );
+        }
+    }
+
+    // ---------- 多源（N→1）仿真 ----------
+    //
+    // 产品形态是 8 个发送端 → 1 个接收端。单源测试覆盖不到的是**共享资源**：
+    // 一个 SPSC 环、一个播放回调、8 个槽位轮流取数。下面三条分别验：
+    // 稳态共存、各自独立的自适应、以及播放线程被抢占 100ms 时的环容量。
+
+    /// 8 源理想链路：同一条时间轴上 8 条流，各自水位应独立收敛到目标。
+    #[test]
+    fn link_multi_eight_sources_stay_clean() {
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(40.0));
+        let streams: Vec<(u32, LinkScript)> = (1..=8)
+            .map(|id| (id as u32, LinkScript::steady(4_000)))
+            .collect();
+        let rows = drive_multi(&mut eng, &mut rt, &streams, SEG_FRAMES);
+        assert_eq!(rows.len(), 8, "8 条流都应出现在统计里");
+        for (i, r) in rows.iter().enumerate() {
+            let n = i + 1;
+            assert_eq!(r.underruns, 0, "源 {n} 稳态不应欠载");
+            assert_eq!(r.overruns, 0, "源 {n} 不应溢出，实际 {}", r.overruns);
+            assert_eq!(r.loss_pct, 0.0, "源 {n} 不应丢包");
+            assert!(
+                (r.buf_mean_ms - 40.0).abs() < 6.0,
+                "源 {n} 水位应贴近 40ms，实际 {:.1}",
+                r.buf_mean_ms
+            );
+        }
+    }
+
+    /// 8 源同时攒包（同一 AP 下同相位最坏）：各自自适应，互不挤占。
+    #[test]
+    fn link_multi_independent_bursts_adapt_per_source() {
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+        let streams: Vec<(u32, LinkScript)> = (1..=8)
+            .map(|id| (id as u32, LinkScript::steady(6_000).bursts(8, 40)))
+            .collect();
+        let rows = drive_multi(&mut eng, &mut rt, &streams, SEG_FRAMES);
+        for (i, r) in rows.iter().enumerate() {
+            let n = i + 1;
+            assert_eq!(r.underruns, 0, "源 {n} 适应攒包后不应欠载");
+            assert!(
+                (10.0..=22.0).contains(&r.jitter_ms),
+                "源 {n} 抖动估计应约 17.5ms（不因多源而失真），实际 {}ms",
+                r.jitter_ms
+            );
+            assert!(
+                r.target_ms <= 32.0,
+                "源 {n} 目标不应被顶到上限，实际 {}ms",
+                r.target_ms
+            );
+            assert_eq!(r.loss_pct, 0.0, "源 {n} 不应丢包");
+        }
+    }
+
+    /// 8 源 + 播放线程被抢占 100ms（回调 4800 帧）：环必须扛得住一次排空。
+    ///
+    /// 一次回调要收 8×40 = 320 个包；环若只有 256 个槽，每轮必丢 64 包，
+    /// 表现为 loss_pct ≈ 20%——「环满丢的是**最新**包」，比丢旧包更伤。
+    #[test]
+    fn link_multi_survives_rt_stall_without_ring_loss() {
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg(200.0));
+        let streams: Vec<(u32, LinkScript)> = (1..=8)
+            .map(|id| (id as u32, LinkScript::steady(4_000)))
+            .collect();
+        let rows = drive_multi(&mut eng, &mut rt, &streams, 4_800);
+        for (i, r) in rows.iter().enumerate() {
+            let n = i + 1;
+            assert_eq!(
+                r.loss_pct, 0.0,
+                "源 {n} 不应因环满丢包，实际 {:.2}%（环容量不足）",
+                r.loss_pct
+            );
+            assert_eq!(r.underruns, 0, "源 {n} 水位充足时不应欠载");
         }
     }
 }
