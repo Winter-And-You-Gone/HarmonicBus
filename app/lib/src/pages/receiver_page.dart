@@ -151,16 +151,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
               ),
               sliver: SliverToBoxAdapter(child: _ReceiverHeader(snapshot: rs)),
             ),
-            if (!rs.running)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: _EmptyState(
-                  icon: Icons.speaker_outlined,
-                  title: s.idleNoReceiver,
-                  hint: s.idleNoReceiverHint,
-                ),
-              )
-            else if (rs.sources.isEmpty)
+            if (rs.sources.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: _EmptyState(

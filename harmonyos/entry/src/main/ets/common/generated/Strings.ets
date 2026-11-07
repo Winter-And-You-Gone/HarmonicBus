@@ -27,11 +27,6 @@ export interface StringsTable {
   deviceSwitchFailed: string;
   deviceSwitchSaved: string;
   deviceUnsupported: string;
-  diagnostics: string;
-  diagnosticsCopied: string;
-  diagnosticsCopy: string;
-  diagnosticsHint: string;
-  diagnosticsRefresh: string;
   discoveryEmpty: string;
   discoveryRetry: string;
   discoverySearching: string;
@@ -57,8 +52,6 @@ export interface StringsTable {
   groupPasswordHint: string;
   hostManual: string;
   hostManualHint: string;
-  idleNoReceiver: string;
-  idleNoReceiverHint: string;
   initErrorHint: string;
   initErrorLead: string;
   initErrorTitle: string;
@@ -132,7 +125,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'diagnostics', 'diagnosticsCopied', 'diagnosticsCopy', 'diagnosticsHint', 'diagnosticsRefresh', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'idleNoReceiver', 'idleNoReceiverHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   autoSaveHint: '设置会即时保存，无需手动确认',
@@ -158,11 +151,6 @@ export const ZH: StringsTable = {
   deviceSwitchFailed: '切换失败，已恢复原来的设备',
   deviceSwitchSaved: '已保存，下次开始{role}时生效',
   deviceUnsupported: '由系统屏幕采集决定，无法选择设备',
-  diagnostics: '诊断信息',
-  diagnosticsCopied: '诊断信息已复制',
-  diagnosticsCopy: '复制',
-  diagnosticsHint: '开发/排障用：本机网卡、接收端/采集端状态、发现通道健康度；出问题时点复制发给开发者。',
-  diagnosticsRefresh: '刷新',
   discoveryEmpty: '未发现接收端，请确认接收端已启动并处于同一局域网',
   discoveryRetry: '重新搜索',
   discoverySearching: '正在搜索接收端…',
@@ -188,8 +176,6 @@ export const ZH: StringsTable = {
   groupPasswordHint: '群组未设口令时留空',
   hostManual: '手动输入',
   hostManualHint: '接收端 IP，如 192.168.1.20',
-  idleNoReceiver: '接收端未运行',
-  idleNoReceiverHint: '点击右上角「启动接收」开始监听',
   initErrorHint: '请先在仓库根目录构建 Rust 动态库，然后重新启动本程序。详见仓库 README。',
   initErrorLead: '核心会话组件（hb_bridge 动态库）未找到或无法加载。',
   initErrorTitle: 'HarmonicBus 启动失败',
@@ -287,11 +273,6 @@ export const EN: StringsTable = {
   deviceSwitchFailed: 'Switch failed — reverted to the previous device',
   deviceSwitchSaved: 'Saved; applies the next time you start {role}',
   deviceUnsupported: 'The system screen capture decides the source; no device selection',
-  diagnostics: 'Diagnostics',
-  diagnosticsCopied: 'Diagnostics copied',
-  diagnosticsCopy: 'Copy',
-  diagnosticsHint: 'Development aid: local interfaces, receiver/sender state and discovery health. Copy this and send it when something fails.',
-  diagnosticsRefresh: 'Refresh',
   discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
   discoveryRetry: 'Search again',
   discoverySearching: 'Searching for receivers…',
@@ -317,8 +298,6 @@ export const EN: StringsTable = {
   groupPasswordHint: 'Leave empty if the group has no password',
   hostManual: 'Enter manually',
   hostManualHint: 'Receiver IP, e.g. 192.168.1.20',
-  idleNoReceiver: 'Receiver is not running',
-  idleNoReceiverHint: 'Tap Start receiving in the top right to begin listening',
   initErrorHint: 'Build the Rust library from the repository root first, then restart the app. See the README for details.',
   initErrorLead: 'The core session library (the hb_bridge native library) is missing or failed to load.',
   initErrorTitle: 'HarmonicBus failed to start',

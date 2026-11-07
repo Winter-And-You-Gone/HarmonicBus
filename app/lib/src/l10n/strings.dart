@@ -14,8 +14,6 @@ class Strings {
     required this.statusRunning,
     required this.statusStopped,
     required this.statusNotRunning,
-    required this.idleNoReceiver,
-    required this.idleNoReceiverHint,
     required this.waitingSources,
     required this.waitingSourcesHint,
     required this.runningSourcesFmt,
@@ -101,11 +99,6 @@ class Strings {
     required this.connectionIssue,
     required this.silentCaptureHint,
     required this.captureState,
-    required this.diagnostics,
-    required this.diagnosticsHint,
-    required this.diagnosticsRefresh,
-    required this.diagnosticsCopy,
-    required this.diagnosticsCopied,
     required this.chartWindow,
     required this.openLogs,
     required this.linkQualityFmt,
@@ -145,8 +138,6 @@ class Strings {
   final String statusNotRunning;
 
   /// 接收端未运行时的空态标题 / 提示。
-  final String idleNoReceiver;
-  final String idleNoReceiverHint;
 
   /// 运行中但尚无源时的空态标题 / 提示。
   final String waitingSources;
@@ -318,11 +309,6 @@ class Strings {
   final String captureState;
 
   /// 设置页诊断信息面板。
-  final String diagnostics;
-  final String diagnosticsHint;
-  final String diagnosticsRefresh;
-  final String diagnosticsCopy;
-  final String diagnosticsCopied;
 
   /// 指标折线图窗口说明（最近 5 分钟）。
   final String chartWindow;
@@ -376,8 +362,6 @@ class Strings {
     statusRunning: '运行中',
     statusStopped: '已停止',
     statusNotRunning: '未运行',
-    idleNoReceiver: '接收端未运行',
-    idleNoReceiverHint: '点击右上角「启动接收」开始监听',
     waitingSources: '等待采集端接入…',
     waitingSourcesHint:
         '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
@@ -464,11 +448,6 @@ class Strings {
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
     captureState: '采集状态',
-    diagnostics: '诊断信息',
-    diagnosticsHint: '开发/排障用：本机网卡、接收端/采集端状态、发现通道健康度；出问题时点复制发给开发者。',
-    diagnosticsRefresh: '刷新',
-    diagnosticsCopy: '复制',
-    diagnosticsCopied: '诊断信息已复制',
     chartWindow: '最近 5 分钟',
     openLogs: '打开日志目录',
     linkQualityFmt: '链路 {q}',
@@ -508,9 +487,6 @@ class Strings {
     statusRunning: 'Running',
     statusStopped: 'Stopped',
     statusNotRunning: 'Not running',
-    idleNoReceiver: 'Receiver is not running',
-    idleNoReceiverHint:
-        'Tap Start receiving in the top right to begin listening',
     waitingSources: 'Waiting for capture devices…',
     waitingSourcesHint: 'Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically',
     runningSourcesFmt: 'Running · {n} sources',
@@ -599,11 +575,6 @@ class Strings {
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
     captureState: 'Capture',
-    diagnostics: 'Diagnostics',
-    diagnosticsHint: 'Development aid: local interfaces, receiver/sender state and discovery health. Copy this and send it when something fails.',
-    diagnosticsRefresh: 'Refresh',
-    diagnosticsCopy: 'Copy',
-    diagnosticsCopied: 'Diagnostics copied',
     chartWindow: 'Last 5 min',
     openLogs: 'Open log folder',
     linkQualityFmt: 'Link {q}',

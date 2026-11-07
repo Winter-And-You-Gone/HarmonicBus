@@ -41,7 +41,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('控制端口 46000 已被占用，请关闭占用该端口的程序后重试。'), findsOneWidget);
-    expect(find.text('接收端未运行'), findsOneWidget);
+    // 未运行时不再显示「接收端未运行」空态卡片（2026-11-08 用户要求）。
+    expect(find.text('接收端未运行'), findsNothing);
     expect(find.text('启动接收'), findsOneWidget);
     expect(find.text('停止接收'), findsNothing);
 
@@ -67,7 +68,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('未找到可用的音频输出设备，请检查系统默认播放设备后重试。'), findsOneWidget);
-    expect(find.text('接收端未运行'), findsOneWidget);
+    // 未运行时不再显示「接收端未运行」空态卡片（2026-11-08 用户要求）。
+    expect(find.text('接收端未运行'), findsNothing);
     // 让 SnackBar 自动收起，避免残留计时器。
     await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();

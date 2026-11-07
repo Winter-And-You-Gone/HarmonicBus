@@ -69,8 +69,8 @@ void main() {
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
 
-    // 未运行空态
-    expect(find.text('接收端未运行'), findsOneWidget);
+    // 未运行时不再显示空态卡片（2026-11-08 用户要求）。
+    expect(find.text('接收端未运行'), findsNothing);
 
     await tester.tap(find.text('启动接收'));
     await tester.pump(); // 立即快照：1 个源
@@ -418,19 +418,14 @@ void main() {
     );
   });
 
-  testWidgets('设置页：诊断信息可滚动查看并可复制', (tester) async {
+  testWidgets('设置页：诊断信息卡片已移除', (tester) async {
     await pumpApp(tester);
     await tester.tap(find.byKey(navSettingsKey));
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('诊断信息'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(SelectableText), findsOneWidget);
-    expect(find.text('复制'), findsOneWidget);
+    // 2026-11-08 用户要求去掉设置页的「诊断信息」卡片；日志改为写文件。
+    expect(find.text('诊断信息'), findsNothing);
+    expect(find.text('刷新'), findsNothing);
   });
 
   test('运行页新文案 zh/en 齐备且互不相同', () {

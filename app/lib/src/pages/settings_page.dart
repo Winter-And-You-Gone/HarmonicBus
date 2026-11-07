@@ -1,18 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../bridge/api.dart';
 import '../diagnostics/app_logs.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
 import '../settings/settings_store.dart';
 import '../theme/app_theme.dart';
-import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
-import '../widgets/hb_card.dart';
 import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
 import '../widgets/hb_settings_row.dart';
@@ -93,8 +89,6 @@ class SettingsPage extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: Dimens.xxl),
-        const _DiagnosticsCard(),
         const SizedBox(height: Dimens.xl),
         Text(
           s.autoSaveHint,
@@ -202,142 +196,6 @@ class _DeviceNameFieldState extends State<_DeviceNameField> {
       controller: _ctrl,
       hint: s.deviceNameHint,
       onChanged: (v) => context.read<SettingsController>().deviceName = v,
-    );
-  }
-}
-
-/// 开发/排障诊断面板：本机网卡、会话状态、发现通道健康度（Android 还含
-/// 采集授权/通知权限/多播锁）。可刷新、可一键复制，方便用户把现场发回来。
-class _DiagnosticsCard extends StatefulWidget {
-  const _DiagnosticsCard();
-
-  @override
-  State<_DiagnosticsCard> createState() => _DiagnosticsCardState();
-}
-
-class _DiagnosticsCardState extends State<_DiagnosticsCard> {
-  late Future<String> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = context.read<HarmonicBusBridge>().diagnostics();
-  }
-
-  void _refresh() {
-    setState(() => _future = context.read<HarmonicBusBridge>().diagnostics());
-  }
-
-  Future<void> _copy(String text) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
-    final s = context.read<SettingsController>().strings;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(s.diagnosticsCopied)));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.palette;
-    final settings = context.watch<SettingsController>();
-    final s = settings.strings;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 分组标题/描述在卡片外（与其它分组一致），刷新按钮跟标题走。
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                s.diagnostics,
-                style: TextStyle(
-                  fontSize: TokText.headlineMedium,
-                  letterSpacing: AppTheme.trackingFor(TokText.headlineMedium),
-                  fontWeight: AppTheme.weightStrong,
-                  fontFamily: AppTheme.fontFamilyStrong,
-                  color: c.foreground,
-                  height: 1.2,
-                ),
-              ),
-            ),
-            IconButton(
-              onPressed: _refresh,
-              tooltip: s.diagnosticsRefresh,
-              icon: const Icon(Icons.refresh_outlined, size: 16),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            s.diagnosticsHint,
-            style: TextStyle(
-              fontSize: TokText.bodyMedium,
-              letterSpacing: AppTheme.trackingFor(TokText.bodyMedium),
-              height: 24 / TokText.bodyMedium,
-              color: c.foregroundSubtle,
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        HbCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FutureBuilder<String>(
-                future: _future,
-                builder: (context, snap) {
-                  if (!snap.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.symmetric(vertical: Dimens.md),
-                      child: Center(
-                        child: SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      ),
-                    );
-                  }
-                  final text = snap.data!;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(Dimens.sm),
-                        decoration: BoxDecoration(
-                          // 诊断框与日志块同款：背景色底 + radius 6 + 1px 描边。
-                          color: c.background,
-                          borderRadius: BorderRadius.circular(Dimens.radiusMd),
-                          border: Border.all(color: c.border),
-                        ),
-                        child: SelectableText(
-                          text,
-                          // 诊断文本列对齐依赖等宽字体。
-                          style: AppTheme.monoTextStyle.copyWith(
-                            fontSize: 11,
-                            height: 1.45,
-                            color: c.textSecondary,
-                          ),
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          onPressed: () => _copy(text),
-                          icon: const Icon(Icons.copy_all_outlined, size: 16),
-                          label: Text(s.diagnosticsCopy),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

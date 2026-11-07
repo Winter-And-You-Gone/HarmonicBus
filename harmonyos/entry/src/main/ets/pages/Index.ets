@@ -25,7 +25,6 @@ import {
   SenderSession,
   SenderState,
   SourceStats,
-  diagnostics,
   presenceStart,
   presenceStop,
 } from '../common/NativeCore';
@@ -162,7 +161,6 @@ struct Index {
   private logTimer: number = -1;
 
   // Diagnostics
-  @State diagText: string = '';
   /**
    * 主题版本号。调色板是模块级普通变量，ArkUI 不会因它变化而重建界面；
    * 改这个 @State 会让根组件重新 build，配合下面 ForEach 的 key 变化，
@@ -314,9 +312,6 @@ struct Index {
     // 切回接收端也**不自动启动**：用户要么当前会话还在
     // （本来就在接收，不应被切页弄断），要么上次已经停了
     // ——那就保持停着，等用户点「开始接收」。
-    if (next === 'settings') {
-      this.refreshDiagnostics();
-    }
   }
 
   // ---- Receiver ----------------------------------------------------------
@@ -697,17 +692,7 @@ struct Index {
 
   // ---- Diagnostics -------------------------------------------------------
 
-  private refreshDiagnostics(): void {
-    this.diagText = `${diagnostics()}\npresence: ${this.presenceState}`;
-  }
 
-  private copyText(text: string, doneMessage: string): void {
-    pasteboard
-      .getSystemPasteboard()
-      .setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text))
-      .then(() => this.getUIContext().getPromptAction().showToast({ message: doneMessage }))
-      .catch(() => this.getUIContext().getPromptAction().showToast({ message: doneMessage }));
-  }
 
   private roleTitle(): string {
     // 直接用 table() 而不经 `this.s` getter：
@@ -1105,9 +1090,11 @@ struct Index {
           .width('100%');
         }
 
-        if (this.rxSources.length === 0) {
+        // 未运行时不再显示「点击右上角…」提示卡（用户要求去掉）；
+        // 只有运行中且暂无源时才提示等待。
+        if (this.rxRunning && this.rxSources.length === 0) {
           HbCard() {
-            Text(this.rxRunning ? this.S().waitingSources : this.S().idleNoReceiverHint)
+            Text(this.S().waitingSources)
               .fontSize(TextSize.bodyMedium)
               .fontColor(Colors.foregroundSubtle);
           }
@@ -1617,36 +1604,6 @@ struct Index {
             }
           }
           .width('100%');
-        }
-
-        HbCard({ title: this.S().diagnostics }) {
-          Column({ space: Gap.sm }) {
-            Row({ space: Gap.sm }) {
-              Text(this.S().diagnosticsRefresh)
-                .fontSize(TextSize.labelSmall)
-                .fontColor(Colors.foreground)
-                .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
-                .backgroundColor(Colors.surface)
-                .borderRadius(Dimens.radiusSm)
-                .onClick(() => this.refreshDiagnostics());
-              Text(this.S().diagnosticsCopy)
-                .fontSize(TextSize.labelSmall)
-                .fontColor(Colors.foreground)
-                .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
-                .backgroundColor(Colors.surface)
-                .borderRadius(Dimens.radiusSm)
-                .onClick(() => this.copyText(this.diagText, this.S().diagnosticsCopied));
-            }
-            .width('100%');
-
-            Text(this.diagText.length > 0 ? this.diagText : '—')
-              .fontSize(9)
-              .fontFamily('monospace')
-              .fontColor(Colors.foregroundSubtle)
-              .width('100%');
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
         }
 
         Text(this.S().autoSaveHint)
