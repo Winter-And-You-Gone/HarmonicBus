@@ -220,17 +220,17 @@ export class SettingsSpec {
 
 /** BadgeSpec: status badge (pill). */
 export class BadgeSpec {
-  static readonly height: number = 20;
-  static readonly padX: number = 8;
-  static readonly padY: number = 2;
-  static readonly font: number = 10;
+  static readonly height: number = 24;
+  static readonly padX: number = 10;
+  static readonly padY: number = 3;
+  static readonly font: number = 12;
   static readonly gap: number = 4;
   static readonly borderAlpha: number = 0.0;
 }
 
 /** NoticeSpec: inline notice strip. */
 export class NoticeSpec {
-  static readonly padX: number = 8;
+  static readonly padX: number = 10;
   static readonly padY: number = 8;
   static readonly radius: number = 8;
   static readonly iconSize: number = 16;

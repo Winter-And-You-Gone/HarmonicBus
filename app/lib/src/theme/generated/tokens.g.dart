@@ -237,10 +237,10 @@ class TokSettings {
 class TokBadge {
   TokBadge._();
 
-  static const double height = 20.0;
-  static const double padX = 8.0;
-  static const double padY = 2.0;
-  static const double font = 10.0;
+  static const double height = 24.0;
+  static const double padX = 10.0;
+  static const double padY = 3.0;
+  static const double font = 12.0;
   static const double gap = 4.0;
   static const double borderAlpha = 0.0;
 }
@@ -249,7 +249,7 @@ class TokBadge {
 class TokNotice {
   TokNotice._();
 
-  static const double padX = 8.0;
+  static const double padX = 10.0;
   static const double padY = 8.0;
   static const double radius = 8.0;
   static const double iconSize = 16.0;
