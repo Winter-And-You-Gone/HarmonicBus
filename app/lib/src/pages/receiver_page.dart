@@ -483,30 +483,34 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                       label: HbSegmentChip(
                         // 自适应档把它当前选中的毫秒直接标出来，
                         // 否则用户看不出“自动”到底选了多少。
-                        label: autoTier
-                            ? '${s.autoTier} · ${targetMs.toStringAsFixed(0)}'
-                            : s.autoTier,
+                        label: s.autoTier,
+                        subLabel: autoTier
+                            ? '${targetMs.toStringAsFixed(0)} ms'
+                            : null,
                         selected: settings.jitterTier == JitterTier.auto,
                       ),
                     ),
                     ButtonSegment(
                       value: JitterTier.wired,
                       label: HbSegmentChip(
-                        label: '${s.wired} · 15',
+                        label: s.wired,
+                        subLabel: '15 ms',
                         selected: settings.jitterTier == JitterTier.wired,
                       ),
                     ),
                     ButtonSegment(
                       value: JitterTier.wifi,
                       label: HbSegmentChip(
-                        label: '${s.wifi} · 40',
+                        label: s.wifi,
+                        subLabel: '40 ms',
                         selected: settings.jitterTier == JitterTier.wifi,
                       ),
                     ),
                     ButtonSegment(
                       value: JitterTier.stable,
                       label: HbSegmentChip(
-                        label: '${s.stable} · 85',
+                        label: s.stable,
+                        subLabel: '85 ms',
                         selected: settings.jitterTier == JitterTier.stable,
                       ),
                     ),

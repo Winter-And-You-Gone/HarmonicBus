@@ -106,7 +106,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 运行中禁用已由 pages_test 覆盖，这里只验持久化。
-    await tester.tap(find.text('有线 · 15'));
+    await tester.tap(find.text('有线'));
     await tester.pump();
     await settings.flush();
 
@@ -148,7 +148,7 @@ void main() {
 
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('有线 · 15'));
+    await tester.tap(find.text('有线'));
     await tester.pump();
     // 未启动时顶部目标水位也应跟随设置档位（不必等下一次启动）。
     expect(find.text('目标水位 15 ms'), findsOneWidget);

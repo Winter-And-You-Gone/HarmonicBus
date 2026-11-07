@@ -299,6 +299,15 @@ export struct HbField {
 /** HbSegmented 参数。调用点直接传字面量以触发按引用传递。 */
 export class HbSegmentedParams {
   options: string[] = [];
+  /**
+   * 可选副文案（与 options 等长，缺省项可为空串）：给了就排成上下两行。
+   *
+   * 四档并排时「有线 · 15」这种单行串在窄屏上会被压成「有线 ·…」；
+   * 拆成两行后每档只需容纳最宽的一个词（Wi-Fi / 稳定），宽度立刻够用。
+   */
+  subLabels?: string[];
+  /** 各段等宽撑满（四档并排时用；语言/主题这种短文案用默认自适应即可）。 */
+  stretch?: boolean = false;
   selected: number = 0;
   onSelect: (index: number) => void = () => {
   };
@@ -311,21 +320,37 @@ export function HbSegmented(p: HbSegmentedParams) {
     ForEach(
       p.options,
       (label: string, index: number) => {
-        Text(label)
-          .fontSize(TextSize.labelMedium)
-          .fontColor(p.selected === index ? Colors.foreground : Colors.foregroundSubtle)
-          .padding({ left: Dimens.sm, right: Dimens.sm, top: 4, bottom: 4 })
-          .backgroundColor(p.selected === index ? Colors.panel : Color.Transparent)
-          .borderRadius(TabsSpec.itemRadius)
-          .border({
-            width: p.selected === index ? 1 : 0,
-            color: Colors.border,
-          })
-          .onClick(() => p.onSelect(index));
+        Column({ space: 1 }) {
+          Text(label)
+            .fontSize(TextSize.labelSmall)
+            .fontColor(p.selected === index ? Colors.foreground : Colors.foregroundSubtle)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+          if (p.subLabels !== undefined && p.subLabels.length > index &&
+            p.subLabels[index].length > 0) {
+            Text(p.subLabels[index])
+              .fontSize(TextSize.micro)
+              .fontColor(p.selected === index ? Colors.foregroundSubtle : Colors.foregroundSubtlest)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+        }
+        .alignItems(HorizontalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+        .layoutWeight(p.stretch === true ? 1 : 0)
+        .padding({ left: Dimens.sm, right: Dimens.sm, top: 3, bottom: 3 })
+        .backgroundColor(p.selected === index ? Colors.panel : Color.Transparent)
+        .borderRadius(TabsSpec.itemRadius)
+        .border({
+          width: p.selected === index ? 1 : 0,
+          color: Colors.border,
+        })
+        .onClick(() => p.onSelect(index));
       },
       (label: string) => label,
     );
   }
+  .width(p.stretch === true ? '100%' : 'auto')
   .padding(TabsSpec.pad)
   .backgroundColor(Colors.muted)
   .borderRadius(TabsSpec.radius);

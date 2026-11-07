@@ -1022,13 +1022,20 @@ struct Index {
                 options: [
                   // 自适应档把引擎当前选中的毫秒直接标出来；
                   // 否则用户看不出“自动”到底选了多少。
-                  this.jitterMs < 0
-                    ? `${this.S().autoTier} · ${this.rxTargetMs.toFixed(0)}`
-                    : this.S().autoTier,
-                  `${this.S().wired} · 15`,
-                  `${this.S().wifi} · 40`,
-                  `${this.S().stable} · 85`,
+                  this.S().autoTier,
+                  this.S().wired,
+                  this.S().wifi,
+                  this.S().stable,
                 ],
+                // 上下两行：上行档位名、下行延迟值。四档并排时单行串放不下
+                // （窄屏会被压成「有线 ·…」），拆行后每档只要容纳最宽的一个词。
+                subLabels: [
+                  this.jitterMs < 0 ? `${this.rxTargetMs.toFixed(0)} ms` : '',
+                  '15 ms',
+                  '40 ms',
+                  '85 ms',
+                ],
+                stretch: true,
                 selected: this.jitterMs < 0 ? 0 : this.jitterMs === 15 ? 1 : this.jitterMs === 40 ? 2 : 3,
                 onSelect: (index: number) => {
                   if (this.rxRunning) {

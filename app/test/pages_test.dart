@@ -288,18 +288,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.jitterTier, JitterTier.auto);
 
-    await tester.tap(find.text('有线 · 15'));
+    // 两行布局：上行档位名、下行延迟值（四档并排时单行串放不下，会被截断）。
+    expect(find.text('有线'), findsOneWidget);
+    expect(find.text('15 ms'), findsOneWidget);
+    expect(find.text('40 ms'), findsOneWidget);
+    expect(find.text('85 ms'), findsOneWidget);
+    // 旧单行串不应再出现。
+    expect(find.text('有线 · 15'), findsNothing);
+
+    await tester.tap(find.text('有线'));
     await tester.pump();
     expect(settings.jitterTier, JitterTier.wired);
     // 未启动：目标水位跟随档位。
     expect(find.text('目标水位 15 ms'), findsOneWidget);
 
-    await tester.tap(find.text('稳定 · 85'));
+    await tester.tap(find.text('稳定'));
     await tester.pump();
     expect(settings.jitterTier, JitterTier.stable);
     expect(find.text('目标水位 85 ms'), findsOneWidget);
 
-    await tester.tap(find.text('Wi-Fi · 40'));
+    await tester.tap(find.text('Wi-Fi'));
     await tester.pump();
     expect(settings.jitterTier, JitterTier.wifi);
     expect(find.text('目标水位 40 ms'), findsOneWidget);
