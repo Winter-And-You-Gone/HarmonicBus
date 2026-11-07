@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../bridge/api.dart';
-import '../bridge/platform_channel.dart';
 import '../diagnostics/app_logs.dart';
 import '../settings/settings_controller.dart';
 import '../theme/app_theme.dart';
@@ -54,16 +53,11 @@ class _SenderPageState extends State<SenderPage> {
   late final SettingsController _settings;
   StreamSubscription<List<DiscoveredHost>>? _discoverySub;
 
-  /// Android 采集状态（授权状态机 + AudioRecord 帧数），1s 轮询显示。
-  Timer? _captureTimer;
-
   /// 已经因为邀请自动连过一次的目标，避免重复触发。
   String? _autoConnectedTo;
 
   /// 本页发起的发送是否在跑：邀请轮询据此避开"正在发送"的情形。
   bool _sending = false;
-
-  String _captureStatus = '';
 
   final _manualCtrl = TextEditingController();
 
@@ -192,22 +186,13 @@ class _SenderPageState extends State<SenderPage> {
     // 额外 Timer 会在 widget 测试结束时留下 pending 定时器而报错。
     // 设备枚举只在 Windows 有意义：安卓采集源由系统屏幕采集决定。
     if (Platform.isWindows) unawaited(_loadAudioDevices());
-    // Android：采集授权/帧数状态轮询（"已连接但没声音"时直接看这里）。
-    if (Platform.isAndroid) {
-      _captureTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-        final status = await captureStatus();
-        if (mounted && status.isNotEmpty) {
-          setState(() => _captureStatus = status);
-        }
-      });
-    }
+    // Android 采集授权/帧数状态不再在页面上显示（用户要求去掉）；
+    // 需要排查时看 logcat 的 hb-capture / hb-host 即可。
   }
 
   @override
   void dispose() {
     _settings.removeListener(_onSettingsChanged);
-    _captureTimer?.cancel();
-    _captureTimer = null;
     _discoverySub?.cancel();
     unawaited(_bridge.stopPresence());
     _discoverySub = null;
@@ -624,15 +609,9 @@ class _SenderPageState extends State<SenderPage> {
                   message: s.silentCaptureHint,
                 ),
               ),
-            if (running && Platform.isAndroid && _captureStatus.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: Dimens.xs),
-                child: Text(
-                  '${s.captureState}：$_captureStatus',
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: c.textTertiary),
-                ),
-              ),
+            // 「采集状态：AWAITING_CONSENT frames=… bridge=… active=…」这行是
+            // 调试期用的平台内部状态，用户看不懂也不该看到（2026-11-07 用户要求去掉）。
+            // 真正的采集反馈由上面的静音提示条与页面状态徽章承担。
             const SizedBox(height: Dimens.md),
             // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
             // ——名字随会话握手已发出，采集设备在会话构造期固定。
@@ -654,6 +633,9 @@ class _SenderPageState extends State<SenderPage> {
                     onChanged: (v) => settings.deviceName = v,
                   ),
                 ),
+                // 采集设备只在 Windows 有枚举入口（WASAPI loopback）；
+                // Android/HarmonyOS 的系统声音采集由平台决定，没有可选项，
+                // 不显示这一行。
                 if (Platform.isWindows)
                   HbSettingsRow(
                     title: s.inputDevice,
@@ -668,11 +650,6 @@ class _SenderPageState extends State<SenderPage> {
                       enabled: _audioDevicesLoaded && !_switchingDevice,
                       onChanged: _onCaptureDeviceChanged,
                     ),
-                  )
-                else
-                  HbSettingsRow(
-                    title: s.inputDevice,
-                    controlWidth: TokSettings.controlWidthWide,
                   ),
               ],
             ),

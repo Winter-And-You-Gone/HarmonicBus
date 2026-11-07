@@ -1237,14 +1237,8 @@ struct Index {
                 },
               });
             }
-            // 采集设备行：只留标题，不再写“由系统屏幕采集决定”这句说明。
-            HbSettingsRow({
-              title: this.S().inputDevice,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              Text('')
-                .fontSize(TextSize.bodySmall);
-            }
+            // 采集设备行已移除：HarmonyOS 的系统声音采集由平台决定，没有可选项，
+            // 只留一个空标题行对用户没有信息量（2026-11-07 用户要求去掉）。
           }
           .width('100%');
         }
