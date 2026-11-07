@@ -665,6 +665,7 @@ struct Index {
     this.txRunning = false;
     this.txConnected = false;
     this.txSent = 0;
+    this.txError = '';
   }
 
   private chartFor(streamId: number): MetricsChart {
@@ -1198,13 +1199,22 @@ struct Index {
         // Flutter 那边就是一个裸 Row（徽章 + Spacer + FilledButton），
         // 外层加卡片只会在上方多出一圈边框与内距。
         Row({ space: Gap.sm }) {
+          // 四态与 Flutter 的 linkStateLabel / _linkTone 一一对应：
+          // idle→neutral、connecting→info、reconnecting→warn、connected→ok。
+          // 之前只映射三态，「重连中」会退化成「连接中」。
           HbBadge({
-            label: this.txConnected
+            label: this.linkName() === 'connected'
               ? this.S().linkConnected
-              : this.txRunning
-                ? this.S().linkConnecting
-                : this.S().linkIdle,
-            tone: this.txConnected ? Tone.Ok : this.txRunning ? Tone.Info : Tone.Neutral,
+              : this.linkName() === 'reconnecting'
+                ? this.S().linkReconnecting
+                : this.linkName() === 'connecting'
+                  ? this.S().linkConnecting
+                  : this.S().linkIdle,
+            tone: this.linkName() === 'connected'
+              ? Tone.Ok
+              : this.linkName() === 'reconnecting'
+                ? Tone.Warn
+                : this.linkName() === 'connecting' ? Tone.Info : Tone.Neutral,
           });
           Blank();
           HbButton({
@@ -1224,7 +1234,9 @@ struct Index {
         }
         .width('100%');
 
-        if (this.txError.length > 0) {
+        // 与 Flutter 一致：只在「运行中且未连上」时显示连接问题；
+        // 停止后残留的旧错误不再挂横幅。
+        if (this.txRunning && !this.txConnected && this.txError.length > 0) {
           HbNotice({
             message: `${this.S().connectionIssue}: ${this.txError}`,
             tone: Tone.Bad,
@@ -1342,21 +1354,33 @@ struct Index {
               this.hosts,
               (host: DiscoveredReceiver) => {
                 Row({ space: Gap.sm }) {
+                  // 单选圆点：与「手动输入」那一行同一个画法（两个同心圆，
+                  // 因为 ArkUI 的 Circle 对半透明描边会裁成半月）。
+                  // Flutter 侧是 Material 的 radio 图标（14px），这里对齐同一观感。
+                  Stack() {
+                    Circle({ width: 14, height: 14 })
+                      .fill(this.selectedAddress === host.address
+                        ? Colors.foreground
+                        : Colors.foregroundSubtle);
+                    if (this.selectedAddress !== host.address) {
+                      Circle({ width: 10, height: 10 })
+                        .fill(Colors.panel);
+                    }
+                  }
+                  .width(14)
+                  .height(14);
                   Column({ space: 2 }) {
                     Text(host.name)
                       .fontSize(TextSize.bodyMedium)
-                      .fontColor(Colors.foreground);
-                    Text(host.address)
+                      .fontColor(host.stale ? Colors.foregroundSubtle : Colors.foreground);
+                    Text(host.stale
+                      ? `${host.address} · ${this.S().deviceMaybeOffline}`
+                      : host.address)
                       .fontSize(TextSize.bodySmall)
                       .fontColor(Colors.foregroundSubtlest);
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start);
-                  Text(this.selectedAddress === host.address ? '✓' : '→')
-                    .fontSize(TextSize.bodyMedium)
-                    .fontColor(
-                      this.selectedAddress === host.address ? Colors.info : Colors.foregroundSubtlest,
-                    );
                 }
                 .width('100%')
                 .padding({ left: Dimens.sm, right: Dimens.sm, top: 6, bottom: 6 })
@@ -1440,7 +1464,7 @@ struct Index {
                   .fontSize(TextSize.labelSmall)
                   .fontColor(Colors.foregroundSubtlest);
                 Text(this.txRunning && this.txConnected ? `${this.txRtt.toFixed(0)} ms` : '—')
-                  .fontSize(TextSize.titleSmall)
+                  .fontSize(TextSize.displaySmall)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Colors.foreground);
               }
@@ -1451,7 +1475,7 @@ struct Index {
                   .fontSize(TextSize.labelSmall)
                   .fontColor(Colors.foregroundSubtlest);
                 Text(this.txRunning ? `${this.txSent}` : '—')
-                  .fontSize(TextSize.titleSmall)
+                  .fontSize(TextSize.displaySmall)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Colors.foreground);
               }
@@ -1480,8 +1504,11 @@ struct Index {
           .alignItems(HorizontalAlign.Start);
         }
 
-        // 诊断日志卡片已移除：日志写入应用私有目录 logs/（只保留最近 24 小时），
-        // 界面不再展示（用户要求 2026-11-07）。
+        // 指标口径说明（与 Flutter 的 senderFootnote 同一句、同一位置）。
+        Text(this.S().senderFootnote)
+          .fontSize(TextSize.bodySmall)
+          .fontColor(Colors.foregroundSubtle)
+          .width('100%');
       }
       .width('100%')
       .padding(Dimens.lg)

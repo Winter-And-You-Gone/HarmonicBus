@@ -65,6 +65,8 @@ export interface DiscoveredReceiver {
   host: string;
   port: number;
   address: string;
+  /** 很久没播报：可能已离线，界面灰显但不移除（Rust 侧 JSON 已带 stale）。 */
+  stale: boolean;
 }
 
 const EMPTY_RECEIVER: ReceiverState = {
