@@ -29,7 +29,6 @@ class Strings {
     required this.unmute,
     required this.senderTitle,
     required this.targetHost,
-    required this.discoveredHosts,
     required this.discoverySearching,
     required this.discoveryEmpty,
     required this.deviceMaybeOffline,
@@ -47,7 +46,6 @@ class Strings {
     required this.defaultGroup,
     required this.groupPassword,
     required this.groupPasswordHint,
-    required this.groupHint,
     required this.groupNameLabel,
     required this.groupNameHint,
     required this.startSending,
@@ -173,9 +171,6 @@ class Strings {
   final String senderTitle;
   final String targetHost;
 
-  /// 发现区小标题（自动发现）。
-  final String discoveredHosts;
-
   /// 发现列表为空且无错误时的搜索提示。
   final String discoverySearching;
 
@@ -222,9 +217,6 @@ class Strings {
 
   /// 群组口令输入提示。
   final String groupPasswordHint;
-
-  /// 群组说明（采集端群组卡片）。
-  final String groupHint;
 
   /// 群组名输入框标签（运行页可编辑的群组名）。
   final String groupNameLabel;
@@ -400,7 +392,6 @@ class Strings {
     unmute: '取消静音',
     senderTitle: '采集端 · 发送',
     targetHost: '目标主机',
-    discoveredHosts: '自动发现',
     discoverySearching: '正在搜索接收端…',
     discoveryEmpty: '暂未发现接收端，请确认接收端已启动并处于同一局域网',
     deviceMaybeOffline: '可能已离线',
@@ -418,7 +409,6 @@ class Strings {
     defaultGroup: '默认群组',
     groupPassword: '群组口令',
     groupPasswordHint: '群组未设口令时留空',
-    groupHint: '只有同群组的设备能互相发现和连接；不同群组完全隔离。',
     groupNameLabel: '群组名称',
     groupNameHint: '留空 = 默认群组',
     startSending: '开始发送',
@@ -534,7 +524,6 @@ class Strings {
     unmute: 'Unmute',
     senderTitle: 'Capture · Send',
     targetHost: 'Target host',
-    discoveredHosts: 'Discovered',
     discoverySearching: 'Searching for receivers…',
     discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
     deviceMaybeOffline: 'Maybe offline',
@@ -553,7 +542,6 @@ class Strings {
     defaultGroup: 'Default group',
     groupPassword: 'Group password',
     groupPasswordHint: 'Leave empty if the group has no password',
-    groupHint: 'Only devices in the same group discover and connect to each other; other groups stay isolated.',
     groupNameLabel: 'Group name',
     groupNameHint: 'Empty = default group',
     startSending: 'Start sending',

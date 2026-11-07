@@ -57,7 +57,8 @@ void main() {
       tester.widget<Text>(find.byKey(shellContentTitleKey)).data,
       '采集端 · 发送',
     );
-    expect(find.text('自动发现'), findsOneWidget);
+    // 「自动发现」小标题已移除（2026-11-07 用户要求）。
+    expect(find.text('自动发现'), findsNothing);
     // 导航靠侧栏，不再有 AppBar 返回箭头。
     expect(find.byType(BackButton), findsNothing);
   });
@@ -99,7 +100,10 @@ void main() {
     await tester.pump(); // 侧栏切换是同步 setState，无路由转场
     expect(find.text('采集端 · 发送'), findsOneWidget);
     expect(find.text('未连接'), findsOneWidget);
-    expect(find.text('自动发现'), findsOneWidget);
+    // 「自动发现」小标题已移除（2026-11-07 用户要求）。
+    expect(find.text('自动发现'), findsNothing);
+    // 群组说明「只有同群组的设备…」也已移除。
+    expect(find.textContaining('只有同群组'), findsNothing);
     // MockBridge 先推空列表：搜索中。
     expect(find.text('正在搜索接收端…'), findsOneWidget);
 

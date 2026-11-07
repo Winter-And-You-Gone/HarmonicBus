@@ -1242,9 +1242,9 @@ struct Index {
         }
 
         // 群组：只有同群组的接收端可见/可入会；运行中禁用。
+        // 分组说明文案已去掉（用户要求 2026-11-07）：标题下直接是输入行。
         HbSettingsGroup({
           title: this.S().group,
-          description: this.S().groupHint,
         }) {
           Column() {
             HbSettingsRow({
@@ -1284,9 +1284,6 @@ struct Index {
 
         HbCard({ title: this.S().targetHost }) {
           Column({ space: Gap.sm }) {
-            Text(this.S().discoveredHosts)
-              .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.foregroundSubtlest);
             if (this.hosts.length === 0) {
               Text(this.S().discoverySearching)
                 .fontSize(TextSize.bodySmall)

@@ -53,7 +53,8 @@ void main() {
     final (_, settings) = await pumpShell(tester, lastRole: AppRole.capture);
     expect(settings.lastRole, AppRole.capture);
     expect(contentTitle(tester), '采集端 · 发送');
-    expect(find.text('自动发现'), findsOneWidget);
+    // 「自动发现」小标题已移除（2026-11-07 用户要求）。
+    expect(find.text('自动发现'), findsNothing);
   });
 
   testWidgets('切页保活：采集端手动输入与发现列表在切走再回来后仍在', (tester) async {

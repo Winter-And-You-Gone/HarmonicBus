@@ -655,11 +655,9 @@ class _SenderPageState extends State<SenderPage> {
             const SizedBox(height: Dimens.md),
             // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
             // 会话不会因改名迁移到别的群组）。版式同「本机」。
-            // 群组描述放在**分组标题下面**（卡片外），与鸿蒙端一致。
-            // 之前它挂在「群组名称」行的 description 上，两端位置不同。
+            // 分组说明文案已去掉（用户要求 2026-11-07）：标题下直接是输入行。
             HbSettingsGroup(
               title: s.group,
-              description: s.groupHint,
               children: [
                 HbSettingsRow(
                   isFirst: true,
@@ -711,17 +709,6 @@ class _SenderPageState extends State<SenderPage> {
                   icon: const Icon(Icons.refresh_outlined, size: 16),
                 ),
               ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                s.discoveredHosts,
-                style: TextStyle(
-                  fontSize: TokText.bodyMedium,
-                  height: 24 / TokText.bodyMedium,
-                  color: c.foregroundSubtle,
-                ),
-              ),
             ),
             const SizedBox(height: 16),
             HbCard(
