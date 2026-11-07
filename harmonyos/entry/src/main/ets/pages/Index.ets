@@ -1400,18 +1400,24 @@ struct Index {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Colors.foreground);
               }
+              // 第三列是电平：标签 + 进度条（与 Flutter 的 _StatTile +
+              // LevelBar 同构）。之前条是单独一行通栏画的，看起来像
+              // "三个字段下面只有一根条"，也没有标签。
               Column({ space: 2 }) {
-                Text(this.S().captureState)
+                Text(this.S().level)
                   .fontSize(TextSize.labelSmall)
                   .fontColor(Colors.foregroundSubtlest);
-                Text(this.txRunning ? `${this.captureChunks}` : '—')
-                  .fontSize(TextSize.titleSmall)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(Colors.foreground);
+                Row() {
+                  this.LevelBarView(this.txRunning ? this.txMeter.current : 0, this.txMeter.colour);
+                }
+                .width('100%')
+                .padding({ top: 6 });
               }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start);
             }
-            .width('100%');
-            this.LevelBarView(this.txRunning ? this.txMeter.current : 0, this.txMeter.colour);
+            .width('100%')
+            .alignItems(VerticalAlign.Top);
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start);
