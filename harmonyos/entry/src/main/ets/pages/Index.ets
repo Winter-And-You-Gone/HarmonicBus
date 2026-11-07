@@ -1376,44 +1376,45 @@ struct Index {
           .alignItems(HorizontalAlign.Start);
         }
 
-        if (this.txRunning) {
-          HbCard() {
-            Column({ space: Gap.sm }) {
-              Row({ space: Gap.lg }) {
-                Column({ space: 2 }) {
-                  Text(this.S().rtt)
-                    .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.foregroundSubtlest);
-                  Text(`${this.txRtt.toFixed(0)} ms`)
-                    .fontSize(TextSize.titleSmall)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(Colors.foreground);
-                }
-                Column({ space: 2 }) {
-                  Text(this.S().packetsSent)
-                    .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.foregroundSubtlest);
-                  Text(`${this.txSent}`)
-                    .fontSize(TextSize.titleSmall)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(Colors.foreground);
-                }
-                Column({ space: 2 }) {
-                  Text(this.S().captureState)
-                    .fontSize(TextSize.labelSmall)
-                    .fontColor(Colors.foregroundSubtlest);
-                  Text(`${this.captureChunks}`)
-                    .fontSize(TextSize.titleSmall)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(Colors.foreground);
-                }
+        // 指标卡常显（与 Flutter 端一致）：未发送时用「—」占位，避免用户
+        // 以为鸿蒙端没有 RTT / 已发包 / 电平这几项（之前整块卡被
+        // `if (txRunning)` 包住，空闲时完全看不到）。
+        HbCard() {
+          Column({ space: Gap.sm }) {
+            Row({ space: Gap.lg }) {
+              Column({ space: 2 }) {
+                Text(this.S().rtt)
+                  .fontSize(TextSize.labelSmall)
+                  .fontColor(Colors.foregroundSubtlest);
+                Text(this.txRunning && this.txConnected ? `${this.txRtt.toFixed(0)} ms` : '—')
+                  .fontSize(TextSize.titleSmall)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Colors.foreground);
               }
-              .width('100%');
-              this.LevelBarView(this.txMeter.current, this.txMeter.colour);
+              Column({ space: 2 }) {
+                Text(this.S().packetsSent)
+                  .fontSize(TextSize.labelSmall)
+                  .fontColor(Colors.foregroundSubtlest);
+                Text(this.txRunning ? `${this.txSent}` : '—')
+                  .fontSize(TextSize.titleSmall)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Colors.foreground);
+              }
+              Column({ space: 2 }) {
+                Text(this.S().captureState)
+                  .fontSize(TextSize.labelSmall)
+                  .fontColor(Colors.foregroundSubtlest);
+                Text(this.txRunning ? `${this.captureChunks}` : '—')
+                  .fontSize(TextSize.titleSmall)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Colors.foreground);
+              }
             }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start);
+            .width('100%');
+            this.LevelBarView(this.txRunning ? this.txMeter.current : 0, this.txMeter.colour);
           }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start);
         }
 
         // 诊断日志卡片已移除：日志写入应用私有目录 logs/（只保留最近 24 小时），
