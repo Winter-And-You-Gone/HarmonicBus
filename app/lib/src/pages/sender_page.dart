@@ -12,7 +12,6 @@ import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
-import '../widgets/diagnostics_log_card.dart';
 import '../widgets/hb_card.dart';
 import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
@@ -852,9 +851,8 @@ class _SenderPageState extends State<SenderPage> {
                   ?.copyWith(color: c.textTertiary),
             ),
             const SizedBox(height: Dimens.md),
-            // 桌面端的日志改为直接落盘（安装目录 logs\，只留最近一天），
-            // 界面上的「诊断日志（仅内存）」卡片只保留在移动端。
-            if (!Platform.isWindows) const DiagnosticsLogCard(),
+            // 诊断日志卡片已移除：日志改为写文件（AppLogs，各平台自己的目录，
+            // 只保留最近 24 小时），界面不再展示，用户要求 2026-11-07。
           ],
         );
       },

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
@@ -10,7 +8,6 @@ import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
-import 'package:harmonic_bus/src/widgets/diagnostics_log_card.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
 import 'package:harmonic_bus/src/widgets/metrics_chart.dart';
 import 'package:harmonic_bus/src/widgets/mute_button.dart';
@@ -202,12 +199,10 @@ void main() {
     await tester.tap(find.byKey(navCaptureKey));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    // 桌面端日志直接写文件（安装目录 logs\，只留最近一天），
-    // 界面上不再有「诊断日志（仅内存）」卡片；移动端仍保留。
-    if (Platform.isWindows) {
-      expect(find.byType(DiagnosticsLogCard), findsNothing);
-      expect(find.text('诊断日志（仅内存）'), findsNothing);
-    }
+    // 诊断日志卡片已移除（2026-11-07）：日志改为写文件
+    // （AppLogs，各平台自己的目录，只保留最近 24 小时），界面不再展示。
+    expect(find.text('诊断日志（仅内存）'), findsNothing);
+    expect(find.text('Diagnostics log (memory only)'), findsNothing);
   });
 
   testWidgets('采集端：自动发现不可用时提示，手动输入仍可开始', (tester) async {

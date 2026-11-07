@@ -2,15 +2,19 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-/// 应用日志：**写在软件安装目录下**（`<exe 所在目录>\logs`），不落 C 盘。
+import '../bridge/platform_channel.dart';
+
+/// 应用日志：**写在软件自己的目录下**，Windows 是安装目录、Android 是应用私有目录。
 ///
 /// 设计要点：
 /// * **保留最近一天**：按天一个文件 `app-YYYY-MM-DD.log`，启动时与跨天时
 ///   把 24 小时之前的文件删掉，磁盘占用有上界；
-/// * **安装目录优先**：`Platform.resolvedExecutable` 的父目录就是安装目录，
-///   对绿色版（T:\HarmonicBus）和安装版都成立。装到 Program Files 时目录
-///   可能不可写，这时退到 `%LOCALAPPDATA%\HarmonicBus\logs`，并在日志里
-///   记一行说明——绝不因为写日志失败影响主流程；
+/// * **目录优先级**：
+///   - Windows：`Platform.resolvedExecutable` 的父目录（安装目录），对绿色版
+///     （T:\HarmonicBus）和安装版都成立；装到 Program Files 时目录可能不可写，
+///     这时退到 `%LOCALAPPDATA%\HarmonicBus\logs`。
+///   - Android：`<应用私有目录>/files/logs`（比 cache 耐系统清理）；
+///     拿不到时退到 `<cache>/logs`。两者都在应用沙箱内，卸载即清除。
 /// * **同步追加**：每秒一行，直接 append 不需要维持打开的文件句柄，进程被杀
 ///   也不会留下半截缓冲。
 class AppLogs {
@@ -25,6 +29,29 @@ class AppLogs {
   static Directory? _dir;
   static String? _dayKey;
   static bool _fallback = false;
+  static bool _firstWriteConfirmed = false;
+
+  /// Android 私有 files 目录（由 [init] 从平台通道取回；取不到为 null）。
+  static String? _androidFilesDir;
+
+  /// 启动时调用一次：Android 先问原生要 `files` 目录，再解析并建立日志目录，
+  /// 顺手清掉超过 24 小时的旧文件。失败静默（日志绝不能影响主流程）。
+  static Future<void> init() async {
+    if (Platform.isAndroid) {
+      try {
+        _androidFilesDir = await androidFilesDir();
+      } on Object catch (error) {
+        debugPrint('AppLogs: androidFilesDir failed: $error');
+      }
+    }
+    final dir = directory();
+    if (dir != null) _prune(dir, DateTime.now());
+    // 现场排查用：日志实际写到哪、是否退到了次选目录。
+    debugPrint(
+      'AppLogs: dir=${dir?.path} fallback=$_fallback '
+      'file=${currentFilePath()}',
+    );
+  }
 
   /// 日志目录；拿不到可用目录时返回 null（调用方应静默降级）。
   static Directory? directory() {
@@ -35,35 +62,50 @@ class AppLogs {
   }
 
   static Directory? _resolveDirectory() {
-    if (!Platform.isWindows) {
-      // 非桌面平台没有"安装目录"概念，也不在本次需求范围内。
-      return null;
-    }
+    final sep = Platform.pathSeparator;
     final candidates = <Directory>[];
-    try {
-      final exe = File(Platform.resolvedExecutable);
-      final dir = exe.parent;
-      candidates.add(Directory('${dir.path}${Platform.pathSeparator}logs'));
-    } on Object {
-      // 忽略：继续尝试下一候选。
-    }
-    final local = Platform.environment['LOCALAPPDATA'];
-    if (local != null && local.isNotEmpty) {
-      candidates.add(
-        Directory(
-          '$local${Platform.pathSeparator}HarmonicBus'
-          '${Platform.pathSeparator}logs',
-        ),
-      );
+    if (Platform.isWindows) {
+      try {
+        final exe = File(Platform.resolvedExecutable);
+        final dir = exe.parent;
+        candidates.add(Directory('${dir.path}${sep}logs'));
+      } on Object {
+        // 忽略：继续尝试下一候选。
+      }
+      final local = Platform.environment['LOCALAPPDATA'];
+      if (local != null && local.isNotEmpty) {
+        candidates.add(Directory('$local${sep}HarmonicBus${sep}logs'));
+      }
+    } else if (Platform.isAndroid) {
+      // Android：优先原生给的 files 目录（持久私有目录），其次是
+      // `Directory.systemTemp`（应用 cache）的父目录下的 files，
+      // 最后退回 cache/logs。cache 可能被系统随时清掉，所以排在最后。
+      final filesDir = _androidFilesDir;
+      if (filesDir != null && filesDir.isNotEmpty) {
+        candidates.add(Directory('$filesDir${sep}logs'));
+      }
+      try {
+        final cache = Directory.systemTemp;
+        final dataDir = cache.parent;
+        candidates.add(Directory('${dataDir.path}${sep}files${sep}logs'));
+      } on Object {
+        // 忽略：继续尝试下一候选。
+      }
+      try {
+        candidates.add(Directory('${Directory.systemTemp.path}${sep}logs'));
+      } on Object {
+        // 忽略：全部失败就当没有可用目录。
+      }
+    } else {
+      // 其余平台（Linux/macOS/iOS）当前不在交付范围内。
+      return null;
     }
     for (var i = 0; i < candidates.length; i++) {
       final candidate = candidates[i];
       try {
         candidate.createSync(recursive: true);
         // 真写一次验证可写：Program Files 下 createSync 可能"成功"但写入失败。
-        final probe = File(
-          '${candidate.path}${Platform.pathSeparator}.write-probe',
-        );
+        final probe = File('${candidate.path}$sep.write-probe');
         probe.writeAsStringSync('ok');
         probe.deleteSync();
         _fallback = i > 0;
@@ -99,6 +141,12 @@ class AppLogs {
     try {
       File('${dir.path}${Platform.pathSeparator}$_prefix$day$_suffix')
           .writeAsStringSync(line, mode: FileMode.append, flush: true);
+      if (!_firstWriteConfirmed) {
+        _firstWriteConfirmed = true;
+        // 只打一次：确认日志真的落盘了（Android 私有目录外部读不到，
+        // 现场排查时这一行是"日志在用"的唯一证据）。
+        debugPrint('AppLogs: first line written to ${currentFilePath()}');
+      }
     } on Object catch (error) {
       // 写失败就停用，避免每秒抛一次。
       debugPrint('AppLogs: write failed, logging disabled: $error');
@@ -128,7 +176,7 @@ class AppLogs {
     }
   }
 
-  /// 供界面显示：是否退到了 LOCALAPPDATA。
+  /// 供界面显示：是否退到了次选目录（Windows 的 LOCALAPPDATA / Android 的 cache）。
   static bool get usingFallbackDirectory => _fallback;
 
   static String _dayKeyOf(DateTime t) =>

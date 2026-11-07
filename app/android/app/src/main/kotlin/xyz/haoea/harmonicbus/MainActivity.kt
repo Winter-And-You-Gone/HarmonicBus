@@ -105,6 +105,10 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "diagnostics" -> result.success(buildDiagnostics())
+                    // 日志目录：应用私有 files 目录，Dart 侧 AppLogs 把日志写在
+                    // 其 logs/ 子目录里（只保留最近 24 小时）。cache 会被系统清，
+                    // 所以这里给 files。
+                    "logDir" -> result.success(applicationContext.filesDir.absolutePath)
                     "captureStatus" -> result.success(
                         "${machine.state} frames=${CaptureForegroundService.framesRead.get()} " +
                             "bridge=${CaptureBridge.available} active=${CaptureBridge.isSenderActive()}",

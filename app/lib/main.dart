@@ -18,8 +18,13 @@ import 'src/theme/app_theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 启动即写一行日志：桌面端的日志是落盘的（软件安装目录 logs\，只留最近
-  // 一天），没有这行的话，用户只有在采集端真正发送时才会看到文件出现。
+  // 日志目录先就位：Android 需要问原生要 files 目录（Dart 侧拿不到权威路径）。
+  // 失败静默——写日志永远不能影响启动。
+  await AppLogs.init();
+
+  // 启动即写一行日志：日志落盘到软件自己的目录（Windows 安装目录、Android
+  // 应用私有 files/logs），只保留最近一天；没有这行的话，用户只有在采集端
+  // 真正发送时才会看到文件出现。
   AppLogs.add(
     'app start version=${Strings.of(AppLocale.zh).versionFooter} '
     'exe=${Platform.resolvedExecutable} '

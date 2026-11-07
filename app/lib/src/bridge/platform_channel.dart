@@ -59,3 +59,16 @@ Future<String> captureStatus() async {
     return '';
   }
 }
+
+/// Android 应用私有目录（`context.filesDir`）。日志写在它的 `logs/` 子目录，
+/// 不用 cache——cache 会被系统随时清理。非 Android 或异常时返回 null。
+Future<String?> androidFilesDir() async {
+  if (!Platform.isAndroid) return null;
+  try {
+    final dir = await platformChannel.invokeMethod<String>('logDir');
+    return (dir != null && dir.isNotEmpty) ? dir : null;
+  } on Object catch (error) {
+    debugPrint('platform_channel: logDir failed: $error');
+    return null;
+  }
+}

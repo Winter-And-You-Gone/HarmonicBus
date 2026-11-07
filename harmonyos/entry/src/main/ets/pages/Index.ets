@@ -161,7 +161,6 @@ struct Index {
 
   // Diagnostics
   @State diagText: string = '';
-  @State logVersion: number = 0;
   /**
    * 主题版本号。调色板是模块级普通变量，ArkUI 不会因它变化而重建界面；
    * 改这个 @State 会让根组件重新 build，配合下面 ForEach 的 key 变化，
@@ -619,7 +618,6 @@ struct Index {
         parts.push(`err=${this.txError}`);
       }
       DiagnosticsLog.add(parts.join(' '));
-      this.logVersion++;
     }, 1000);
   }
 
@@ -1421,7 +1419,8 @@ struct Index {
           }
         }
 
-        this.DiagnosticsLogCard();
+        // 诊断日志卡片已移除：日志写入应用私有目录 logs/（只保留最近 24 小时），
+        // 界面不再展示（用户要求 2026-11-07）。
       }
       .width('100%')
       .padding(Dimens.lg)
@@ -1438,53 +1437,6 @@ struct Index {
 
   }
 
-  @Builder
-  DiagnosticsLogCard() {
-    HbCard({ title: this.S().diagnosticsLog }) {
-      Column({ space: Gap.xs }) {
-        Row({ space: Gap.sm }) {
-          Text(this.S().diagnosticsLogHint)
-            .fontSize(TextSize.labelSmall)
-            .fontColor(Colors.foregroundSubtlest)
-            .layoutWeight(1);
-          Text(this.S().logClear)
-            .fontSize(TextSize.labelSmall)
-            .fontColor(Colors.foreground)
-            .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
-            .backgroundColor(Colors.surface)
-            .borderRadius(Dimens.radiusSm)
-            .onClick(() => {
-              DiagnosticsLog.clear();
-              this.logVersion++;
-            });
-          Text(this.S().logCopy)
-            .fontSize(TextSize.labelSmall)
-            .fontColor(Colors.foreground)
-            .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
-            .backgroundColor(Colors.surface)
-            .borderRadius(Dimens.radiusSm)
-            .onClick(() => this.copyText(DiagnosticsLog.tail(240), this.S().logCopied));
-        }
-        .width('100%');
-
-        if (DiagnosticsLog.isEmpty) {
-          Text(this.S().logEmpty)
-            .fontSize(TextSize.labelSmall)
-            .fontColor(Colors.foregroundSubtlest);
-        } else {
-          Text(DiagnosticsLog.tail(20))
-            .fontSize(9)
-            .fontColor(Colors.foregroundSubtle)
-            .fontFamily('monospace')
-            .width('100%')
-            .maxLines(12)
-            .textOverflow({ overflow: TextOverflow.Ellipsis });
-        }
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start);
-    }
-  }
 
   @Builder
   SettingsView() {
