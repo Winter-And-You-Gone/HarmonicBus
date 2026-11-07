@@ -13,8 +13,10 @@ import '../bridge/platform_channel.dart';
 ///   - Windows：`Platform.resolvedExecutable` 的父目录（安装目录），对绿色版
 ///     （T:\HarmonicBus）和安装版都成立；装到 Program Files 时目录可能不可写，
 ///     这时退到 `%LOCALAPPDATA%\HarmonicBus\logs`。
-///   - Android：`<应用私有目录>/files/logs`（比 cache 耐系统清理）；
-///     拿不到时退到 `<cache>/logs`。两者都在应用沙箱内，卸载即清除。
+///   - Android：`/sdcard/Android/data/<包名>/files/logs`（**外部私有目录**）——
+///     App 无需权限即可写，且 adb pull / USB 文件传输能直接读，现场取证
+///     不用 root、不用 debug 包；卸载即清理。外部存储不可用时退回应用内部
+///     `files/logs`，再次是 `<cache>/logs`。
 /// * **同步追加**：每秒一行，直接 append 不需要维持打开的文件句柄，进程被杀
 ///   也不会留下半截缓冲。
 class AppLogs {

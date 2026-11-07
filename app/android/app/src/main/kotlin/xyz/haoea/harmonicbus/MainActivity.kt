@@ -105,10 +105,17 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     "diagnostics" -> result.success(buildDiagnostics())
-                    // 日志目录：应用私有 files 目录，Dart 侧 AppLogs 把日志写在
-                    // 其 logs/ 子目录里（只保留最近 24 小时）。cache 会被系统清，
-                    // 所以这里给 files。
-                    "logDir" -> result.success(applicationContext.filesDir.absolutePath)
+                    "logDir" -> {
+                        // 日志目录：优先用**外部私有目录**
+                        // （/sdcard/Android/data/<包名>/files），原因：
+                        //   1. App 无需任何权限即可写；
+                        //   2. adb pull / USB 文件传输能直接读，现场取证不用 root、不用 debug 包；
+                        //   3. 卸载即清理，不会在用户存储里留垃圾。
+                        // 外部存储未挂载时退回应用内部 files 目录（仍可用，只是 adb 读不到）。
+                        val external = applicationContext.getExternalFilesDir(null)
+                        val dir = external ?: applicationContext.filesDir
+                        result.success(dir.absolutePath)
+                    }
                     "captureStatus" -> result.success(
                         "${machine.state} frames=${CaptureForegroundService.framesRead.get()} " +
                             "bridge=${CaptureBridge.available} active=${CaptureBridge.isSenderActive()}",
