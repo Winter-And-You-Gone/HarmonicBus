@@ -1305,10 +1305,12 @@ struct Index {
             .fontColor(Colors.foreground)
             .layoutWeight(1)
             .textAlign(TextAlign.Start);
-          Text(this.S().discoveryRetry)
-            .fontSize(TextSize.bodySmall)
-            .fontColor(this.txRunning ? Colors.foregroundSubtlest : Colors.foreground)
-            .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
+          Image($rawfile('ic_refresh.svg'))
+            .width(ControlSpec.iconSize)
+            .height(ControlSpec.iconSize)
+            .fillColor(this.txRunning ? Colors.foregroundSubtlest : Colors.foreground)
+            .objectFit(ImageFit.Contain)
+            .opacity(this.txRunning ? 0.5 : 1)
             .onClick(() => {
               if (this.txRunning) {
                 return;
@@ -1323,9 +1325,18 @@ struct Index {
         HbCard() {
           Column({ space: Gap.sm }) {
             if (this.hosts.length === 0) {
-              Text(this.S().discoverySearching)
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest);
+              // 与 Flutter 一致：14x14 的转圈图标 + 8px 间距 + 文案。
+              Row({ space: Gap.sm }) {
+                LoadingProgress()
+                  .width(14)
+                  .height(14)
+                  .color(Colors.foregroundSubtle);
+                Text(this.S().discoverySearching)
+                  .fontSize(TextSize.bodySmall)
+                  .fontColor(Colors.foregroundSubtlest)
+                  .layoutWeight(1);
+              }
+              .width('100%');
             }
             ForEach(
               this.hosts,

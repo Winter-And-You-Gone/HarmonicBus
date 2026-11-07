@@ -280,6 +280,9 @@ export struct HbField {
         .padding({ left: ControlSpec.fieldPadXMobile, right: ControlSpec.fieldPadXMobile })
         .enabled(this.isEnabled)
         .type(this.password ? InputType.Password : InputType.Normal)
+      // 关掉系统自带的「显示/隐藏密码」眼睛图标：用户在 2026-11-08 要求去掉，
+      // 两端输入框只保留纯文本/密文输入，不带额外按钮。
+      .showPasswordIcon(false)
         .onChange((value: string) => this.onText(value));
       if (this.label.length > 0) {
         Text(this.label)
