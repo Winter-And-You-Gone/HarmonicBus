@@ -429,6 +429,19 @@ struct Index {
     this.rxSources = state.sources;
     this.rxMaxGap = state.maxArrivalGapMs;
     this.rxAvgGap = state.avgArrivalGapMs;
+    // 接收端每秒指标落盘（与 Flutter 同口径）：RTT / 抖动 / 水位 / 目标 /
+    // 欠载 / 漂移 / 电平。诊断卡片已移除，这里是唯一的现场数据来源；
+    // AppLogs 等价的按天文件只保留 24 小时。
+    for (const source of state.sources) {
+      DiagnosticsLog.add(
+        `rx src=${source.streamId} "${source.name}" ` +
+          `rtt=${source.rttMs.toFixed(1)} jitter=${source.jitterMs.toFixed(1)} ` +
+          `buf=${source.bufferedMs.toFixed(1)} target=${source.targetMs.toFixed(0)} ` +
+          `loss=${source.lossPct.toFixed(2)} under=${source.underruns} over=${source.overruns} ` +
+          `drift=${source.driftPpm.toFixed(0)} lvl=${source.levelDbfs.toFixed(1)} ` +
+          `gapMax=${state.maxArrivalGapMs.toFixed(0)} gapAvg=${state.avgArrivalGapMs.toFixed(1)}`,
+      );
+    }
     // 自适应档：把引擎实际选中的目标同步到界面/图表基准线。
     if (this.jitterMs < 0 && state.sources.length > 0) {
       let sum = 0;

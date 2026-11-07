@@ -96,4 +96,44 @@ void main() {
     expect(text, contains('"客厅 PC"'));
     await recorder.stop();
   });
+  test('移动端日志行格式：字段齐全且可 grep', () {
+    // 安卓/HarmonyOS 没有 CSV 消费方，接收端每秒写一行文本进 AppLogs。
+    // 这里锁住字段顺序与格式，避免以后改坏导致现场抓不到关键指标。
+    const source = SourceSnapshot(
+      streamId: 2,
+      name: '客厅 "PC"',
+      gainDb: 0,
+      muted: false,
+      levelDbfs: -25.4,
+      bufferedMs: 21.7,
+      jitterMs: 8.2,
+      rttMs: 4.5,
+      lossPct: 0.12,
+      underruns: 1,
+      overruns: 0,
+      driftPpm: -18.0,
+    );
+    const snapshot = ReceiverSnapshot(
+      running: true,
+      jitterTargetMs: 40,
+      sources: [source],
+      maxArrivalGapMs: 37,
+      avgArrivalGapMs: 8.6,
+    );
+
+    final line = MetricsRecorder.formatLogLine(source, snapshot);
+    expect(line.startsWith('rx src=2 '), isTrue, reason: line);
+    expect(line, contains('rtt=4.5'));
+    expect(line, contains('jitter=8.2'));
+    expect(line, contains('buf=21.7'));
+    expect(line, contains('loss=0.12'));
+    expect(line, contains('under=1'));
+    expect(line, contains('over=0'));
+    expect(line, contains('drift=-18'));
+    expect(line, contains('lvl=-25.4'));
+    expect(line, contains('gapMax=37'));
+    expect(line, contains('gapAvg=8.6'));
+    // 名字里的引号要转义，避免污染日志解析
+    expect(line, contains('"""'));
+  });
 }
