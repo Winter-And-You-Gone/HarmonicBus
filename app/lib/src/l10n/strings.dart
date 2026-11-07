@@ -393,7 +393,7 @@ class Strings {
     senderTitle: '采集端 · 发送',
     targetHost: '目标主机',
     discoverySearching: '正在搜索接收端…',
-    discoveryEmpty: '暂未发现接收端，请确认接收端已启动并处于同一局域网',
+    discoveryEmpty: '未发现接收端，请确认接收端已启动并处于同一局域网',
     deviceMaybeOffline: '可能已离线',
     receiverDevicesTitle: '设备列表',
     receiverAcceptAll: '全部接收',

@@ -163,7 +163,7 @@ export const ZH: StringsTable = {
   diagnosticsCopy: '复制',
   diagnosticsHint: '开发/排障用：本机网卡、接收端/采集端状态、发现通道健康度；出问题时点复制发给开发者。',
   diagnosticsRefresh: '刷新',
-  discoveryEmpty: '暂未发现接收端，请确认接收端已启动并处于同一局域网',
+  discoveryEmpty: '未发现接收端，请确认接收端已启动并处于同一局域网',
   discoveryRetry: '重新搜索',
   discoverySearching: '正在搜索接收端…',
   discoveryUnavailable: '自动发现不可用，请手动输入接收端 IP',

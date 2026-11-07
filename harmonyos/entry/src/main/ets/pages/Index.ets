@@ -1296,7 +1296,31 @@ struct Index {
           .width('100%');
         }
 
-        HbCard({ title: this.S().targetHost }) {
+        // 目标主机：标题在**卡片外**（与 Flutter 一致，ZCode 分组标题从不在卡内），
+        // 右上角是「重新搜索」——对应安卓端标题右侧的刷新按钮。
+        Row({ space: Gap.sm }) {
+          Text(this.S().targetHost)
+            .fontSize(TextSize.headlineMedium)
+            .fontWeight(Weights.strong)
+            .fontColor(Colors.foreground)
+            .layoutWeight(1)
+            .textAlign(TextAlign.Start);
+          Text(this.S().discoveryRetry)
+            .fontSize(TextSize.bodySmall)
+            .fontColor(this.txRunning ? Colors.foregroundSubtlest : Colors.foreground)
+            .padding({ left: Dimens.sm, right: Dimens.sm, top: 2, bottom: 2 })
+            .onClick(() => {
+              if (this.txRunning) {
+                return;
+              }
+              // startDiscovery 内部会先 stopDiscovery，无需手动停。
+              this.startDiscovery();
+            });
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center);
+
+        HbCard() {
           Column({ space: Gap.sm }) {
             if (this.hosts.length === 0) {
               Text(this.S().discoverySearching)
@@ -1393,9 +1417,13 @@ struct Index {
         // 指标卡常显（与 Flutter 端一致）：未发送时用「—」占位，避免用户
         // 以为鸿蒙端没有 RTT / 已发包 / 电平这几项（之前整块卡被
         // `if (txRunning)` 包住，空闲时完全看不到）。
+        //
+        // 三列各 layoutWeight(1) 等分整行 —— 对应 Flutter 的 `_StatTile` 用
+        // Expanded 三列均分。之前前两列按内容宽度、只有第三列伸展，宽屏上
+        // 三列挤在左侧、间距明显偏小。
         HbCard() {
           Column({ space: Gap.sm }) {
-            Row({ space: Gap.lg }) {
+            Row() {
               Column({ space: 2 }) {
                 Text(this.S().rtt)
                   .fontSize(TextSize.labelSmall)
@@ -1405,6 +1433,8 @@ struct Index {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Colors.foreground);
               }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start);
               Column({ space: 2 }) {
                 Text(this.S().packetsSent)
                   .fontSize(TextSize.labelSmall)
@@ -1414,6 +1444,8 @@ struct Index {
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Colors.foreground);
               }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start);
               // 第三列是电平：标签 + 进度条（与 Flutter 的 _StatTile +
               // LevelBar 同构）。之前条是单独一行通栏画的，看起来像
               // "三个字段下面只有一根条"，也没有标签。
