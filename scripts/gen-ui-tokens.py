@@ -63,6 +63,30 @@ INT_KEYS = {
     ("weight", "strong"),
 }
 
+# 不参与大屏等比缩放的数值：比例、透明度、时间、阈值。
+# 其余数值 token（高度/宽度/内边距/圆角/字号/图标）都乘 UiScale，这样平板
+# 上整套 UI 等比放大，而不是"手机版布局铺在大屏上"（见 UiScale 注释）。
+NO_SCALE_KEYS = INT_KEYS | {
+    ("badge", "borderAlpha"),
+    ("select", "shadowAlpha"),
+    ("select", "shadow2Alpha"),
+    ("select", "itemLineHeight"),
+    ("select", "chevronStrokeWidth"),
+    ("select", "checkStrokeWidth"),
+    ("select", "animationMs"),
+    ("switchSpec", "trackOffAlpha"),
+    ("switchSpec", "disabledOpacity"),
+    ("toast", "backgroundAlpha"),
+    ("toast", "shadowAlpha"),
+    ("toast", "durationMs"),
+    ("text", "trackingEm"),
+    ("meter", "minDb"),
+    ("meter", "maxDb"),
+    ("meter", "attack"),
+    ("meter", "release"),
+    ("chart", "lineWidth"),
+}
+
 
 def load(name):
     with open(os.path.join(CONTRACT, name), encoding="utf-8") as fh:
@@ -147,6 +171,28 @@ def gen_theme_arkts() -> str:
     tokens = load("tokens.json")
     lines = [HEADER.format(source="ui-contract/tokens.json"), ""]
 
+    # 大屏等比缩放：鸿蒙平板把整页 UI 按同一系数放大，否则 24vp 的徽章在
+    # 920vp 宽的屏上只占 2.6%（手机上占 6.7%），看起来"变小了"。
+    # 缩放系数由 App 启动时按窗口宽度设置一次；手机宽度下保持 1.0。
+    lines.append("/** 大屏等比缩放系数。启动时由 UiScale.setFactor() 设置一次。 */")
+    lines.append("export class UiScale {")
+    lines.append("  private static factor: number = 1;")
+    lines.append("")
+    lines.append("  static setFactor(value: number): void {")
+    lines.append("    UiScale.factor = value > 0 ? value : 1;")
+    lines.append("  }")
+    lines.append("")
+    lines.append("  static get current(): number {")
+    lines.append("    return UiScale.factor;")
+    lines.append("  }")
+    lines.append("")
+    lines.append("  /** 把一个设计值按当前系数换算。 */")
+    lines.append("  static of(value: number): number {")
+    lines.append("    return value * UiScale.factor;")
+    lines.append("  }")
+    lines.append("}")
+    lines.append("")
+
     # 浅色名单独成类，名字叫 LightColors；深色叫 DarkColors。
     # 对外暴露的 `Colors` 另行生成成按当前主题取值的 getter。
     palette_names = {"color": "LightColors", "dark": "DarkColors"}
@@ -165,7 +211,14 @@ def gen_theme_arkts() -> str:
                     f"  static readonly {name}: string = '#{a}{r}{g}{b}';"
                 )
             else:
-                lines.append(f"  static readonly {name}: number = {value};")
+                if (key, name) in NO_SCALE_KEYS:
+                    lines.append(f"  static readonly {name}: number = {value};")
+                else:
+                    # 尺寸类：跟随大屏缩放系数（手机下系数为 1，行为不变）。
+                    lines.append(
+                        f"  static get {name}(): number {{ "
+                        f"return UiScale.of({value}); }}"
+                    )
         lines.append("}")
         lines.append("")
 

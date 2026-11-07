@@ -2,6 +2,24 @@
 // Source of truth: ui-contract/tokens.json
 
 
+/** 大屏等比缩放系数。启动时由 UiScale.setFactor() 设置一次。 */
+export class UiScale {
+  private static factor: number = 1;
+
+  static setFactor(value: number): void {
+    UiScale.factor = value > 0 ? value : 1;
+  }
+
+  static get current(): number {
+    return UiScale.factor;
+  }
+
+  /** 把一个设计值按当前系数换算。 */
+  static of(value: number): number {
+    return value * UiScale.factor;
+  }
+}
+
 /** LightColors: colours. */
 export class LightColors {
   static readonly background: string = '#FFF8F8F8';
@@ -130,208 +148,208 @@ export class DarkColors {
 
 /** Dimens: spacing and radii. */
 export class Dimens {
-  static readonly xs: number = 4;
-  static readonly sm: number = 8;
-  static readonly md: number = 12;
-  static readonly lg: number = 16;
-  static readonly xl: number = 24;
-  static readonly xxl: number = 32;
-  static readonly radiusXs: number = 2;
-  static readonly radiusSm: number = 4;
-  static readonly radiusMd: number = 6;
-  static readonly radiusLg: number = 8;
-  static readonly radiusXl: number = 12;
-  static readonly radius2xl: number = 16;
-  static readonly radiusFull: number = 9999;
+  static get xs(): number { return UiScale.of(4); }
+  static get sm(): number { return UiScale.of(8); }
+  static get md(): number { return UiScale.of(12); }
+  static get lg(): number { return UiScale.of(16); }
+  static get xl(): number { return UiScale.of(24); }
+  static get xxl(): number { return UiScale.of(32); }
+  static get radiusXs(): number { return UiScale.of(2); }
+  static get radiusSm(): number { return UiScale.of(4); }
+  static get radiusMd(): number { return UiScale.of(6); }
+  static get radiusLg(): number { return UiScale.of(8); }
+  static get radiusXl(): number { return UiScale.of(12); }
+  static get radius2xl(): number { return UiScale.of(16); }
+  static get radiusFull(): number { return UiScale.of(9999); }
 }
 
 /** ControlSpec: control sizes. */
 export class ControlSpec {
-  static readonly titleBarHeight: number = 38;
-  static readonly sidebarWidth: number = 270;
-  static readonly sidebarCollapsedWidth: number = 72;
-  static readonly bottomNavHeight: number = 56;
-  static readonly radius: number = 8;
-  static readonly buttonHeight: number = 32;
-  static readonly buttonHeightMobile: number = 48;
-  static readonly buttonPadX: number = 10;
-  static readonly buttonPadXMobile: number = 12;
-  static readonly fieldHeight: number = 36;
-  static readonly fieldHeightMobile: number = 48;
-  static readonly fieldPadX: number = 12;
-  static readonly fieldPadXMobile: number = 12;
-  static readonly fieldPadY: number = 6;
-  static readonly fieldPadYMobile: number = 12;
-  static readonly fieldFont: number = 14;
-  static readonly fieldFontMobile: number = 15;
-  static readonly fieldLabelFont: number = 14;
-  static readonly fieldLabelFontMobile: number = 14;
-  static readonly fieldHintFont: number = 14;
-  static readonly fieldHintFontMobile: number = 15;
-  static readonly iconSize: number = 16;
-  static readonly iconSizeCompact: number = 14;
-  static readonly tapTargetMin: number = 48;
+  static get titleBarHeight(): number { return UiScale.of(38); }
+  static get sidebarWidth(): number { return UiScale.of(270); }
+  static get sidebarCollapsedWidth(): number { return UiScale.of(72); }
+  static get bottomNavHeight(): number { return UiScale.of(56); }
+  static get radius(): number { return UiScale.of(8); }
+  static get buttonHeight(): number { return UiScale.of(32); }
+  static get buttonHeightMobile(): number { return UiScale.of(48); }
+  static get buttonPadX(): number { return UiScale.of(10); }
+  static get buttonPadXMobile(): number { return UiScale.of(12); }
+  static get fieldHeight(): number { return UiScale.of(36); }
+  static get fieldHeightMobile(): number { return UiScale.of(48); }
+  static get fieldPadX(): number { return UiScale.of(12); }
+  static get fieldPadXMobile(): number { return UiScale.of(12); }
+  static get fieldPadY(): number { return UiScale.of(6); }
+  static get fieldPadYMobile(): number { return UiScale.of(12); }
+  static get fieldFont(): number { return UiScale.of(14); }
+  static get fieldFontMobile(): number { return UiScale.of(15); }
+  static get fieldLabelFont(): number { return UiScale.of(14); }
+  static get fieldLabelFontMobile(): number { return UiScale.of(14); }
+  static get fieldHintFont(): number { return UiScale.of(14); }
+  static get fieldHintFontMobile(): number { return UiScale.of(15); }
+  static get iconSize(): number { return UiScale.of(16); }
+  static get iconSizeCompact(): number { return UiScale.of(14); }
+  static get tapTargetMin(): number { return UiScale.of(48); }
 }
 
 /** SelectSpec: dropdown / select. */
 export class SelectSpec {
-  static readonly triggerPadLeft: number = 12;
-  static readonly triggerPadRight: number = 8;
-  static readonly triggerGap: number = 6;
-  static readonly chevronSize: number = 14;
+  static get triggerPadLeft(): number { return UiScale.of(12); }
+  static get triggerPadRight(): number { return UiScale.of(8); }
+  static get triggerGap(): number { return UiScale.of(6); }
+  static get chevronSize(): number { return UiScale.of(14); }
   static readonly chevronStrokeWidth: number = 1.17;
-  static readonly panelPad: number = 4;
-  static readonly panelRadius: number = 8;
-  static readonly panelGap: number = 4;
-  static readonly panelMaxHeight: number = 280;
-  static readonly panelEdgeMargin: number = 8;
-  static readonly shadowOffsetY: number = 4;
-  static readonly shadowBlur: number = 6;
-  static readonly shadowSpread: number = -1;
+  static get panelPad(): number { return UiScale.of(4); }
+  static get panelRadius(): number { return UiScale.of(8); }
+  static get panelGap(): number { return UiScale.of(4); }
+  static get panelMaxHeight(): number { return UiScale.of(280); }
+  static get panelEdgeMargin(): number { return UiScale.of(8); }
+  static get shadowOffsetY(): number { return UiScale.of(4); }
+  static get shadowBlur(): number { return UiScale.of(6); }
+  static get shadowSpread(): number { return UiScale.of(-1); }
   static readonly shadowAlpha: number = 0.1;
-  static readonly shadow2OffsetY: number = 2;
-  static readonly shadow2Blur: number = 4;
-  static readonly shadow2Spread: number = -2;
+  static get shadow2OffsetY(): number { return UiScale.of(2); }
+  static get shadow2Blur(): number { return UiScale.of(4); }
+  static get shadow2Spread(): number { return UiScale.of(-2); }
   static readonly shadow2Alpha: number = 0.1;
-  static readonly itemGap: number = 2;
-  static readonly itemMinHeight: number = 28;
-  static readonly itemMinHeightMobile: number = 44;
-  static readonly itemPadX: number = 8;
-  static readonly itemPadY: number = 4;
-  static readonly itemRadius: number = 6;
-  static readonly itemFont: number = 14;
-  static readonly itemFontMobile: number = 15;
+  static get itemGap(): number { return UiScale.of(2); }
+  static get itemMinHeight(): number { return UiScale.of(28); }
+  static get itemMinHeightMobile(): number { return UiScale.of(44); }
+  static get itemPadX(): number { return UiScale.of(8); }
+  static get itemPadY(): number { return UiScale.of(4); }
+  static get itemRadius(): number { return UiScale.of(6); }
+  static get itemFont(): number { return UiScale.of(14); }
+  static get itemFontMobile(): number { return UiScale.of(15); }
   static readonly itemLineHeight: number = 1.625;
-  static readonly checkSize: number = 16;
+  static get checkSize(): number { return UiScale.of(16); }
   static readonly checkStrokeWidth: number = 1.33;
-  static readonly checkInsetRight: number = 8;
+  static get checkInsetRight(): number { return UiScale.of(8); }
   static readonly animationMs: number = 100;
 }
 
 /** SettingsSpec: settings row layout. */
 export class SettingsSpec {
-  static readonly controlWidth: number = 192;
-  static readonly controlWidthWide: number = 280;
-  static readonly rowPadX: number = 16;
-  static readonly rowPadY: number = 12;
-  static readonly columnGap: number = 16;
-  static readonly detailGap: number = 12;
+  static get controlWidth(): number { return UiScale.of(192); }
+  static get controlWidthWide(): number { return UiScale.of(280); }
+  static get rowPadX(): number { return UiScale.of(16); }
+  static get rowPadY(): number { return UiScale.of(12); }
+  static get columnGap(): number { return UiScale.of(16); }
+  static get detailGap(): number { return UiScale.of(12); }
 }
 
 /** BadgeSpec: status badge (pill). */
 export class BadgeSpec {
-  static readonly height: number = 24;
-  static readonly padX: number = 10;
-  static readonly padY: number = 3;
-  static readonly font: number = 12;
-  static readonly gap: number = 4;
+  static get height(): number { return UiScale.of(24); }
+  static get padX(): number { return UiScale.of(10); }
+  static get padY(): number { return UiScale.of(3); }
+  static get font(): number { return UiScale.of(12); }
+  static get gap(): number { return UiScale.of(4); }
   static readonly borderAlpha: number = 0.0;
 }
 
 /** NoticeSpec: inline notice strip. */
 export class NoticeSpec {
-  static readonly padX: number = 10;
-  static readonly padY: number = 8;
-  static readonly radius: number = 8;
-  static readonly iconSize: number = 16;
-  static readonly iconGap: number = 6;
+  static get padX(): number { return UiScale.of(10); }
+  static get padY(): number { return UiScale.of(8); }
+  static get radius(): number { return UiScale.of(8); }
+  static get iconSize(): number { return UiScale.of(16); }
+  static get iconGap(): number { return UiScale.of(6); }
 }
 
 /** CardSpec: card surface. */
 export class CardSpec {
-  static readonly pad: number = 16;
-  static readonly padCompact: number = 12;
-  static readonly radius: number = 12;
-  static readonly borderWidth: number = 1;
-  static readonly titleFont: number = 14;
+  static get pad(): number { return UiScale.of(16); }
+  static get padCompact(): number { return UiScale.of(12); }
+  static get radius(): number { return UiScale.of(12); }
+  static get borderWidth(): number { return UiScale.of(1); }
+  static get titleFont(): number { return UiScale.of(14); }
 }
 
 /** TabsSpec: tabs / segmented control. */
 export class TabsSpec {
-  static readonly height: number = 32;
-  static readonly radius: number = 8;
-  static readonly pad: number = 3;
-  static readonly itemRadius: number = 6;
+  static get height(): number { return UiScale.of(32); }
+  static get radius(): number { return UiScale.of(8); }
+  static get pad(): number { return UiScale.of(3); }
+  static get itemRadius(): number { return UiScale.of(6); }
 }
 
 /** SwitchSpec: switch. */
 export class SwitchSpec {
-  static readonly width: number = 32;
-  static readonly height: number = 18;
-  static readonly thumbSize: number = 16;
+  static get width(): number { return UiScale.of(32); }
+  static get height(): number { return UiScale.of(18); }
+  static get thumbSize(): number { return UiScale.of(16); }
   static readonly trackOffAlpha: number = 0.3;
   static readonly disabledOpacity: number = 0.5;
 }
 
 /** CheckboxSpec: checkbox. */
 export class CheckboxSpec {
-  static readonly size: number = 16;
-  static readonly radius: number = 4;
+  static get size(): number { return UiScale.of(16); }
+  static get radius(): number { return UiScale.of(4); }
 }
 
 /** TooltipSpec: tooltip. */
 export class TooltipSpec {
-  static readonly radius: number = 8;
-  static readonly padX: number = 12;
-  static readonly padY: number = 6;
-  static readonly font: number = 12;
-  static readonly maxWidth: number = 320;
+  static get radius(): number { return UiScale.of(8); }
+  static get padX(): number { return UiScale.of(12); }
+  static get padY(): number { return UiScale.of(6); }
+  static get font(): number { return UiScale.of(12); }
+  static get maxWidth(): number { return UiScale.of(320); }
 }
 
 /** ToastSpec: toast. */
 export class ToastSpec {
-  static readonly radius: number = 16;
+  static get radius(): number { return UiScale.of(16); }
   static readonly backgroundAlpha: number = 0.6;
-  static readonly shadowBlur: number = 24;
+  static get shadowBlur(): number { return UiScale.of(24); }
   static readonly shadowAlpha: number = 0.12;
   static readonly durationMs: number = 200;
 }
 
 /** NavSpec: navigation. */
 export class NavSpec {
-  static readonly itemHeight: number = 32;
-  static readonly itemHeightMobile: number = 56;
-  static readonly itemGap: number = 4;
-  static readonly iconSize: number = 16;
-  static readonly iconSizeMobile: number = 22;
-  static readonly labelFont: number = 14;
-  static readonly labelFontMobile: number = 11;
-  static readonly listPadLeft: number = 9;
-  static readonly listPadRight: number = 24;
-  static readonly itemPadLeft: number = 10;
-  static readonly itemPadRight: number = 8;
-  static readonly iconGap: number = 8;
-  static readonly radius: number = 12;
-  static readonly sectionFont: number = 12;
+  static get itemHeight(): number { return UiScale.of(32); }
+  static get itemHeightMobile(): number { return UiScale.of(56); }
+  static get itemGap(): number { return UiScale.of(4); }
+  static get iconSize(): number { return UiScale.of(16); }
+  static get iconSizeMobile(): number { return UiScale.of(22); }
+  static get labelFont(): number { return UiScale.of(14); }
+  static get labelFontMobile(): number { return UiScale.of(11); }
+  static get listPadLeft(): number { return UiScale.of(9); }
+  static get listPadRight(): number { return UiScale.of(24); }
+  static get itemPadLeft(): number { return UiScale.of(10); }
+  static get itemPadRight(): number { return UiScale.of(8); }
+  static get iconGap(): number { return UiScale.of(8); }
+  static get radius(): number { return UiScale.of(12); }
+  static get sectionFont(): number { return UiScale.of(12); }
 }
 
 /** TextSize: type scale. */
 export class TextSize {
   static readonly trackingEm: number = -0.0129;
-  static readonly displayLarge: number = 24;
-  static readonly displayMedium: number = 20;
-  static readonly displaySmall: number = 18;
-  static readonly headlineLarge: number = 18;
-  static readonly headlineMedium: number = 16;
-  static readonly headlineSmall: number = 16;
-  static readonly titleLarge: number = 16;
-  static readonly titleMedium: number = 14;
-  static readonly titleSmall: number = 14;
-  static readonly labelLarge: number = 14;
-  static readonly labelMedium: number = 13;
-  static readonly labelSmall: number = 12;
-  static readonly bodyLarge: number = 14;
-  static readonly bodyMedium: number = 14;
-  static readonly bodySmall: number = 12;
-  static readonly caption: number = 13;
-  static readonly micro: number = 10;
+  static get displayLarge(): number { return UiScale.of(24); }
+  static get displayMedium(): number { return UiScale.of(20); }
+  static get displaySmall(): number { return UiScale.of(18); }
+  static get headlineLarge(): number { return UiScale.of(18); }
+  static get headlineMedium(): number { return UiScale.of(16); }
+  static get headlineSmall(): number { return UiScale.of(16); }
+  static get titleLarge(): number { return UiScale.of(16); }
+  static get titleMedium(): number { return UiScale.of(14); }
+  static get titleSmall(): number { return UiScale.of(14); }
+  static get labelLarge(): number { return UiScale.of(14); }
+  static get labelMedium(): number { return UiScale.of(13); }
+  static get labelSmall(): number { return UiScale.of(12); }
+  static get bodyLarge(): number { return UiScale.of(14); }
+  static get bodyMedium(): number { return UiScale.of(14); }
+  static get bodySmall(): number { return UiScale.of(12); }
+  static get caption(): number { return UiScale.of(13); }
+  static get micro(): number { return UiScale.of(10); }
 }
 
 /** MeterSpec: level meter. */
 export class MeterSpec {
   static readonly minDb: number = -60;
   static readonly maxDb: number = 0;
-  static readonly height: number = 8;
+  static get height(): number { return UiScale.of(8); }
   static readonly attack: number = 0.55;
   static readonly release: number = 0.18;
   static readonly peakHoldTicks: number = 20;
@@ -340,7 +358,7 @@ export class MeterSpec {
 
 /** ChartSpec: metrics chart. */
 export class ChartSpec {
-  static readonly height: number = 56;
+  static get height(): number { return UiScale.of(56); }
   static readonly windowSeconds: number = 300;
   static readonly sampleHz: number = 1;
   static readonly lineWidth: number = 1.5;

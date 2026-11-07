@@ -41,6 +41,7 @@ import {
   themeMode,
 } from '../common/ThemeMode';
 import { common } from '@kit.AbilityKit';
+import { display } from '@kit.ArkUI';
 import {
   Gap,
   HbBadge,
@@ -67,6 +68,7 @@ import {
   NavSpec,
   SettingsSpec,
   TextSize,
+  UiScale,
   Weights,
 } from '../common/generated/Theme';
 import { EN, ZH, StringsTable } from '../common/generated/Strings';
@@ -210,6 +212,18 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    // 大屏等比缩放：先按窗口宽度定系数，再建任何界面。系数为 1 时与原来完全一致。
+    // 判据用逻辑宽度（vp）：手机上 ≈360vp，这块平板 ≈920vp。600 是常见的
+    // 手机/平板分界（Material 的 compact/medium 边界）。
+    try {
+      const d = display.getDefaultDisplaySync();
+      const density = d.densityPixels > 0 ? d.densityPixels : 1;
+      const vpWidth = d.width / density;
+      UiScale.setFactor(vpWidth >= 600 ? 1.3 : 1);
+      DiagnosticsLog.add(`ui scale=${UiScale.current} vpWidth=${vpWidth.toFixed(0)}`);
+    } catch (error) {
+      UiScale.setFactor(1);
+    }
     // 主题要在首帧之前定下来，否则会先闪一下浅色。
     // 回调里改 themeRev：用户手动切换、或系统配色变化时都走这条。
     // 自适应档的起烋目标是 20ms（与 Rust AUTO_START_MS 一致），
