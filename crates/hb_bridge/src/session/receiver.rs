@@ -430,21 +430,26 @@ impl ReceiverCore {
                                     live.insert(session_id, name.clone());
                                     filter.insert(session_id);
                                     engine.set_source_name(session_id, &name);
-                                    if resumed {
-                                        // Grace-resume: the engine slot was
-                                        // muted on leave (host wiring).
-                                        engine.set_source_mute(session_id, false);
-                                    }
+                                    // 重新加入即解除挂起。**任何**加入都解除，不只在
+                                    // resumed 时：resume 需要「宽限期内 + 设备名完全相同」，
+                                    // 名字变了就是新槽位，旧槽位会一直挂着静音。
+                                    // 挂起与用户的 muted 是两个独立状态，这里不碰 muted。
+                                    engine.set_source_suspended(session_id, false);
+                                    eprintln!(
+                                        "hb_bridge rx: source joined {session_id} \"{name}\" (resumed={resumed})"
+                                    );
                                 }
                                 ServerEvent::SourceLeft { session_id, .. } => {
-                                    // Grace period keeps the TCP slot; mute the
-                                    // engine source until a resumed join
-                                    // unmutes or expiry frees it.
-                                    engine.set_source_mute(session_id, true);
+                                    // 宽限期保留 TCP 槽位：挂起输出。
+                                    // 只动 suspended，不动用户的 muted——否则卡片上的静音按钮会自己变红。
+                                    engine.set_source_suspended(session_id, true);
                                 }
                                 ServerEvent::SourceExpired { session_id, .. } => {
                                     filter.remove(session_id);
                                     live.remove(&session_id);
+                                    // 真正释放槽位：只清自己的 map 不够，槽位要等“5 秒没有
+                                    // 可播数据”才被 dormancy 回收——只要有 UDP 包就永不回收。
+                                    engine.release_source(session_id);
                                 }
                                 ServerEvent::StatsReported {
                                     session_id, rtt_ms, ..

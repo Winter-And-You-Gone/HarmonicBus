@@ -159,10 +159,9 @@ pub fn run(
                     live.insert(session_id, src.clone());
                     filter.insert(session_id);
                     engine.set_source_name(session_id, &src);
-                    if resumed {
-                        // Grace-resume: the engine slot was muted on leave.
-                        engine.set_source_mute(session_id, false);
-                    }
+                    // 任何加入都解除挂起；挂起与用户的 muted 是两回事，
+                    // 这里不碰 muted（否则界面静音按钮会自己变红）。
+                    engine.set_source_suspended(session_id, false);
                     eprintln!(
                         "[ctrl] source joined: {session_id} \"{src}\"{}",
                         if resumed { " (resumed)" } else { "" }
@@ -173,9 +172,8 @@ pub fn run(
                     name: src,
                     reason,
                 } => {
-                    // Grace period keeps the TCP slot; mute the engine source
-                    // until a resumed join unmutes or expiry frees it.
-                    engine.set_source_mute(session_id, true);
+                    // 宽限期保留 TCP 槽位：挂起输出（不动用户的 muted）。
+                    engine.set_source_suspended(session_id, true);
                     eprintln!("[ctrl] source left: {session_id} \"{src}\" ({reason:?})");
                 }
                 ServerEvent::SourceExpired {
@@ -184,6 +182,7 @@ pub fn run(
                 } => {
                     filter.remove(session_id);
                     live.remove(&session_id);
+                    engine.release_source(session_id);
                     eprintln!("[ctrl] source expired: {session_id} \"{src}\"");
                 }
                 ServerEvent::StatsReported {

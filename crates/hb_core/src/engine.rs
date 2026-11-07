@@ -302,6 +302,12 @@ struct SlotShared {
     /// 线性增益目标（f32 bits）。
     gain_lin_bits: AtomicU32,
     muted: AtomicBool,
+    /// 宿主内部挂起（源断开后的宽限期）：RT 静音输出，但**不改变** muted。
+    ///
+    /// 与 muted 分开是必须的：muted 是**接收端用户**的静音控制，界面按钮读它；
+    /// 宽限期挂起属于连接管理，若复用同一个标志，断线重连会让卡片上的静音
+    /// 按钮自己变红（2026-11-08 用户现场反馈）。
+    suspended: AtomicBool,
     /// RT：fifo+ready 水位（帧）。
     level_frames: AtomicU32,
     /// RT：水位 MAD 的 EWMA（ms，f32 bits）——**仅作展示**，不再当自适应输入。
@@ -576,11 +582,12 @@ impl SourceRt {
     /// 播放一段：激活（预缓冲到位）→ 消费 ready（env/gain 平滑）→
     /// 欠载时保持上一帧电平线性淡出并计一次 underrun。
     fn play_segment(&mut self, seg: &mut [f32], sh: &SlotShared, target_frames: usize) {
-        let gain_target = if sh.muted.load(Ordering::Relaxed) {
-            0.0
-        } else {
-            f32::from_bits(sh.gain_lin_bits.load(Ordering::Relaxed))
-        };
+        let gain_target =
+            if sh.muted.load(Ordering::Relaxed) || sh.suspended.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                f32::from_bits(sh.gain_lin_bits.load(Ordering::Relaxed))
+            };
         let mut produced = 0usize;
         loop {
             if !self.active {
@@ -1308,6 +1315,35 @@ impl ReceiverEngine {
         self.shared[i].muted.store(muted, Ordering::Relaxed);
     }
 
+    /// 宿主内部：宽限期挂起某个源（断线但槽位保留时静音输出）。
+    ///
+    /// **不碰 `muted`**：那个是接收端用户的静音控制，会显示在卡片按钮上。
+    /// 断线重连是连接管理，不该让用户的静音按钮自己变化。
+    pub fn set_source_suspended(&mut self, id: SourceId, suspended: bool) {
+        let Some(i) = self.slot_index_of(id) else {
+            return;
+        };
+        self.shared[i].suspended.store(suspended, Ordering::Relaxed);
+    }
+
+    /// 宿主内部：宽限期结束，真正释放该源的槽位（`SourceExpired`）。
+    ///
+    /// 之前宿主只清自己的 map，槽位要等“5 秒没有可播数据”才被 dormancy 回收；
+    /// 只要 UDP 还有包就不会回收，于是静音卡片一直挂着。
+    pub fn release_source(&mut self, id: SourceId) {
+        let Some(i) = self.slot_index_of(id) else {
+            return;
+        };
+        let stream_id = self.slots[i].stream_id;
+        self.slots[i].reset_for_release();
+        self.shared[i].muted.store(false, Ordering::Relaxed);
+        self.shared[i].suspended.store(false, Ordering::Relaxed);
+        self.shared[i]
+            .gain_lin_bits
+            .store(1.0f32.to_bits(), Ordering::Relaxed);
+        self.events.push_back(EngineEvent::SourceLeft { stream_id });
+    }
+
     /// 补充控制（ffi.md 未列，宿主可选）：hello 后回填展示名（进 SourceStats）。
     pub fn set_source_name(&mut self, id: SourceId, name: &str) {
         let Some(i) = self.slot_index_of(id) else {
@@ -1460,6 +1496,7 @@ impl ReceiverEngine {
             .gain_lin_bits
             .store(1.0f32.to_bits(), Ordering::Relaxed);
         self.shared[i].muted.store(false, Ordering::Relaxed);
+        self.shared[i].suspended.store(false, Ordering::Relaxed);
         self.events.push_back(EngineEvent::SourceJoined {
             stream_id: id,
             name: String::new(),
@@ -2605,6 +2642,65 @@ mod tests {
         );
         let st = &sim.eng.stats()[1];
         assert_eq!(st.gain_db, 0.0);
+    }
+
+    /// 宿主"宽限期挂起"必须与**用户静音**分开：挂起只静音输出，不改变
+    /// `stats().muted`——否则断线重连会让接收端卡片上的静音按钮自己变红
+    /// （2026-11-08 现场反馈：连上后设备卡片的静音按钮自动静音）。
+    #[test]
+    fn suspended_source_is_silent_but_not_reported_as_muted() {
+        let mut sim = Sim::new(15.0);
+        let mut a = Feed::new(1, 0.25);
+        let mut b = Feed::new(2, 0.5);
+        let mean = |out: &[f32]| out.iter().map(|v| v.abs() as f64).sum::<f64>() / out.len() as f64;
+        let mut amp = 0.0f64;
+        for _ in 0..300 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!((amp - 0.75).abs() < 0.03, "基线应 0.25+0.5，实际 {amp}");
+
+        // 1) 宿主挂起（等价于 SourceLeft 的宽限期）→ 只剩 A 出声
+        sim.eng.set_source_suspended(2, true);
+        for _ in 0..101 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!((amp - 0.25).abs() < 0.01, "挂起后应只剩 A，实际 {amp}");
+        assert!(
+            !sim.eng.stats()[1].muted,
+            "挂起不得体现在对外 muted 上（否则界面按钮会自己变红）"
+        );
+
+        // 2) 解除挂起 → 恢复出声
+        sim.eng.set_source_suspended(2, false);
+        for _ in 0..101 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!((amp - 0.75).abs() < 0.03, "解除挂起后应恢复，实际 {amp}");
+
+        // 3) 用户静音与挂起互不干扰
+        sim.eng.set_source_mute(2, true);
+        sim.eng.set_source_suspended(2, true);
+        sim.eng.set_source_suspended(2, false);
+        for _ in 0..101 {
+            a.step(&mut sim.eng);
+            b.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!((amp - 0.25).abs() < 0.01, "用户静音应仍然生效，实际 {amp}");
+        assert!(sim.eng.stats()[1].muted, "用户静音必须保留");
+
+        // 4) release_source 释放槽位（SourceExpired 用）
+        sim.eng.release_source(2);
+        assert!(
+            sim.eng.stats().iter().all(|s| s.stream_id != 2),
+            "释放后该源不应再出现在 stats 里"
+        );
     }
 
     #[test]
