@@ -241,8 +241,10 @@ class MockBridge implements HarmonicBusBridge {
     final rtt = rttMs < 0 ? 0.0 : rttMs;
     final jitter = jitterMs < 0 ? 0.0 : jitterMs;
     final loss = lossPct < 0 ? 0.0 : lossPct;
-    if (loss <= 0.5 && rtt <= 30 && jitter <= 8) return LinkQuality.good;
-    if (loss <= 2 && rtt <= 80 && jitter <= 20) return LinkQuality.fair;
+    // 与 hb_bridge::api::quality 同门槛：抖动门槛按「缓冲能吸收多少」定，
+    // 不是网络理想值（40ms 目标水位能吸收 ~35ms 抖动）。
+    if (loss <= 0.5 && rtt <= 30 && jitter <= 35) return LinkQuality.good;
+    if (loss <= 2 && rtt <= 80 && jitter <= 80) return LinkQuality.fair;
     return LinkQuality.poor;
   }
 
