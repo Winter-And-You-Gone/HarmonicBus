@@ -26,13 +26,15 @@ pub fn frame_control_msg(msg: &ControlMsg) -> Result<Vec<u8>, serde_json::Error>
 
 /// Parse one control frame from a buffer. Returns the message and the
 /// remaining bytes; returns `None` while the buffer holds less than one
-/// full frame.
+/// full frame — or while the declared length exceeds [`MAX_FRAME_LEN`]
+/// (checked *before* the `4 + len` addition so a near-`u32::MAX` length
+/// cannot wrap around on 32-bit targets and fake a complete frame).
 pub fn parse_control_frame(buf: &[u8]) -> Option<Result<(ControlMsg, &[u8]), FrameError>> {
     if buf.len() < 4 {
         return None;
     }
     let len = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
-    if buf.len() < 4 + len {
+    if len > MAX_FRAME_LEN || buf.len() < 4 + len {
         return None;
     }
     let (json, rest) = buf[4..].split_at(len);
@@ -141,27 +143,35 @@ pub enum OutMsg {
     CloseAfterFlush,
 }
 
+/// Run the writer loop on the **calling** thread: drain `rx`, write each
+/// frame, and after `CloseAfterFlush` shut the connection down. Returns when
+/// every `Sender` is dropped, on a write error, or after `CloseAfterFlush`.
+/// Exposed so embedders can wrap the loop with their own bookkeeping (the
+/// server tracks writer liveness for its bounded shutdown flush); all
+/// outbound frames of a connection must still go through one single thread.
+pub fn run_writer(stream: Arc<TcpStream>, rx: std::sync::mpsc::Receiver<OutMsg>) {
+    while let Ok(msg) = rx.recv() {
+        match msg {
+            OutMsg::Frame(bytes) => {
+                // Write 对 &TcpStream 也有实现；Arc 内层只需共享引用即可写。
+                if stream.as_ref().write_all(&bytes).is_err() {
+                    break;
+                }
+            }
+            OutMsg::CloseAfterFlush => {
+                let _ = stream.shutdown(Shutdown::Both);
+                break;
+            }
+        }
+    }
+}
+
 /// Spawn the dedicated writer thread for one connection. It exits when every
 /// `Sender` is dropped, on a write error, or after `CloseAfterFlush`. All
 /// outbound frames of a connection must go through this single thread to
 /// keep the byte stream interleaving-free.
 pub fn spawn_writer(stream: Arc<TcpStream>, rx: std::sync::mpsc::Receiver<OutMsg>) {
-    thread::spawn(move || {
-        while let Ok(msg) = rx.recv() {
-            match msg {
-                OutMsg::Frame(bytes) => {
-                    // Write 对 &TcpStream 也有实现；Arc 内层只需共享引用即可写。
-                    if stream.as_ref().write_all(&bytes).is_err() {
-                        break;
-                    }
-                }
-                OutMsg::CloseAfterFlush => {
-                    let _ = stream.shutdown(Shutdown::Both);
-                    break;
-                }
-            }
-        }
-    });
+    thread::spawn(move || run_writer(stream, rx));
 }
 
 #[cfg(test)]
@@ -194,6 +204,21 @@ mod tests {
         with_extra.extend_from_slice(&framed); // 两帧粘包
         let (_, rest) = parse_control_frame(&with_extra).unwrap().unwrap();
         assert_eq!(rest, framed.as_slice());
+    }
+
+    /// 回归（2026-11-08 审查）：声明的长度接近 u32::MAX 时 `4 + len` 在 32 位
+    /// 目标上会回绕成一个小数，让残缺包被当成完整帧解析。长度上限必须先于
+    /// 加法判定。
+    #[test]
+    fn near_u32_max_declared_length_is_not_parsed_as_a_frame() {
+        // 4 + (u32::MAX - 3) 在 32 位 usize 上回绕为 0。
+        let mut buf = Vec::from((u32::MAX - 3).to_le_bytes());
+        buf.extend_from_slice(&[0u8; 16]);
+        assert_eq!(parse_control_frame(&buf), None);
+        // 刚好超过上限一个字节：同样不算帧。
+        let mut cap = Vec::from((MAX_FRAME_LEN as u32 + 1).to_le_bytes());
+        cap.extend_from_slice(&[0u8; 16]);
+        assert_eq!(parse_control_frame(&cap), None);
     }
 
     #[test]

@@ -129,7 +129,8 @@ pub struct ClientConfig {
     pub backoff_initial: Duration,
     /// Backoff cap. Contract: 8s.
     pub backoff_max: Duration,
-    /// Max time for one connect + handshake attempt.
+    /// Max time budget applied **separately** to the TCP connect and to the
+    /// handshake wait — one attempt can take up to 2× this in the worst case.
     pub connect_timeout: Duration,
     /// Internal poll granularity (socket read timeout / backoff step).
     pub tick: Duration,
@@ -279,7 +280,14 @@ impl ClientShared {
                         return ConnectOutcome::Failed;
                     }
                 }
-                Ok(Some(_)) => continue,
+                // 其他消息（含质询后的中间帧）：忽略，但 deadline 不可被
+                // 持续供给的合法消息绕过。
+                Ok(Some(_)) => {
+                    if cfg.clock.now_ns() >= deadline {
+                        return ConnectOutcome::Failed;
+                    }
+                    continue;
+                }
                 Ok(None) => {
                     if cfg.clock.now_ns() >= deadline {
                         return ConnectOutcome::Failed;

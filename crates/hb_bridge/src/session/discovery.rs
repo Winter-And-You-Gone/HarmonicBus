@@ -150,9 +150,6 @@ pub(crate) struct DiscoveryCore {
     bcast: Mutex<BTreeMap<IpAddr, (BroadcastEndpoint, Instant)>>,
     /// Last probe wall-clock (poll runs on a single pusher thread).
     last_probe: Mutex<Option<Instant>>,
-    /// This machine's IPv4 addresses: endpoints on them are the local
-    /// receiver and must not be offered to the local sender.
-    local_ips: HashSet<IpAddr>,
 }
 
 impl DiscoveryCore {
@@ -167,17 +164,12 @@ impl DiscoveryCore {
             group: group.clone(),
             ..DiscoveryStatus::default()
         };
-        let local_ips: HashSet<IpAddr> = local_ipv4_interfaces()
-            .into_iter()
-            .map(|(ip, _)| ip)
-            .collect();
         let gid = hb_net::optional_gid(&group);
         let core = Arc::new(Self {
             stop: AtomicBool::new(false),
             gid,
             bcast: Mutex::new(BTreeMap::new()),
             last_probe: Mutex::new(None),
-            local_ips,
         });
         Self::spawn_poller(&core);
         Ok(core)
@@ -308,13 +300,18 @@ impl DiscoveryCore {
 
     /// Current receivers: group-filtered, local-machine filtered, sorted by
     /// display name then address for a stable UI order.
+    ///
+    /// 本机 IP 每次 snapshot 现取（与 ReceiverCore::senders 同口径）：只在
+    /// start 时快照的话，浏览页长开期间换 Wi-Fi/连 VPN 后，新地址不在过滤集
+    /// 里，本机会出现在自己的可连接列表里。
     pub(crate) fn snapshot(&self) -> Vec<SnapshotEntry> {
-        merge_snapshot(
-            &self.bcast.lock().unwrap(),
-            &self.local_ips,
-            self.gid,
-            |ip| format!("bcast-{ip}"),
-        )
+        let local_ips: HashSet<IpAddr> = local_ipv4_interfaces()
+            .into_iter()
+            .map(|(ip, _)| ip)
+            .collect();
+        merge_snapshot(&self.bcast.lock().unwrap(), &local_ips, self.gid, |ip| {
+            format!("bcast-{ip}")
+        })
     }
 
     /// The group this browse session is filtered to, as a gid (`None` =

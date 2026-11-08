@@ -60,6 +60,16 @@ use hb_net::{
     ServerConfig, ServerEvent, StreamFilter,
 };
 
+/// Session-scoped Wi-Fi bgscan suppression (best-effort, same contract as the
+/// sender side): only `Engaged` yields a guard; NoWifi/Failed stay silent —
+/// the mitigation is an optimization, never a session-setup gate.
+fn engage_wifi_guard() -> Option<hb_audio_win::wifi_tuning::WifiScanGuard> {
+    match hb_audio_win::wifi_tuning::engage_wifi_scan_guard() {
+        hb_audio_win::wifi_tuning::WifiScanGuardOutcome::Engaged(g) => Some(g),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "android")]
 use super::receiver_android;
 use super::snapshot::RxShared;
@@ -218,6 +228,10 @@ pub(crate) struct ReceiverCore {
     /// playback worker). Never taken while holding `inner` (order:
     /// switch_lock → inner).
     switch_lock: Mutex<()>,
+    /// Wi-Fi bgscan 抑制（会话期缓解链路停顿，见 docs/latency-budget.md）：
+    /// 有 WLAN 时会话期关后台扫描，stop/drop 恢复原值；非 Windows 或无线网卡
+    /// 机器 engage 返回 NoWifi，此字段保持 None。
+    wifi_guard: Mutex<Option<hb_audio_win::wifi_tuning::WifiScanGuard>>,
 }
 
 impl ReceiverCore {
@@ -281,9 +295,17 @@ impl ReceiverCore {
         // path never resolved a receiver on the target networks). A bind
         // failure only degrades to "type the address by hand".
         let bcast = if opts.advertise {
-            match BroadcastResponder::bind(opts.name.clone(), ctrl_addr.port(), group) {
-                Ok(r) => Some(r),
-                Err(e) => {
+            let responder = BroadcastResponder::bind(opts.name.clone(), ctrl_addr.port(), group);
+            // ANNOUNCE 应答源钉到 ctrl 绑定 IP：应答从 0.0.0.0 socket 出去时
+            // 源 IP 由内核按去程路由选，多网卡/VPN 下发送端会学到"没绑 46000"
+            // 的那个地址，永远连不上（提交 2031902 的失效模式）。绑定失败回退
+            // 内核路由选择（with_reply_source 的 per-send fallback）。
+            match (responder, opts.ctrl_bind.ip()) {
+                (Ok(r), std::net::IpAddr::V4(ip)) if ip != std::net::Ipv4Addr::UNSPECIFIED => {
+                    Some(r.with_reply_source(std::net::IpAddr::V4(ip)))
+                }
+                (Ok(r), _) => Some(r),
+                (Err(e), _) => {
                     eprintln!("hb_bridge rx: broadcast discovery unavailable ({e})");
                     None
                 }
@@ -399,6 +421,7 @@ impl ReceiverCore {
                             Ok(None) => break, // stop()
                             Err(e) => {
                                 eprintln!("hb_bridge rx: udp recv error: {e}");
+                                shared.udp_dead.store(true, Ordering::SeqCst);
                                 break;
                             }
                         }
@@ -459,6 +482,10 @@ impl ReceiverCore {
                                         .unwrap()
                                         .insert(session_id, peer.ip());
                                     live.insert(session_id, name.clone());
+                                    // 音频面同流异源的廉价加固：钉住 TCP 对端 IP，
+                                    // 白名单内 id 从别的 IP 发来的 UDP 包按伪造丢弃。
+                                    // 只按 IP 不按端口（TCP/UDP 临时端口本来就不同）。
+                                    filter.note_peer(session_id, peer.ip());
                                     filter.insert(session_id);
                                     engine.set_source_name(session_id, &name);
                                     // 重新加入即解除挂起。**任何**加入都解除，不只在
@@ -478,6 +505,14 @@ impl ReceiverCore {
                                 ServerEvent::SourceExpired { session_id, .. } => {
                                     filter.remove(session_id);
                                     live.remove(&session_id);
+                                    // 回环守卫的 IP 记账一并清掉：不清的话，A 曾收过 B
+                                    // 的流、源过期后，B 换当接收端时 A 向 B 推流会被
+                                    // 旧记录误拦一个会话期。
+                                    shared
+                                        .source_peers
+                                        .lock()
+                                        .unwrap()
+                                        .remove(&session_id);
                                     // 真正释放槽位：只清自己的 map 不够，槽位要等“5 秒没有
                                     // 可播数据”才被 dormancy 回收——只要有 UDP 包就永不回收。
                                     engine.release_source(session_id);
@@ -526,6 +561,12 @@ impl ReceiverCore {
                         let _ = server.drop_session(*id, "receiver shutting down");
                     }
                     std::thread::sleep(BYE_FLUSH);
+                    // UDP 死亡（非 stop()）触发的退场：自己 shutdown，别让
+                    // server 继续 accept 新 hello、发指向死端口的 welcome。
+                    // stop() 路径里 facade 会再调一次（幂等）。
+                    if shared.udp_dead.load(Ordering::SeqCst) {
+                        server.shutdown();
+                    }
                     shared.running.store(false, Ordering::SeqCst);
                 })
                 .context("spawn receiver engine-owner thread")?
@@ -553,6 +594,7 @@ impl ReceiverCore {
             rt_slot,
             invite_targets: core_targets,
             switch_lock: Mutex::new(()),
+            wifi_guard: Mutex::new(engage_wifi_guard()),
         })
     }
 
@@ -580,7 +622,10 @@ impl ReceiverCore {
                 None => return Err(anyhow::anyhow!("receiver is not running")),
             }
         };
-        if running.output.is_none() {
+        // Synthetic/testing playback has nothing to switch — but a *retry*
+        // after a failed switch arrives here with output=None while rt_slot
+        // holds the mixer handle; only bail when both are gone.
+        if running.output.is_none() && self.rt_slot.lock().unwrap().is_none() {
             // Synthetic/testing playback: nothing to switch.
             *self.inner.lock().unwrap() = Some(running);
             return Err(anyhow::anyhow!("playback device is not selectable here"));
@@ -588,12 +633,11 @@ impl ReceiverCore {
         // Stop the current worker first; its drop returns rt to the slot.
         let old = running.output.take();
         drop(old);
-        let opened = {
-            let taken = { self.rt_slot.lock().unwrap().take() };
-            match taken {
-                Some(rt) => open_playback(&device, rt, Some(Arc::clone(&self.rt_slot))),
-                None => Err(anyhow::anyhow!("mixer handle unavailable; session stopped")),
-            }
+        let opened = match self.take_rt_bounded() {
+            Some(rt) => open_playback(&device, rt, Some(Arc::clone(&self.rt_slot))),
+            None => Err(anyhow::anyhow!(
+                "旧播放 worker 未归还混音句柄（设备可能卡死），稍后可重试切换"
+            )),
         };
         match opened {
             Ok(handle) => {
@@ -606,8 +650,8 @@ impl ReceiverCore {
                 // Roll back to the endpoint that was working before.
                 let previous = running.output_device.clone();
                 let restored = {
-                    let taken = { self.rt_slot.lock().unwrap().take() };
-                    taken.map(|rt| open_playback(&previous, rt, Some(Arc::clone(&self.rt_slot))))
+                    self.take_rt_bounded()
+                        .map(|rt| open_playback(&previous, rt, Some(Arc::clone(&self.rt_slot))))
                 };
                 match restored {
                     Some(Ok(handle)) => {
@@ -628,6 +672,25 @@ impl ReceiverCore {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn ctrl_addr(&self) -> SocketAddr {
         self.ctrl_addr
+    }
+
+    /// 有界等待并取走 park 槽里的混音句柄。
+    ///
+    /// 旧播放 worker 的 join 是 500ms 有界的：超时只表示"不再等待"，worker
+    /// 可能还卡在 WASAPI 调用里、稍后才把 rt 放回槽位。这里再给它最多 2s，
+    /// 否则一次切换失败（新设备打不开 + 槽位暂空）会把会话卡成"运行中但
+    /// 无声"且不可重试。
+    fn take_rt_bounded(&self) -> Option<hb_core::engine::ReceiverRt> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            if let Some(rt) = self.rt_slot.lock().unwrap().take() {
+                return Some(rt);
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
     }
 
     /// Devices that are currently beaconing on this segment (接收端设备列表).
@@ -695,17 +758,32 @@ impl ReceiverCore {
         self.stop.store(true, Ordering::SeqCst);
         let running = self.inner.lock().unwrap().take();
         if let Some(r) = running {
-            let _ = r.owner_thread.join(); // includes bye round + BYE_FLUSH
+            // 后台线程 panic 不得静默：running=false 的唯一正常写入点在 owner
+            // 线程末尾，panic 会把 UI 冻在"运行中"假活态。这里兜底上报。
+            if let Err(e) = r.owner_thread.join() {
+                // includes bye round + BYE_FLUSH
+                eprintln!("hb_bridge rx: receiver owner thread panicked: {e:?}");
+                // running=false 的正常写入点在 owner 线程末尾：panic 会把 UI 冻
+                // 在"运行中"假活态，这里兜底复位（RxShared 无 last_error 通道，
+                // 接收端错误可见性走 running 状态本身）。
+                self.shared.running.store(false, Ordering::SeqCst);
+            }
             drop(r.output); // stop the playback worker first: no more mixing
-            if let Some(h) = r.pull_thread {
-                let _ = h.join();
+            if let Some(h) = r.pull_thread
+                && let Err(e) = h.join()
+            {
+                eprintln!("hb_bridge rx: playback pull thread panicked: {e:?}");
             }
             r.audio.stop(); // unblocks recv_filtered; the UDP thread exits
-            let _ = r.udp_thread.join();
+            if let Err(e) = r.udp_thread.join() {
+                eprintln!("hb_bridge rx: udp thread panicked: {e:?}");
+            }
             r.server.shutdown();
         }
         self.shared.running.store(false, Ordering::SeqCst);
 
+        // 恢复 Wi-Fi 后台扫描（guard 才有副作用；None 是 no-op）。
+        self.wifi_guard.lock().unwrap().take();
         unregister_current_if(self);
         #[cfg(target_os = "android")]
         receiver_android::unregister_if(self);

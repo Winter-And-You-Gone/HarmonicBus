@@ -36,10 +36,29 @@ pub fn run(
     let group = group.trim();
     let group_opt = (!group.is_empty()).then_some(group);
 
-    let audio =
-        Arc::new(AudioSocket::open(AUDIO_PORT).map_err(|e| format!("bind UDP {AUDIO_PORT}: {e}"))?);
-    let server = ControlServer::bind(
-        SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
+    // 与 GUI 端（hb_bridge ReceiverOptions::production）同口径：绑主链路 IP
+    // 避免 Wi-Fi/以太网双链路间漂移；绑定失败回退 0.0.0.0（绝不让接收端起不来）。
+    let bind_ip = hb_net::primary_local_ipv4().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED);
+    let audio = Arc::new(
+        match AudioSocket::bind_addr(SocketAddr::from((bind_ip, AUDIO_PORT))) {
+            Ok(a) => a,
+            Err(e) if bind_ip.is_unspecified() => {
+                return Err(format!("bind UDP {AUDIO_PORT}: {e}"));
+            }
+            Err(e) => {
+                eprintln!(
+                    "warning: bind UDP {AUDIO_PORT} on {bind_ip} failed ({e}); falling back to 0.0.0.0"
+                );
+                AudioSocket::bind_addr(SocketAddr::from((
+                    std::net::Ipv4Addr::UNSPECIFIED,
+                    AUDIO_PORT,
+                )))
+                .map_err(|e| format!("bind UDP {AUDIO_PORT}: {e}"))?
+            }
+        },
+    );
+    let server = match ControlServer::bind(
+        SocketAddr::from((bind_ip, CTRL_PORT)),
         AUDIO_PORT,
         ServerConfig {
             group: GroupConfig {
@@ -48,8 +67,27 @@ pub fn run(
             },
             ..ServerConfig::default()
         },
-    )
-    .map_err(|e| format!("bind TCP {CTRL_PORT}: {e}"))?;
+    ) {
+        Ok(s) => s,
+        Err(e) if bind_ip.is_unspecified() => return Err(format!("bind TCP {CTRL_PORT}: {e}")),
+        Err(e) => {
+            eprintln!(
+                "warning: bind TCP {CTRL_PORT} on {bind_ip} failed ({e}); falling back to 0.0.0.0"
+            );
+            ControlServer::bind(
+                SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, CTRL_PORT)),
+                AUDIO_PORT,
+                ServerConfig {
+                    group: GroupConfig {
+                        name: group_opt.map(str::to_owned),
+                        password: (!group_password.is_empty()).then(|| group_password.to_owned()),
+                    },
+                    ..ServerConfig::default()
+                },
+            )
+            .map_err(|e| format!("bind TCP {CTRL_PORT}: {e}"))?
+        }
+    };
     println!(
         "group: {}",
         match group_opt {
@@ -63,9 +101,16 @@ pub fn run(
     // Broadcast discovery responder (protocol.md §0.1): the only discovery
     // channel (mDNS removed 2026-11-01). Bind failure just means senders must
     // pass --peer. Kept in scope so the responder lives until shutdown.
-    let _bcast = match BroadcastResponder::bind(name.clone(), CTRL_PORT, group_opt) {
-        Ok(r) => Some(r),
-        Err(e) => {
+    // ANNOUNCE 应答源钉到 ctrl 绑定 IP（与 GUI 端同口径；见 hb_bridge receiver）。
+    let _bcast = match (
+        BroadcastResponder::bind(name.clone(), CTRL_PORT, group_opt),
+        bind_ip,
+    ) {
+        (Ok(r), ip) if ip != std::net::Ipv4Addr::UNSPECIFIED => {
+            Some(r.with_reply_source(std::net::IpAddr::V4(ip)))
+        }
+        (Ok(r), _) => Some(r),
+        (Err(e), _) => {
             eprintln!("warning: broadcast discovery unavailable ({e})");
             None
         }
@@ -154,9 +199,11 @@ pub fn run(
                     session_id,
                     name: src,
                     resumed,
-                    peer: _,
+                    peer,
                 } => {
                     live.insert(session_id, src.clone());
+                    // 音频面同流异源加固：钉 TCP 对端 IP（与 GUI 端同口径）。
+                    filter.note_peer(session_id, peer.ip());
                     filter.insert(session_id);
                     engine.set_source_name(session_id, &src);
                     // 任何加入都解除挂起；挂起与用户的 muted 是两回事，
@@ -263,7 +310,10 @@ pub fn run(
     std::thread::sleep(Duration::from_millis(50));
     drop(output); // stop the playback worker first: no more mixing
     audio.stop(); // unblocks recv_filtered; the UDP thread exits
-    let _ = udp_thread.join();
+    // 后台线程 panic 不得静默：join Err 打到 stderr（退出码仍由主流程决定）。
+    if let Err(e) = udp_thread.join() {
+        eprintln!("receiver udp thread panicked: {e:?}");
+    }
     server.shutdown();
     eprintln!("receiver stopped");
     Ok(())

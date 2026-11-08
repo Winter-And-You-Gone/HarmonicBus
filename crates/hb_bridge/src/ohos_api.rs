@@ -52,6 +52,40 @@ pub unsafe extern "C" fn hb_free_string(s: *mut c_char) {
 }
 
 // ---------------------------------------------------------------------------
+// Freed-handle guard (stop 后的 UAF 防护)
+// ---------------------------------------------------------------------------
+
+/// Addresses of session handles already released by `*_stop`.
+///
+/// ArkTS keeps the handle in a JS bigint until its wrapper resets it; a poll
+/// racing the stop would dereference freed memory. `core_ref`/`sender_ref`
+/// reject anything recorded here by returning None (callers fall back to the
+/// empty-JSON stub). Addresses can be recycled by the allocator for a *new*
+/// handle (ABA): every `*_start` therefore re-arms its address via
+/// [`mark_handle_live`], so a live handle is never rejected.
+static FREED_HANDLES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+fn mark_handle_freed(addr: usize) {
+    if let Ok(mut set) = FREED_HANDLES.lock() {
+        set.insert(addr);
+    }
+}
+
+fn mark_handle_live(addr: usize) {
+    if let Ok(mut set) = FREED_HANDLES.lock() {
+        set.remove(&addr);
+    }
+}
+
+fn handle_is_freed(addr: usize) -> bool {
+    FREED_HANDLES
+        .lock()
+        .map(|set| set.contains(&addr))
+        .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
 // Receiver
 // ---------------------------------------------------------------------------
 
@@ -82,7 +116,10 @@ pub unsafe extern "C" fn hb_receiver_start(
         Ok(core) => {
             let core = Arc::new(core);
             session::receiver::register_current(&core);
-            Arc::into_raw(core) as *mut c_char
+            let raw = Arc::into_raw(core) as *mut c_char;
+            // The allocator may have recycled a freed handle's address (ABA).
+            mark_handle_live(raw as usize);
+            raw
         }
         Err(e) => {
             set_last_error(format!("{e:#}"));
@@ -102,6 +139,7 @@ pub unsafe extern "C" fn hb_receiver_stop(handle: *mut c_char) {
     let core = unsafe { Arc::from_raw(handle as *const session::ReceiverCore) };
     core.stop();
     drop(core);
+    mark_handle_freed(handle as usize);
 }
 
 /// One JSON snapshot (same fields as the Dart `ReceiverSnapshot`):
@@ -239,10 +277,12 @@ pub unsafe extern "C" fn hb_receiver_set_mute(handle: *mut c_char, stream_id: u3
 }
 
 unsafe fn core_ref<'a>(handle: *mut c_char) -> Option<&'a session::ReceiverCore> {
-    if handle.is_null() {
+    if handle.is_null() || handle_is_freed(handle as usize) {
         return None;
     }
     // SAFETY: valid while the caller holds the handle (owner: ArkTS page).
+    // Handles recorded in FREED_HANDLES are rejected above: dereferencing one
+    // after `hb_receiver_stop` would be use-after-free.
     Some(unsafe { &*(handle as *const session::ReceiverCore) })
 }
 
@@ -302,7 +342,10 @@ pub unsafe extern "C" fn hb_sender_start(
             let core = Arc::new(core);
             session::sender::register_current(&core);
             session::ohos_feed::register(&core);
-            Arc::into_raw(core) as *mut c_char
+            let raw = Arc::into_raw(core) as *mut c_char;
+            // The allocator may have recycled a freed handle's address (ABA).
+            mark_handle_live(raw as usize);
+            raw
         }
         Err(e) => {
             set_last_error(format!("{e:#}"));
@@ -321,6 +364,7 @@ pub unsafe extern "C" fn hb_sender_stop(handle: *mut c_char) {
     let core = unsafe { Arc::from_raw(handle as *const session::SenderCore) };
     core.stop();
     drop(core);
+    mark_handle_freed(handle as usize);
 }
 
 /// One JSON snapshot: `{"running","sessionId","connected","rttMs",
@@ -334,7 +378,10 @@ pub unsafe extern "C" fn hb_sender_snapshot(handle: *mut c_char) -> *mut c_char 
         );
     };
     let s = core.shared();
-    let err = s.last_error.lock().unwrap().clone();
+    // effective_error：采集中断优先于连接类错误（与 Flutter/Dart 侧同一口径，
+    // 见 snapshot.rs 的 2026-11-08 修复）。裸读 last_error 会漏报
+    // “已连接但没声音”。
+    let err = s.effective_error();
     let json = format!(
         "{{\"running\":{},\"sessionId\":{},\"connected\":{},\"rttMs\":{:.3},\"sentPackets\":{},\"levelDbfs\":{:.3},\"lastError\":{},\"ohosActive\":{}}}",
         s.running.load(std::sync::atomic::Ordering::SeqCst),
@@ -350,10 +397,12 @@ pub unsafe extern "C" fn hb_sender_snapshot(handle: *mut c_char) -> *mut c_char 
 }
 
 unsafe fn sender_ref<'a>(handle: *mut c_char) -> Option<&'a session::SenderCore> {
-    if handle.is_null() {
+    if handle.is_null() || handle_is_freed(handle as usize) {
         return None;
     }
     // SAFETY: valid while the caller holds the handle (owner: ArkTS page).
+    // Handles recorded in FREED_HANDLES are rejected above: dereferencing one
+    // after `hb_sender_stop` would be use-after-free.
     Some(unsafe { &*(handle as *const session::SenderCore) })
 }
 
@@ -413,6 +462,41 @@ pub unsafe extern "C" fn hb_presence_stop() {
     if let Some(mut old) = slot.take() {
         old.stop();
     }
+}
+
+/// 邀请 TTL：与 Flutter 侧 `api::presence::INVITE_TTL` 同口径 ——
+/// 接收端每 2 s 重发一次邀请，两个周期加余量，丢一包不掉邀请。
+const INVITE_TTL: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Receivers that invited this device recently (newest last), as a JSON array
+/// `[{"ip":"x.x.x.x","port":46000}]`. Empty array when nobody is asking; the
+/// port is the receiver's control TCP port, so `ip:port` feeds
+/// `hb_sender_start` directly. Owner must call [`hb_free_string`].
+///
+/// 断裂修复（2026-11-08）：PRESENCE 之前只有 start/stop，鸿蒙采集端收不到
+/// 「接收端点了本机」的 kind=5 邀请，自动开始发送整条链路缺了入口。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_presence_wanted() -> *mut c_char {
+    // 与 Dart 侧 PresenceInner::wanted 同一加锁形状：持有外层会话锁读邀请表。
+    let items: Vec<String> = match PRESENCE.lock() {
+        Ok(slot) => match slot.as_ref() {
+            Some(presence) => presence
+                .wanted(INVITE_TTL)
+                .iter()
+                .map(|w| {
+                    let host = w.ctrl_addr.ip().to_string();
+                    format!(
+                        "{{\"ip\":{},\"port\":{}}}",
+                        serde_json::to_string(&host).unwrap_or_else(|_| "\"\"".to_owned()),
+                        w.ctrl_addr.port()
+                    )
+                })
+                .collect(),
+            None => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    };
+    into_c_string(format!("[{}]", items.join(",")))
 }
 
 /// A discovery browse session (opaque). Created by `hb_discovery_start`.
@@ -536,6 +620,14 @@ pub unsafe extern "C" fn hb_last_error() -> *mut c_char {
         .with(|slot| slot.borrow().clone())
         .unwrap_or_default();
     into_c_string(text)
+}
+
+/// Link-quality score (0–100, higher is better) for the receiver status
+/// badge. Pure function shared with the Flutter FFI side — the formula must
+/// not be duplicated into ArkTS.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hb_link_score(rtt_ms: f32, jitter_ms: f32, loss_pct: f32) -> i32 {
+    crate::quality::link_score(rtt_ms, jitter_ms, loss_pct) as i32
 }
 
 #[cfg(test)]

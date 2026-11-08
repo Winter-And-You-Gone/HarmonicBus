@@ -37,6 +37,11 @@ pub mod api;
 mod frb_generated;
 pub(crate) mod session;
 
+// 链路质量打分：纯函数本体（无会话状态、无 I/O）。Flutter 的 frb 壳
+// （api/quality.rs）与 HarmonyOS 的 C 导出（ohos_api::hb_link_score）都调
+// 这一份实现——公式不允许在任何 UI 侧复写。
+pub mod quality;
+
 // HarmonyOS (ArkTS) C ABI: the Flutter build talks through frb_generated,
 // the HarmonyOS build has no Dart runtime and uses this flat C surface
 // instead. Compiled only for OHOS targets so it never widens the desktop

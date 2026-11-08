@@ -58,10 +58,18 @@ const JITTER_MAX_MS: f32 = 250.0;
 /// [`ReceiverSession::start`]. This lets the settings page change the tier
 /// without restarting the application. Values are clamped to 2..=250 ms;
 /// non-finite input is rejected.
+///
+/// 负数是 auto 档哨兵（`JitterTier.auto.targetMs = -1`）：语义为"清除固定
+/// 目标覆盖、回到档位/自适应解析"。曾被 clamp 成 2ms 存进 override，把下一次
+/// auto 会话的起步水位毒化成 2ms——override 的 0 bits 即"未设置"。
 #[flutter_rust_bridge::frb(sync)]
 pub fn set_jitter_target_now(jitter_ms: f32) -> Result<()> {
     if !jitter_ms.is_finite() {
         return Err(anyhow!("jitter target must be finite"));
+    }
+    if jitter_ms < 0.0 {
+        clear_jitter_override();
+        return Ok(());
     }
     JITTER_TARGET_OVERRIDE.store(
         jitter_ms.clamp(JITTER_MIN_MS, JITTER_MAX_MS).to_bits(),
@@ -302,6 +310,32 @@ mod tests {
             std::collections::HashMap::from([(9u32, std::net::IpAddr::from([10, 0, 0, 1]))]);
         let snap = source_snapshot_with_host(&stats(3), &peers);
         assert_eq!(snap.host, "");
+    }
+
+    /// 负数 = auto 哨兵：清除 override 而不是被 clamp 成 2ms。
+    /// 曾把 -1 钳成 2.0 存进 override，下一次 auto 会话起步水位被毒化成 2ms。
+    /// override 是进程级全局量，测试共用一个函数串行覆盖两个场景（并行测试
+    /// 会互相踩）。
+    #[test]
+    fn jitter_override_negative_clears_positive_clamps() {
+        set_jitter_target_now(45.0).unwrap();
+        assert_ne!(JITTER_TARGET_OVERRIDE.load(Ordering::SeqCst), 0);
+        set_jitter_target_now(-1.0).unwrap();
+        assert_eq!(
+            JITTER_TARGET_OVERRIDE.load(Ordering::SeqCst),
+            0,
+            "负数必须清除 override（0 bits = 未设置），不得留下钳位值"
+        );
+        // 清除后 jitter_override 回退到调用方数值：resolve_jitter_request(-1)
+        // 给 auto=true, requested=AUTO_START_MS_HINT，不再被 2.0 覆盖。
+        assert_eq!(jitter_override(20.0), 20.0);
+        // 正常区间仍照旧 clamp 存储。
+        set_jitter_target_now(1_000.0).unwrap();
+        assert_eq!(jitter_override(20.0), 250.0);
+        set_jitter_target_now(15.0).unwrap();
+        assert_eq!(jitter_override(20.0), 15.0);
+        // 测试隔离：清掉本用例留下的 override。
+        clear_jitter_override();
     }
 
     fn stats(id: u32) -> hb_core::types::SourceStats {

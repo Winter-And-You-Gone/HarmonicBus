@@ -573,6 +573,7 @@ version = "1.36.0"
 dependencies = [
  "hb_core",
  "wasapi",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

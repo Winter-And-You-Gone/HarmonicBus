@@ -7,6 +7,7 @@
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hb_core::control::ControlMsg;
@@ -922,9 +923,9 @@ fn group_mismatch_is_refused_with_busy() {
     );
     let reply = wait_for(2000, "busy", || recv_frame(&c, TICK).unwrap());
     match reply {
-        ControlMsg::Busy { reason } => assert!(
-            reason.contains("group mismatch"),
-            "unexpected busy reason: {reason}"
+        ControlMsg::Busy { reason } => assert_eq!(
+            reason, "group mismatch",
+            "线上文案统一为 group mismatch，不回显确切群组名: {reason}"
         ),
         other => panic!("expected busy, got {other:?}"),
     }
@@ -934,7 +935,12 @@ fn group_mismatch_is_refused_with_busy() {
             .into_iter()
             .find(|e| matches!(e, ServerEvent::Rejected { .. }))
     });
-    assert!(matches!(rejected, ServerEvent::Rejected { .. }));
+    // 细节（本端服务的确切群组名）只进宿主事件，不上面。
+    let ServerEvent::Rejected { name, reason } = rejected else {
+        unreachable!()
+    };
+    assert_eq!(name, "outsider");
+    assert!(reason.contains("客厅"), "事件应带确切群组名: {reason}");
     drop(c);
 
     // 同组客户端正常入会。
@@ -1084,6 +1090,246 @@ fn control_client_joins_password_group_end_to_end() {
     assert!(reason.contains("password"), "unexpected reason: {reason}");
     bad.shutdown();
     server.shutdown();
+}
+
+// ---------------------------------------------------------------------------
+// 握手 deadline 不可被「合法非 hello 消息洪泛」绕过（2026-11-08 审查）
+// ---------------------------------------------------------------------------
+
+/// 对端持续发合法非 hello 消息时，服务端握手超时仍必须断开：`Ok(Some(_))`
+/// 分支同样检查 deadline，否则一条永不 hello 的连接可以无限拖住资源。
+#[test]
+fn server_handshake_deadline_survives_a_flood_of_other_messages() {
+    let clock = Arc::new(FakeClock::new());
+    let cfg = ServerConfig {
+        tick: TICK,
+        handshake_timeout: Duration::from_millis(200),
+        clock: clock.clone(),
+        ..ServerConfig::default()
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    let c = TcpStream::connect(addr).unwrap();
+    let flood = c.try_clone().expect("clone stream for flood writer");
+    let stop = Arc::new(AtomicBool::new(false));
+    let flooder = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let ping = hb_net::frame_control_msg(&ControlMsg::Ping { t1_ns: 1 }).unwrap();
+                if (&flood).write_all(&ping).is_err() {
+                    break; // 服务端已断开
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+
+    // 推进假时钟越过握手 deadline。deadline 在 accept 线程**处理连接那一刻**
+    // 才取 now+timeout，而 accept 线程最多一个 tick 后才轮到：一次性拨钟会
+    // 输给竞态（deadline 反而被抬高）。分步推进 + 每步让出线程，无论 accept
+    // 落在哪一步，时钟都会越过 deadline。
+    wait_until(3000, "flooded handshake closed", || {
+        clock.advance_ns(100_000_000);
+        recv_frame(&c, TICK).is_err()
+    });
+    stop.store(true, Ordering::SeqCst);
+    flooder.join().unwrap();
+
+    // 未入会的静默断开不产生任何事件。
+    assert!(server.poll_events().is_empty(), "握手超时断开不应产生事件");
+    server.shutdown();
+}
+
+/// 同型修复的客户端侧：假服务端只回合法非 welcome 消息，握手必须在
+/// connect_timeout 后放弃（ConnectFailed），而不是被无限拖住。
+#[test]
+fn client_handshake_deadline_survives_a_flood_of_other_messages() {
+    let clock = Arc::new(FakeClock::new());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let fake = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            // 永不给 welcome，只发合法的 Ping。客户端握手超时断连是本测试的
+            // 预期结果：写失败即退出，不能 unwrap（对端关闭不是错误路径）。
+            let ping = hb_net::frame_control_msg(&ControlMsg::Ping { t1_ns: 1 }).unwrap();
+            while !stop.load(Ordering::SeqCst) {
+                if (&s).write_all(&ping).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+
+    let cfg = ClientConfig {
+        connect_timeout: Duration::from_millis(200),
+        tick: TICK,
+        backoff_initial: Duration::from_millis(10),
+        backoff_max: Duration::from_millis(20),
+        clock: clock.clone(),
+        ..tiny_client_cfg("flooded-client")
+    };
+    let client = ControlClient::start(addr, cfg);
+    // 每次轮询推进假时钟 100ms：连接建立后的 deadline（fake now + 200ms）
+    // 必然被越过，客户端应报 ConnectFailed。
+    wait_until(3000, "ConnectFailed on flooded handshake", || {
+        clock.advance_ns(100_000_000);
+        client
+            .poll_events()
+            .into_iter()
+            .any(|e| matches!(e, ClientEvent::ConnectFailed))
+    });
+    client.shutdown();
+    stop.store(true, Ordering::SeqCst);
+    fake.join().unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// 口令质询限速：同 IP 60s 窗口内失败 ≥5 次后直接 busy("too many attempts")
+// ---------------------------------------------------------------------------
+
+/// 确定性限速（FakeClock，不 sleep）：第 6 次尝试拿不到质询；窗口过期后重置。
+#[test]
+fn auth_failures_are_rate_limited_per_peer_ip() {
+    let clock = Arc::new(FakeClock::new());
+    let cfg = ServerConfig {
+        group: hb_net::GroupConfig {
+            name: None,
+            password: Some("hunter2".into()),
+        },
+        tick: TICK,
+        clock: clock.clone(),
+        ..ServerConfig::default()
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    // 5 次错误口令：每次都正常拿到 challenge、答错、收到 busy(wrong ...)。
+    for round in 0..5u32 {
+        let c = TcpStream::connect(addr).unwrap();
+        send_frame(
+            &c,
+            &ControlMsg::Hello {
+                name: "attacker".into(),
+                proto: 1,
+                group: None,
+            },
+        );
+        let ControlMsg::Challenge { nonce } =
+            wait_for(2000, "challenge", || recv_frame(&c, TICK).unwrap())
+        else {
+            panic!("round {round}: 前五次必须正常发质询");
+        };
+        let nonce = hb_net::auth::hex_decode(&nonce).unwrap();
+        let wrong = hb_net::group_key("", "not-the-password");
+        send_frame(
+            &c,
+            &ControlMsg::Auth {
+                proof: hb_net::auth::hex_encode(&hb_net::proof(&wrong, &nonce)),
+            },
+        );
+        match wait_for(2000, "busy wrong password", || {
+            recv_frame(&c, TICK).unwrap()
+        }) {
+            ControlMsg::Busy { reason } => {
+                assert!(reason.contains("password"), "round {round}: {reason}")
+            }
+            other => panic!("round {round}: expected busy, got {other:?}"),
+        }
+    }
+
+    // 第 6 次：不再发质询，直接 busy("too many attempts") 并断开。
+    let c = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c,
+        &ControlMsg::Hello {
+            name: "attacker".into(),
+            proto: 1,
+            group: None,
+        },
+    );
+    match wait_for(2000, "rate-limited busy", || recv_frame(&c, TICK).unwrap()) {
+        ControlMsg::Busy { reason } => assert_eq!(reason, "too many attempts"),
+        other => panic!("expected too-many-attempts busy, got {other:?}"),
+    }
+    wait_until(2000, "rate-limited conn closed", || {
+        recv_frame(&c, TICK).is_err()
+    });
+
+    // 窗口（60s）过期后重置：又能拿到质询。
+    clock.advance_ns(60_000_000_000);
+    let c = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c,
+        &ControlMsg::Hello {
+            name: "attacker".into(),
+            proto: 1,
+            group: None,
+        },
+    );
+    wait_until(2000, "challenge after window expiry", || {
+        matches!(
+            recv_frame(&c, TICK).unwrap(),
+            Some(ControlMsg::Challenge { .. })
+        )
+    });
+    server.shutdown();
+}
+
+// ---------------------------------------------------------------------------
+// shutdown 不得截断已排队的 bye（protocol.md §1「v2 库内处理」裁定兑现）
+// ---------------------------------------------------------------------------
+
+/// drop_session 刚把 bye 排进写线程队列，宿主立刻 shutdown()：bye 帧必须
+/// 完整送达客户端，然后连接才关闭。
+#[test]
+fn shutdown_after_drop_session_still_delivers_the_bye_frame() {
+    let cfg = ServerConfig {
+        tick: TICK,
+        ..ServerConfig::default()
+    };
+    let server = ControlServer::bind(loopback(), 46001, cfg).unwrap();
+    let addr = server.local_addr();
+
+    let c = TcpStream::connect(addr).unwrap();
+    send_frame(
+        &c,
+        &ControlMsg::Hello {
+            name: "kick-me".into(),
+            proto: 1,
+            group: None,
+        },
+    );
+    let sid = wait_for(2000, "welcome", || match recv_frame(&c, TICK).unwrap() {
+        Some(ControlMsg::Welcome { session_id, .. }) => Some(session_id),
+        _ => None,
+    });
+
+    // 踢人 + 立即关停：中间不留任何 flush 余量。
+    server.drop_session(sid, "kick-test").unwrap();
+    server.shutdown();
+
+    // 客户端必须先读到完整的 bye 帧，随后才是连接关闭。
+    let mut fr = hb_net::FrameReader::new();
+    let bye = wait_for(2000, "bye frame after immediate shutdown", || {
+        match fr.read_frame(&c, TICK) {
+            Ok(Some(m @ ControlMsg::Bye { .. })) => Some(m),
+            Ok(_) => None,
+            Err(e) => panic!("连接在 bye 送达前就关闭了: {e}"),
+        }
+    });
+    let ControlMsg::Bye { reason } = bye else {
+        unreachable!()
+    };
+    assert_eq!(reason, "kick-test");
+    wait_until(2000, "closed after bye", || {
+        fr.read_frame(&c, TICK).is_err()
+    });
 }
 
 // ---------------------------------------------------------------------------

@@ -40,7 +40,7 @@
 //! ignored, so v3 can extend in place.
 
 use std::io;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -273,6 +273,11 @@ pub fn decode(buf: &[u8]) -> Option<DiscoveryPacket> {
             None
         }
         KIND_ANNOUNCE => {
+            // 入口只保 len>=5：port(2)+fmt(1) 的头部索引必须自证够长，否则
+            // 一个 5–7 字节的 kind=2 噪声包就能把响应器线程打出越界 panic。
+            if buf.len() < 8 {
+                return None;
+            }
             let ctrl_port = u16::from_le_bytes([buf[5], buf[6]]);
             match buf[7] {
                 FMT_V1 => {
@@ -527,76 +532,88 @@ pub struct BroadcastResponder {
     /// that *could* send before any of them connect — the device list on the
     /// receiver page. Group-filtered exactly like the probe replies.
     senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>>,
+    /// Reply source IP configured via [`BroadcastResponder::with_reply_source`]
+    /// (shared with the reply thread so the builder works after `bind`).
+    reply_source: Arc<std::sync::Mutex<Option<IpAddr>>>,
 }
 
 impl BroadcastResponder {
     /// Bind and spawn the reply thread. The socket read timeout bounds each
     /// poll so `stop` is honoured within ~100 ms.
     pub fn bind(name: String, ctrl_port: u16, group: Option<&str>) -> io::Result<Self> {
+        Self::start(
+            (std::net::Ipv4Addr::UNSPECIFIED, BROADCAST_PORT),
+            &name,
+            ctrl_port,
+            group,
+        )
+        .map(|(responder, _)| responder)
+    }
+
+    /// Shared constructor for `bind` and the test seam. Returns the bound
+    /// address (tests need it; `bind` ignores it).
+    fn start(
+        bind: impl ToSocketAddrs,
+        name: &str,
+        ctrl_port: u16,
+        group: Option<&str>,
+    ) -> io::Result<(Self, SocketAddr)> {
         let own_gid = group.and_then(optional_gid);
-        let socket = Arc::new(UdpSocket::bind((
-            std::net::Ipv4Addr::UNSPECIFIED,
-            BROADCAST_PORT,
-        ))?);
+        let socket = Arc::new(UdpSocket::bind(bind)?);
+        let addr = socket.local_addr()?;
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
         let stop = Arc::new(AtomicBool::new(false));
         let senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>> =
             Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
+        let reply_source: Arc<std::sync::Mutex<Option<IpAddr>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let thread = {
             let socket = Arc::clone(&socket);
             let stop = Arc::clone(&stop);
             let senders = Arc::clone(&senders);
+            let reply_source = Arc::clone(&reply_source);
             // Both announce layouts pre-encoded; the probe decides which goes out.
-            let announce_v1 = encode_announce(&name, ctrl_port, None);
-            let announce_v2 = own_gid.map(|gid| encode_announce(&name, ctrl_port, Some(gid)));
+            let announce_v1 = encode_announce(name, ctrl_port, None);
+            let announce_v2 = own_gid.map(|gid| encode_announce(name, ctrl_port, Some(gid)));
             std::thread::Builder::new()
                 .name("hb-bcast-responder".into())
                 .spawn(move || {
-                    let mut buf = [0u8; MAX_PACKET];
-                    while !stop.load(Ordering::SeqCst) {
-                        // Timeout slice re-checks `stop`; replies are best effort.
-                        let Ok((n, peer)) = socket.recv_from(&mut buf) else {
-                            continue;
-                        };
-                        match decode(&buf[..n]) {
-                            // 发送端存在播报：记下来供接收端页面展示设备列表。
-                            Some(DiscoveryPacket::SenderBeacon { gid, name }) => {
-                                if gid == own_gid {
-                                    senders.lock().unwrap().insert(
-                                        peer.ip(),
-                                        BeaconEntry {
-                                            name,
-                                            from: peer,
-                                            seen_at: Instant::now(),
-                                        },
-                                    );
-                                }
-                            }
-                            Some(DiscoveryPacket::Discover { gid }) => {
-                                let reply = match gid {
-                                    // v1 probe: only the 默认群组 answers, in v1 form.
-                                    None => (own_gid.is_none()).then_some(&announce_v1),
-                                    // v2 probe: only the matching group answers, in v2 form.
-                                    Some(g) => own_gid
-                                        .as_ref()
-                                        .filter(|own| **own == g)
-                                        .zip(announce_v2.as_ref())
-                                        .map(|(_, a)| a),
-                                };
-                                if let Some(reply) = reply {
-                                    let _ = socket.send_to(reply, peer);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    responder_loop(
+                        socket,
+                        stop,
+                        own_gid,
+                        announce_v1,
+                        announce_v2,
+                        senders,
+                        reply_source,
+                    );
                 })?
         };
-        Ok(Self {
-            stop,
-            thread: Some(thread),
-            senders,
-        })
+        Ok((
+            Self {
+                stop,
+                thread: Some(thread),
+                senders,
+                reply_source,
+            },
+            addr,
+        ))
+    }
+
+    /// Builder-style setter: announce replies are unicasted from a socket
+    /// bound to `ip` (ephemeral port), so the reply's **source IP** equals
+    /// `ip`. Multi-homed hosts set this to the ctrl listener's IP: senders
+    /// assemble `ip:ctrl_port` from the reply's source address, and a reply
+    /// leaving through the "wrong" NIC is then unroutable for the sender.
+    ///
+    /// The main socket keeps receiving probes/beacons; a bind or send failure
+    /// on the reply socket (e.g. no route) falls back to the main socket for
+    /// that reply. Default `None` keeps the historical behavior (reply from
+    /// the main socket, source IP chosen by the kernel). Takes effect on
+    /// subsequent replies — it may be called any time after `bind`.
+    pub fn with_reply_source(self, ip: IpAddr) -> Self {
+        *self.reply_source.lock().unwrap() = Some(ip);
+        self
     }
 
     /// Senders seen within `ttl`, newest first by IP order (stable for the UI).
@@ -621,66 +638,24 @@ impl BroadcastResponder {
         ctrl_port: u16,
         group: Option<&str>,
     ) -> io::Result<(Self, SocketAddr)> {
-        let own_gid = group.and_then(optional_gid);
-        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0")?);
-        let addr = socket.local_addr()?;
-        socket.set_read_timeout(Some(Duration::from_millis(100)))?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>> =
-            Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        let thread = {
-            let socket = Arc::clone(&socket);
-            let stop = Arc::clone(&stop);
-            let senders = Arc::clone(&senders);
-            let announce_v1 = encode_announce(name, ctrl_port, None);
-            let announce_v2 = own_gid.map(|gid| encode_announce(name, ctrl_port, Some(gid)));
-            std::thread::Builder::new()
-                .name("hb-bcast-responder-test".into())
-                .spawn(move || {
-                    let mut buf = [0u8; MAX_PACKET];
-                    while !stop.load(Ordering::SeqCst) {
-                        let Ok((n, peer)) = socket.recv_from(&mut buf) else {
-                            continue;
-                        };
-                        match decode(&buf[..n]) {
-                            Some(DiscoveryPacket::SenderBeacon { gid, name }) => {
-                                if gid == own_gid {
-                                    senders.lock().unwrap().insert(
-                                        peer.ip(),
-                                        BeaconEntry {
-                                            name,
-                                            from: peer,
-                                            seen_at: Instant::now(),
-                                        },
-                                    );
-                                }
-                            }
-                            Some(DiscoveryPacket::Discover { gid }) => {
-                                let reply = match gid {
-                                    None => (own_gid.is_none()).then_some(&announce_v1),
-                                    Some(g) => own_gid
-                                        .as_ref()
-                                        .filter(|own| **own == g)
-                                        .zip(announce_v2.as_ref())
-                                        .map(|(_, a)| a),
-                                };
-                                if let Some(reply) = reply {
-                                    let _ = socket.send_to(reply, peer);
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                })?
+        Self::bind_on_for_test("127.0.0.1:0", name, ctrl_port, group, None)
+    }
+
+    /// Test seam with an explicit bind address and reply source.
+    #[cfg(test)]
+    fn bind_on_for_test(
+        bind: &str,
+        name: &str,
+        ctrl_port: u16,
+        group: Option<&str>,
+        reply_source: Option<IpAddr>,
+    ) -> io::Result<(Self, SocketAddr)> {
+        let (responder, addr) = Self::start(bind, name, ctrl_port, group)?;
+        let responder = match reply_source {
+            Some(ip) => responder.with_reply_source(ip),
+            None => responder,
         };
-        Ok((
-            Self {
-                stop,
-                thread: Some(thread),
-                senders,
-            },
-            addr,
-        ))
+        Ok((responder, addr))
     }
 
     /// Stop the reply thread and release the port. `&mut` on purpose: the
@@ -696,6 +671,77 @@ impl BroadcastResponder {
 impl Drop for BroadcastResponder {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Shared responder loop of [`BroadcastResponder`] (probe/beacon receive +
+/// announce reply routing). Kept in one place so `bind` and the test seam
+/// cannot drift apart.
+fn responder_loop(
+    socket: Arc<UdpSocket>,
+    stop: Arc<AtomicBool>,
+    own_gid: Option<[u8; GID_LEN]>,
+    announce_v1: Vec<u8>,
+    announce_v2: Option<Vec<u8>>,
+    senders: Arc<std::sync::Mutex<std::collections::BTreeMap<IpAddr, BeaconEntry>>>,
+    reply_source: Arc<std::sync::Mutex<Option<IpAddr>>>,
+) {
+    let mut buf = [0u8; MAX_PACKET];
+    // (ip, socket)：reply_source 变更即重绑；发送失败丢弃缓存，回退主 socket。
+    let mut reply_socket: Option<(IpAddr, UdpSocket)> = None;
+    while !stop.load(Ordering::SeqCst) {
+        // Timeout slice re-checks `stop`; replies are best effort.
+        let Ok((n, peer)) = socket.recv_from(&mut buf) else {
+            continue;
+        };
+        // 每包读一次配置：builder 在 bind 之后也能设置/更换（低频路径，开销
+        // 可忽略）。
+        let wanted = *reply_source.lock().unwrap();
+        if reply_socket.as_ref().map(|(ip, _)| *ip) != wanted {
+            reply_socket = wanted.and_then(|ip| UdpSocket::bind((ip, 0)).ok().map(|s| (ip, s)));
+        }
+        match decode(&buf[..n]) {
+            // 发送端存在播报：记下来供接收端页面展示设备列表。
+            Some(DiscoveryPacket::SenderBeacon { gid, name }) => {
+                if gid == own_gid {
+                    senders.lock().unwrap().insert(
+                        peer.ip(),
+                        BeaconEntry {
+                            name,
+                            from: peer,
+                            seen_at: Instant::now(),
+                        },
+                    );
+                }
+            }
+            Some(DiscoveryPacket::Discover { gid }) => {
+                let reply = match gid {
+                    // v1 probe: only the 默认群组 answers, in v1 form.
+                    None => (own_gid.is_none()).then_some(&announce_v1),
+                    // v2 probe: only the matching group answers, in v2 form.
+                    Some(g) => own_gid
+                        .as_ref()
+                        .filter(|own| **own == g)
+                        .zip(announce_v2.as_ref())
+                        .map(|(_, a)| a),
+                };
+                if let Some(reply) = reply {
+                    let mut delivered = false;
+                    if let Some((_, reply_sock)) = &reply_socket {
+                        delivered = reply_sock.send_to(reply, peer).is_ok();
+                        if !delivered {
+                            // 该 socket 已不可用（如无路由）：丢弃缓存，本包
+                            // 回退主 socket，下一包重试绑定。
+                            reply_socket = None;
+                        }
+                    }
+                    if !delivered {
+                        let _ = socket.send_to(reply, peer);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -862,23 +908,44 @@ pub fn probe_sweep(
     Ok(out)
 }
 
-/// 本机每个 /24 网段内的全部主机地址（排除网络号、广播号与本机地址）。
-/// 网段掩码读不到，仍按 /24 假设（家庭网络的主流布局）。
+/// 本机每个 /24 网段内的全部主机地址（排除网络号、广播号与**所有**本机
+/// IPv4）。网段掩码读不到，仍按 /24 假设（家庭网络的主流布局）；多个网卡
+/// 落在同一 /24 时该网段只扫一遍（跨接口去重）。
 pub fn subnet_hosts(port: u16) -> Vec<SocketAddr> {
+    let ips: Vec<IpAddr> = local_ipv4_interfaces()
+        .into_iter()
+        .map(|(ip, _)| ip)
+        .collect();
+    subnet_hosts_for(port, &ips)
+}
+
+/// [`subnet_hosts`] 的纯逻辑核（候选可注入，供单测构造双网卡场景）。
+fn subnet_hosts_for(port: u16, local_ips: &[IpAddr]) -> Vec<SocketAddr> {
+    // 所有本机 IPv4 都不扫——不只「本接口的末字节」：同 /24 双网卡时旧实现
+    // 每个接口只排自己的末字节，其余主机会被两个接口各扫一遍。
+    let self_ips: std::collections::HashSet<std::net::Ipv4Addr> = local_ips
+        .iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V4(v4) => Some(*v4),
+            IpAddr::V6(_) => None,
+        })
+        .collect();
+    let mut seen_subnets: std::collections::HashSet<[u8; 3]> = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for (ip, _) in local_ipv4_interfaces() {
+    for ip in local_ips {
         let IpAddr::V4(v4) = ip else {
             continue;
         };
         let o = v4.octets();
+        if !seen_subnets.insert([o[0], o[1], o[2]]) {
+            continue; // 该 /24 已由另一个接口扫过
+        }
         for host in 1u8..=254 {
-            if host == o[3] {
-                continue; // 本机
+            let cand = std::net::Ipv4Addr::new(o[0], o[1], o[2], host);
+            if self_ips.contains(&cand) {
+                continue; // 任何本机地址都不扫
             }
-            out.push(SocketAddr::new(
-                IpAddr::V4(std::net::Ipv4Addr::new(o[0], o[1], o[2], host)),
-                port,
-            ));
+            out.push(SocketAddr::new(IpAddr::V4(cand), port));
         }
     }
     out
@@ -1027,6 +1094,71 @@ mod tests {
         let mut bad4 = encode_announce("abc", 46000, Some(gid_of("g")));
         bad4[16] = 200;
         assert_eq!(decode(&bad4), None);
+    }
+
+    /// 回归（2026-11-08 审查）：decode() 入口只保 len>=5，KIND_ANNOUNCE 分支
+    /// 曾裸索引 buf[5..7]——5–7 字节的 kind=2 噪声包能把响应器线程打出越界
+    /// panic。截断的 announce 必须返回 None。
+    #[test]
+    fn truncated_announce_header_returns_none_not_panic() {
+        for len in 5..=7usize {
+            let mut pkt = Vec::with_capacity(len);
+            pkt.extend_from_slice(MAGIC);
+            pkt.push(KIND_ANNOUNCE);
+            pkt.resize(len, 0);
+            assert_eq!(decode(&pkt), None, "len={len} 的 announce 必须返回 None");
+        }
+        // 8 字节（port+fmt 恰好可读）但不足 v1 最短 10 字节：同样 None。
+        let mut pkt = Vec::new();
+        pkt.extend_from_slice(MAGIC);
+        pkt.push(KIND_ANNOUNCE);
+        pkt.extend_from_slice(&46000u16.to_le_bytes());
+        pkt.push(FMT_V1);
+        assert_eq!(decode(&pkt), None);
+        // v2 同理（最短 17 字节）。
+        let mut pkt2 = pkt.clone();
+        pkt2[7] = FMT_V2;
+        assert_eq!(decode(&pkt2), None);
+    }
+
+    /// 回归（2026-11-08 审查）：双网卡同 /24 时，旧实现按「本接口末字节」排
+    /// 重且只排除各接口自己的地址——两轮扫描几乎全部重复。现在网段汇总去重
+    /// + 排除所有本机 IPv4。
+    #[test]
+    fn subnet_hosts_dedups_dual_interfaces_in_the_same_slash24() {
+        let ifaces = [
+            IpAddr::from([192, 168, 5, 16]),
+            IpAddr::from([192, 168, 5, 18]),
+        ];
+        let hosts = subnet_hosts_for(BROADCAST_PORT, &ifaces);
+        // 1..=254 去掉两个本机地址。
+        assert_eq!(hosts.len(), 252);
+        let uniq: std::collections::HashSet<_> = hosts.iter().collect();
+        assert_eq!(uniq.len(), hosts.len(), "同 /24 双网卡不得重复扫描");
+        for own in ifaces {
+            assert!(
+                !hosts.iter().any(|h| h.ip() == own),
+                "本机地址 {own} 不得被扫"
+            );
+        }
+        assert!(hosts.contains(&SocketAddr::from(([192, 168, 5, 1], BROADCAST_PORT))));
+        assert!(!hosts.contains(&SocketAddr::from(([192, 168, 5, 0], BROADCAST_PORT))));
+        assert!(!hosts.contains(&SocketAddr::from(([192, 168, 5, 255], BROADCAST_PORT))));
+    }
+
+    /// 跨网段：两个接口各出一轮扫描，每轮都排除**所有**本机地址。
+    #[test]
+    fn subnet_hosts_exclude_every_local_ip_across_subnets() {
+        let ifaces = [IpAddr::from([10, 0, 0, 5]), IpAddr::from([192, 168, 5, 16])];
+        let hosts = subnet_hosts_for(BROADCAST_PORT, &ifaces);
+        assert_eq!(hosts.len(), 253 + 253);
+        assert!(hosts.contains(&SocketAddr::from(([10, 0, 0, 6], BROADCAST_PORT))));
+        assert!(!hosts.iter().any(|h| h.ip() == IpAddr::from([10, 0, 0, 5])));
+        assert!(
+            !hosts
+                .iter()
+                .any(|h| h.ip() == IpAddr::from([192, 168, 5, 16]))
+        );
     }
 
     #[test]
@@ -1341,6 +1473,60 @@ mod tests {
         assert_eq!(
             group_txt_gid("abc").as_deref(),
             Some(gid_hex(&group_gid("abc")).as_str())
+        );
+    }
+
+    /// 回归（2026-11-08 审查）：发送端按「应答源 IP + 载荷 ctrl_port」组装
+    /// 控制地址。多网卡主机上，0.0.0.0 socket 发出的应答源 IP 由内核按路由
+    /// 挑选，可能与 ctrl 监听 IP 不同网段，发送端照它连就永远连不上。
+    /// `with_reply_source` 把应答钉在指定 IP 上：主 socket 绑 127.0.0.2、
+    /// reply_source=127.0.0.1，应答必须从 127.0.0.1 出。
+    /// 本机不支持绑定回环 /8 其他地址时跳过（等效于 #[ignore]，但能随环境
+    /// 自动恢复覆盖）。
+    #[test]
+    fn reply_source_pins_the_announce_source_ip() {
+        let (mut responder, addr) = match BroadcastResponder::bind_on_for_test(
+            "127.0.0.2:0",
+            "钉扎",
+            46000,
+            None,
+            Some(IpAddr::from([127, 0, 0, 1])),
+        ) {
+            Ok(v) => v,
+            Err(_) => return, // 平台不支持多回环地址，无法构造异源场景
+        };
+        let got = probe_group(addr, Duration::from_millis(500), None).unwrap();
+        responder.stop();
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            got[0].ctrl_addr.ip().to_string(),
+            "127.0.0.1",
+            "应答必须从 reply_source 出，而不是主 socket 的 127.0.0.2"
+        );
+        assert_eq!(got[0].ctrl_addr.port(), 46000);
+    }
+
+    /// reply_source 上的绑定/发送失败（地址非本机、无路由等）必须回退主
+    /// socket：加固选项不得让设备彻底失联。
+    #[test]
+    fn reply_source_send_failure_falls_back_to_the_main_socket() {
+        // 203.0.113.99（TEST-NET-3）不是本机地址：绑定或发送都会失败。
+        let (mut responder, addr) = match BroadcastResponder::bind_on_for_test(
+            "127.0.0.1:0",
+            "回退",
+            46000,
+            None,
+            Some(IpAddr::from([203, 0, 113, 99])),
+        ) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let got = probe_group(addr, Duration::from_millis(500), None).unwrap();
+        responder.stop();
+        assert_eq!(
+            got.len(),
+            1,
+            "reply socket 失败后必须回退主 socket，探测方仍要能发现该设备"
         );
     }
 }

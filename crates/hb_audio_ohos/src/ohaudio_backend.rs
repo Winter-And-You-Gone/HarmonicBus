@@ -8,14 +8,22 @@
 //! receives a `audioDataSize`-byte buffer, we zero it and hand the
 //! interleaved-f32 view to `pull`. The callback runs on the audio service's
 //! real-time thread, so it never allocates or locks.
+//!
+//! Self-heal: on a renderer error the supervisor rebuilds only the builder +
+//! renderer objects with a 1 s → 2 s → 4 s → 5 s backoff (stop-interruptible,
+//! reset on a successful reopen — the same schedule as `hb_audio_win`). The
+//! user `pull` closure lives in the shared [`StreamState`] and outlives every
+//! renderer; it is never dropped or recreated here (it owns the mixer state
+//! handed over by hb_bridge).
 
 use std::ffi::c_void;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hb_core::types::HB_FORMAT;
 
-use super::PlaybackJob;
+use super::{PlaybackJob, StreamHealth, sleep_unless_stopped};
 
 /// Opaque renderer handle.
 #[repr(C)]
@@ -49,6 +57,11 @@ const AUDIOSTREAM_SUCCESS: i32 = 0;
 const AUDIO_DATA_CALLBACK_RESULT_VALID: i32 = 0;
 /// `OH_AudioStream_Usage`: `AUDIOSTREAM_USAGE_MUSIC = 1` (media playback).
 const AUDIOSTREAM_USAGE_MUSIC: i32 = 1;
+
+/// Restart backoff schedule for the self-heal loop (mirrors `hb_audio_win`'s
+/// `worker.rs`): 1 s → 2 s → 4 s → 5 s cap, reset on a successful reopen.
+const RESTART_BACKOFF_START: Duration = Duration::from_secs(1);
+const RESTART_BACKOFF_MAX: Duration = Duration::from_secs(5);
 
 /// Renderer write callback (`OH_AudioRenderer_OnWriteDataCallback`, API 12+).
 ///
@@ -108,8 +121,11 @@ unsafe extern "C" {
 /// Per-stream state reachable from the RT callback.
 struct StreamState {
     pull: Box<super::PullCallback>,
-    /// Set by the error callback; the supervisor polls it.
+    /// Set by the error callback; the supervisor polls it and rebuilds.
     failed: std::sync::atomic::AtomicBool,
+    /// Stream health shared with [`crate::OutputHandle`]; written from the
+    /// error callback and the supervisor, read by the watchdog layer.
+    health: Arc<StreamHealth>,
 }
 
 /// RT callback: zero the buffer, let the host mix into it, report full.
@@ -139,6 +155,7 @@ unsafe extern "C" fn on_error(
     if !user_data.is_null() {
         let state = unsafe { &*(user_data as *const StreamState) };
         state.failed.store(true, Ordering::Release);
+        state.health.note_error(format!("renderer error {error}"));
         // Error callback thread is not the RT thread; one line is allowed and
         // is the only way a field report can name the OHAudio failure code.
         eprintln!("hb_audio_ohos: renderer error {error}");
@@ -153,17 +170,16 @@ fn check(what: &str, result: i32) -> Result<(), String> {
     }
 }
 
-/// Supervisor: build → renderer → start, then park until stop. Runs on its own
-/// thread (never RT), so error paths may allocate and log.
-pub(crate) fn run(job: PlaybackJob) {
+/// Build one renderer against `state_ptr` and start it. On any failure the
+/// partial objects are torn down here — a created renderer is **released
+/// before** the builder is destroyed and before the caller can drop the
+/// state it points at, so no registered callback can outlive them — and only
+/// the error text is returned.
+fn build_and_start_renderer(
+    state_ptr: *mut c_void,
+) -> Result<(*mut OH_AudioStreamBuilder, *mut OH_AudioRenderer), String> {
     let mut builder: *mut OH_AudioStreamBuilder = std::ptr::null_mut();
     let mut renderer: *mut OH_AudioRenderer = std::ptr::null_mut();
-    let mut state: Box<StreamState> = Box::new(StreamState {
-        pull: job.pull,
-        failed: std::sync::atomic::AtomicBool::new(false),
-    });
-    let state_ptr = (&mut *state) as *mut StreamState as *mut c_void;
-
     let setup = (|| -> Result<(), String> {
         let r = unsafe { OH_AudioStreamBuilder_Create(&mut builder, AUDIOSTREAM_TYPE_RENDERER) };
         check("create builder", r)?;
@@ -200,35 +216,119 @@ pub(crate) fn run(job: PlaybackJob) {
         check("start renderer", r)?;
         Ok(())
     })();
-
-    if let Err(e) = setup {
-        if !builder.is_null() {
-            unsafe { OH_AudioStreamBuilder_Destroy(builder) };
+    match setup {
+        Ok(()) => Ok((builder, renderer)),
+        Err(e) => {
+            // `GenerateRenderer` may have succeeded even though `Start` (or a
+            // later step) failed: a created renderer owns registered
+            // callbacks and must be released before the state it points at
+            // goes away, exactly like the teardown of a running stream.
+            unsafe {
+                if !renderer.is_null() {
+                    let _ = OH_AudioRenderer_Release(renderer);
+                }
+                if !builder.is_null() {
+                    let _ = OH_AudioStreamBuilder_Destroy(builder);
+                }
+            }
+            Err(e)
         }
-        // The Box must outlive any callback; the renderer was never started
-        // on the failure paths that reach here, so dropping is safe.
-        drop(state);
-        let _ = job.ready_tx.send(Err(e));
-        return;
     }
+}
 
-    // Success: publish the supervisor's Thread so `drop` can unpark us.
-    let _ = job.ready_tx.send(Ok(std::thread::current()));
+/// Supervisor: build → renderer → start, then park until stop or renderer
+/// death; on death rebuild (self-heal). Runs on its own thread (never RT),
+/// so error paths may allocate and log.
+///
+/// The pull closure lives in `state` for the whole function: a rebuild only
+/// recreates builder + renderer, never the closure (it owns the mixer state
+/// handed over by hb_bridge, docs/ffi.md thread partition).
+pub(crate) fn run(job: PlaybackJob) {
+    let PlaybackJob {
+        pull,
+        stop,
+        ready_tx,
+        health,
+    } = job;
+    let mut state: Box<StreamState> = Box::new(StreamState {
+        pull,
+        failed: std::sync::atomic::AtomicBool::new(false),
+        health: Arc::clone(&health),
+    });
+    // The callbacks receive this raw pointer. `Box` heap storage is stable
+    // for the Box's lifetime, and every renderer built below is released
+    // before `state` drops (both here and inside `build_and_start_renderer`).
+    let state_ptr = (&mut *state) as *mut StreamState as *mut c_void;
 
-    // Park loop: `OutputHandle::drop` sets `stop` then unparks.
-    while !job.stop.load(Ordering::Acquire) {
-        if state.failed.load(Ordering::Acquire) {
-            break;
+    // 首次启动：失败要如实回报（界面据此提示"播放设备不可用"）。之后设备
+    // 失效走自愈：重建失败退避重试，**不要退出线程**——退出就意味着会话
+    // 还在却永远无声（与 hb_audio_win 采集侧 2026-11-08 现场同一根因）。
+    let mut first = true;
+    let mut backoff = RESTART_BACKOFF_START;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return; // nothing references `state` here: any renderer was already released
         }
-        std::thread::park_timeout(Duration::from_millis(100));
-    }
+        match build_and_start_renderer(state_ptr) {
+            Err(e) => {
+                if first {
+                    drop(state);
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+                health.note_error(format!("renderer rebuild failed: {e}"));
+                if sleep_unless_stopped(&stop, backoff) {
+                    return;
+                }
+                backoff = (backoff * 2).min(RESTART_BACKOFF_MAX);
+            }
+            Ok((builder, renderer)) => {
+                if first {
+                    if ready_tx.send(Ok(std::thread::current())).is_err() {
+                        // Nobody holds the handle (caller vanished during
+                        // setup): tear down instead of parking forever with
+                        // a live stream.
+                        unsafe {
+                            let _ = OH_AudioRenderer_Stop(renderer);
+                            let _ = OH_AudioRenderer_Release(renderer);
+                            let _ = OH_AudioStreamBuilder_Destroy(builder);
+                        }
+                        return;
+                    }
+                    first = false;
+                } else {
+                    health.note_restart();
+                }
+                backoff = RESTART_BACKOFF_START;
 
-    unsafe {
-        let _ = OH_AudioRenderer_Stop(renderer);
-        let _ = OH_AudioRenderer_Release(renderer);
-        let _ = OH_AudioStreamBuilder_Destroy(builder);
+                // Park loop: `OutputHandle::drop` sets `stop` then unparks;
+                // the error callback sets `failed`.
+                while !stop.load(Ordering::Acquire) && !state.failed.load(Ordering::Acquire) {
+                    std::thread::park_timeout(Duration::from_millis(100));
+                }
+                let died = state.failed.load(Ordering::Acquire);
+                // Teardown happens before any rebuild. After `Release`
+                // returns no callback can be in flight (the same guarantee
+                // the plain-drop path has always relied on), so clearing
+                // `failed` below cannot race a stale callback.
+                let released;
+                unsafe {
+                    let _ = OH_AudioRenderer_Stop(renderer);
+                    released = OH_AudioRenderer_Release(renderer);
+                    let _ = OH_AudioStreamBuilder_Destroy(builder);
+                }
+                if !died {
+                    return; // user stop
+                }
+                if released != AUDIOSTREAM_SUCCESS {
+                    health.note_error(format!("renderer release failed with {released}"));
+                }
+                state.failed.store(false, Ordering::Release);
+                // 流死亡退避后再重建：退避可被 stop 打断；成功后复位窗口。
+                if sleep_unless_stopped(&stop, backoff) {
+                    return;
+                }
+            }
+        }
     }
-    // The renderer is released, so no callback can be in flight: safe to drop
-    // the pull closure (which owns ReceiverRt).
-    drop(state);
 }

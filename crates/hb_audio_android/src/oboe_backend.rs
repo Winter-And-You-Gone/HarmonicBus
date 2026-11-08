@@ -6,8 +6,18 @@
 //!
 //! Steady-state cost on the callback thread is a memset plus the pull; no
 //! allocation, locks, syscalls or logging (docs/ffi.md RT rules). The error
-//! callback runs on a different Oboe thread and only stores a flag plus one
-//! `eprintln!`.
+//! callback runs on a different Oboe thread and only stores a flag, records
+//! the failure into the stream health and emits one `eprintln!`.
+//!
+//! Recovery: none in-worker (deliberately degraded vs `hb_audio_win`).
+//! oboe-rs moves the callback object — which owns the user pull closure and,
+//! through it, the mixer state (`ReceiverRt`) — into C++ Oboe ownership
+//! (`Box::into_raw`, freed by C++ when the stream is deleted) with no API to
+//! move it back out, so a dead stream cannot be rebuilt around the same
+//! closure without unsafe aliasing between the C++ callback thread and this
+//! supervisor. On stream death the supervisor exits and reports health;
+//! hb_bridge re-opens at the caller level (the parking slot preserves the
+//! mixer state).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,7 +29,7 @@ use oboe::{
     Stereo,
 };
 
-use crate::{AudioError, PlaybackJob, PullCallback};
+use crate::{AudioError, PlaybackJob, PullCallback, StreamHealth};
 
 /// 5 ms at 48 kHz — inside the 5–10 ms playback budget of
 /// docs/latency-budget.md; Oboe may adjust it to the device burst size.
@@ -45,6 +55,9 @@ struct OutputPull {
     /// Set by the error callback (separate Oboe thread) so the supervisor
     /// exits instead of parking forever after a device loss.
     dead: Arc<AtomicBool>,
+    /// Stream health shared with [`crate::OutputHandle`]; the error callback
+    /// records the failure so the watchdog layer can name it later.
+    health: Arc<StreamHealth>,
 }
 
 impl AudioOutputCallback for OutputPull {
@@ -68,16 +81,23 @@ impl AudioOutputCallback for OutputPull {
         _audio_stream: &mut dyn AudioOutputStreamSafe,
         error: Error,
     ) {
-        // Not the RT callback: logging is allowed here.
+        // Not the RT callback: logging is allowed here (exactly one line).
         self.dead.store(true, Ordering::Release);
+        self.health
+            .note_error(format!("output stream error: {error:?}"));
         eprintln!("hb_audio_android: output stream error: {error:?}");
     }
 }
 
 pub(crate) fn run(job: PlaybackJob) {
-    let PlaybackJob { pull, stop, ready } = job;
+    let PlaybackJob {
+        pull,
+        stop,
+        ready,
+        health,
+    } = job;
     let dead = Arc::new(AtomicBool::new(false));
-    let mut stream = match open_stream(pull, Arc::clone(&dead)) {
+    let mut stream = match open_stream(pull, Arc::clone(&dead), Arc::clone(&health)) {
         Ok(s) => s,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -109,6 +129,7 @@ pub(crate) fn run(job: PlaybackJob) {
 fn open_stream(
     pull: Box<PullCallback>,
     dead: Arc<AtomicBool>,
+    health: Arc<StreamHealth>,
 ) -> Result<AudioStreamAsync<Output, OutputPull>, AudioError> {
     AudioStreamBuilder::default()
         .set_output()
@@ -126,6 +147,7 @@ fn open_stream(
             pull,
             scratch: vec![0.0; MAX_CALLBACK_FRAMES * 2],
             dead,
+            health,
         })
         .open_stream()
         .map_err(map_open_error)

@@ -32,13 +32,43 @@
 //! zero-fills the buffer, calls `pull` (which drives
 //! `ReceiverRt::mix_into`), and returns — no allocation, locks, syscalls or
 //! logging. A dedicated supervisor thread opens/starts the stream and parks
-//! until [`OutputHandle::drop`], which requests a stop and joins (blocking at
-//! most ~100 ms). Error callbacks run on a separate Oboe thread and only set
-//! a flag plus one `eprintln!`.
+//! until [`OutputHandle::drop`], which requests a stop and joins with a
+//! bounded wait (see *Wait bounds* below). Error callbacks run on a separate
+//! Oboe thread; that thread is exempt from the RT logging rule for exactly
+//! one `eprintln!` line, and additionally records the failure into the
+//! stream health ([`OutputHandle::last_error`]).
 //!
-//! Non-goals for v1 (same as `hb_audio_win`): no automatic device-switch or
-//! stream-reconnect recovery — a removed output ends the stream and callers
-//! re-open; no exclusive mode.
+//! # Recovery and health
+//!
+//! Stream death (Oboe `Error::Disconnected` / `NoService`, device removal,
+//! audio service crash) is visible through [`OutputHandle::is_finished`] /
+//! [`OutputHandle::last_error`]: the supervisor notices the dead flag, stops
+//! cleanly and exits, so a still-held handle whose thread has finished means
+//! the stream died unexpectedly. Unlike `hb_audio_win`, this worker does
+//! **not** rebuild the stream in place ([`OutputHandle::restarts`] therefore
+//! stays 0): oboe-rs moves the callback object — which owns the user `pull`
+//! closure and, through it, the mixer state (`ReceiverRt`) — into C++ Oboe
+//! ownership (`Box::into_raw`, freed by C++ when the stream is deleted) and
+//! offers no way to move the closure back out. A rebuild would mean handing
+//! the *same* closure to a second callback object, i.e. unsafe aliasing
+//! between the C++ callback thread and the supervisor; the designed recovery
+//! path is caller-level instead: dropping the handle returns `ReceiverRt`
+//! to hb_bridge's parking slot and a fresh `open_default_output` re-wraps it
+//! (same flow as a device switch).
+//!
+//! # Wait bounds (docs/ffi.md: all platform waits must have an upper limit)
+//!
+//! - ready wait in [`open_default_output`]: 5 s (`OUTPUT_READY_TIMEOUT`);
+//!   on timeout the caller gets an error and the detached supervisor exits
+//!   on its own under its stop flag;
+//! - supervisor join in [`OutputHandle::drop`]: 500 ms
+//!   (`WORKER_JOIN_TIMEOUT`, same as `hb_audio_win`); when the bound elapses
+//!   the supervisor is detached and finishes by itself;
+//! - Oboe stop: `stop_with_timeout(100 ms)`; supervisor park slices 100 ms;
+//!   no restart backoff (no in-worker rebuild, see *Recovery* above).
+//!
+//! Non-goals for v1: no exclusive mode; device switching stays a
+//! caller-level operation (drop the handle, re-open).
 //!
 //! Platform scope: the Oboe backend exists only on Android. Other targets
 //! (workspace builds, Windows Flutter desktop) compile the same API surface
@@ -48,10 +78,72 @@
 mod oboe_backend;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "android")]
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// How long [`open_default_output`] waits for the Oboe stream to start.
+/// Oboe setup on a wedged audio service can block indefinitely; an unbounded
+/// wait would freeze the caller's stop path (docs/ffi.md wait bounds, same
+/// 5 s as `hb_audio_win`'s `CAPTURE_READY_TIMEOUT`).
+#[cfg(target_os = "android")]
+const OUTPUT_READY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Upper bound on the supervisor join performed by the handle drops. A
+/// supervisor stuck inside an Oboe call must not freeze the caller's stop
+/// button; when the bound elapses the thread is detached and exits on its
+/// own under its stop flag (same as `hb_audio_win`).
+const WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// 流健康度：由错误回调写、上层 watchdog 读（读写分离）。
+///
+/// 与 `hb_audio_win` 的 `worker::StreamHealth` 对称，hb_bridge 统一消费。
+/// 本后端不在 worker 内重建流（crate 文档 *Recovery*），所以没有
+/// `note_restart`——`restarts()` 恒为 0。
+#[derive(Debug, Default)]
+pub(crate) struct StreamHealth {
+    restarts: AtomicU32,
+    last_error: Mutex<Option<String>>,
+}
+
+impl StreamHealth {
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    fn note_error(&self, msg: String) {
+        if let Ok(mut slot) = self.last_error.lock() {
+            *slot = Some(msg);
+        }
+    }
+
+    fn restarts(&self) -> u32 {
+        self.restarts.load(Ordering::Relaxed)
+    }
+
+    fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+/// Join a supervisor thread without letting a wedged Oboe call block the
+/// caller (the UI's stop path) forever (docs/ffi.md wait bounds). A reaper
+/// thread owns the join; if the bound elapses we simply stop waiting — the
+/// supervisor keeps its stop flag and exits whenever its current call
+/// returns.
+fn join_worker_bounded(join: JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let spawned = thread::Builder::new()
+        .name("hb-audio-join".to_owned())
+        .spawn(move || {
+            let _ = join.join();
+            let _ = tx.send(());
+        });
+    // Spawn failure detaches the worker: dropping the un-run closure drops
+    // the JoinHandle, which is the documented "do not wait" path.
+    if spawned.is_ok() {
+        let _ = rx.recv_timeout(WORKER_JOIN_TIMEOUT);
+    }
+}
 
 /// Errors surfaced by this crate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,7 +180,7 @@ impl std::fmt::Display for AudioError {
 impl std::error::Error for AudioError {}
 
 /// Handle for a running playback stream. Dropping stops the stream and joins
-/// the supervisor thread (blocks at most ~100 ms).
+/// the supervisor thread (blocks at most ~`WORKER_JOIN_TIMEOUT`).
 #[derive(Debug)]
 pub struct OutputHandle {
     stop: Arc<AtomicBool>,
@@ -96,6 +188,33 @@ pub struct OutputHandle {
     /// immediately instead of waiting for the park timeout.
     wake: thread::Thread,
     join: Option<JoinHandle<()>>,
+    /// 播放健康度（重启次数 / 最近错误），供上层 watchdog 与界面读取。
+    health: Arc<StreamHealth>,
+}
+
+impl OutputHandle {
+    /// Whether the supervisor thread has finished.
+    ///
+    /// Normal shutdown drops the handle, so `true` while the caller still
+    /// holds it means the stream died unexpectedly (device removed, audio
+    /// service crash — the reason is in [`Self::last_error`]). The watchdog
+    /// layer (hb_bridge) re-opens from the parking slot when it sees this.
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Number of in-worker stream rebuilds. This backend never rebuilds
+    /// in-worker (crate docs, *Recovery*), so it stays 0; the method exists
+    /// to keep the handle API symmetric with `hb_audio_win` / `hb_audio_ohos`.
+    pub fn restarts(&self) -> u32 {
+        self.health.restarts()
+    }
+
+    /// Most recent stream error (kept even after a successful rebuild, for
+    /// post-mortem).
+    pub fn last_error(&self) -> Option<String> {
+        self.health.last_error()
+    }
 }
 
 impl Drop for OutputHandle {
@@ -103,7 +222,7 @@ impl Drop for OutputHandle {
         self.stop.store(true, Ordering::Release);
         self.wake.unpark();
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            join_worker_bounded(join);
         }
     }
 }
@@ -120,6 +239,9 @@ pub(crate) struct PlaybackJob {
     pub(crate) pull: Box<PullCallback>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) ready: mpsc::SyncSender<Result<(), AudioError>>,
+    /// Stream health shared with the returned [`OutputHandle`]; the error
+    /// callback records device loss here so the watchdog can name it.
+    pub(crate) health: Arc<StreamHealth>,
 }
 
 /// Render one Oboe callback buffer through the user pull.
@@ -161,36 +283,54 @@ pub(crate) fn render_frames(
 /// contract in docs/ffi.md.
 ///
 /// Setup (stream open + start) runs on a dedicated thread and is reported
-/// synchronously: this function returns only after the stream is running or
-/// failed.
+/// synchronously with a bounded wait ([`OUTPUT_READY_TIMEOUT`]): this
+/// function returns only after the stream is running or failed.
 #[cfg(target_os = "android")]
 pub fn open_default_output(
     pull: impl FnMut(&mut [f32]) + Send + 'static,
 ) -> Result<OutputHandle, AudioError> {
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
     let stop = Arc::new(AtomicBool::new(false));
+    let health = Arc::new(StreamHealth::default());
     let job = PlaybackJob {
         pull: Box::new(pull),
         stop: Arc::clone(&stop),
         ready: ready_tx,
+        health: Arc::clone(&health),
     };
     let join = thread::Builder::new()
         .name("hb-audio-android-playback".to_owned())
         .spawn(move || oboe_backend::run(job))
         .map_err(|e| AudioError::Backend(format!("spawn playback thread: {e}")))?;
     let wake = join.thread().clone();
-    match ready_rx.recv() {
+    match ready_rx.recv_timeout(OUTPUT_READY_TIMEOUT) {
         Ok(Ok(())) => Ok(OutputHandle {
             stop,
             wake,
             join: Some(join),
+            health,
         }),
         Ok(Err(e)) => {
-            let _ = join.join();
+            // Setup failed fast: the worker already sent its verdict and is
+            // exiting, so this join is bounded by construction.
+            join_worker_bounded(join);
             Err(e)
         }
-        Err(_) => {
-            let _ = join.join();
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            // Worker wedged in Oboe setup (audio service restarting, driver
+            // hang): tell it to stop and detach — it exits when the current
+            // Oboe call returns. Blocking here would freeze the caller's
+            // stop path indefinitely (docs/ffi.md wait bounds).
+            stop.store(true, Ordering::Release);
+            wake.unpark();
+            join_worker_bounded(join);
+            Err(AudioError::Backend(format!(
+                "playback stream did not start within {} ms",
+                OUTPUT_READY_TIMEOUT.as_millis()
+            )))
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            join_worker_bounded(join);
             Err(AudioError::Backend(
                 "playback worker died during setup".to_owned(),
             ))
@@ -279,6 +419,21 @@ mod tests {
             }
             .to_string(),
             "unsupported output format: 2ch 48000 Hz 32-bit"
+        );
+    }
+
+    /// Stream health round trip: the same shape hb_audio_win tests, so the
+    /// hb_bridge watchdog can consume all three backends uniformly.
+    #[test]
+    fn stream_health_read_write_round_trip() {
+        let health = StreamHealth::default();
+        assert_eq!(health.restarts(), 0);
+        assert_eq!(health.last_error(), None);
+        health.note_error("output stream error: Disconnected".to_owned());
+        assert_eq!(health.restarts(), 0);
+        assert_eq!(
+            health.last_error().as_deref(),
+            Some("output stream error: Disconnected")
         );
     }
 

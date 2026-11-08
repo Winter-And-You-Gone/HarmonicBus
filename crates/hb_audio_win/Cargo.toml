@@ -14,3 +14,9 @@ hb_core = { path = "../hb_core" }
 # crate's stub path instead (see lib.rs), keeping one dependency graph.
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.26"
+# wifi_tuning: wlanapi bgscan suppression during a session. All unsafe stays
+# in this crate per the architecture contract.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_WiFi",
+] }

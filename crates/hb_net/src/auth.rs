@@ -30,11 +30,10 @@ pub const PROOF_LEN: usize = 32;
 
 /// A fresh 16-byte nonce from the OS CSPRNG.
 ///
-/// `getrandom` is already in the dependency graph (via the TLS-free hash
-/// deps), so this adds no package; it works on every target we ship
-/// (Windows/Android/HarmonyOS/Linux all expose a kernel entropy source).
-/// A failure here is unrecoverable for authentication (a predictable nonce
-/// would let a captured proof be replayed), so it panics rather than
+/// `getrandom` is a direct dependency of this crate; it works on every target
+/// we ship (Windows/Android/HarmonyOS/Linux all expose a kernel entropy
+/// source). A failure here is unrecoverable for authentication (a predictable
+/// nonce would let a captured proof be replayed), so it panics rather than
 /// silently degrade — this runs on the handshake thread, never an RT path.
 pub fn new_nonce() -> [u8; NONCE_LEN] {
     let mut nonce = [0u8; NONCE_LEN];

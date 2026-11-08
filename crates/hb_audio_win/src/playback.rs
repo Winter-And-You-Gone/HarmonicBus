@@ -9,11 +9,21 @@
 //!
 //! Steady-state syscalls are limited to the WASAPI event wait and
 //! GetBuffer/ReleaseBuffer (inherent to event-driven WASAPI). All buffers are
-//! preallocated at setup.
+//! preallocated at setup. The RT discipline (no allocation/locks/logging)
+//! applies to the steady-state path only; failure and rebuild paths may
+//! allocate.
+//!
+//! Self-heal (mirrors the capture worker): on WASAPI failure (device removed
+//! / driver reset / endpoint invalidated) the worker re-resolves the device
+//! name and re-opens the stream with a 1s→2s→4s→5s backoff, instead of dying
+//! silently while the session still shows "connected". Only the WASAPI
+//! stream objects are rebuilt; the user `pull` closure — which borrows the
+//! mixer state owned by hb_bridge — is never dropped or recreated here.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use wasapi::{
     DeviceEnumerator, Direction, SampleType, StreamMode, TimingMode, WasapiError, WaveFormat,
@@ -21,6 +31,7 @@ use wasapi::{
 
 use crate::AudioError;
 use crate::convert::encode_f32_le;
+use crate::worker::{ComMta, MAX_RESTART_BACKOFF, StreamExit, StreamHealth, sleep_unless_stopped};
 
 /// Event wait timeout; also bounds how long [`crate::OutputHandle::drop`]
 /// blocks in the worst case.
@@ -37,6 +48,8 @@ pub(crate) struct PlaybackJob {
     pub(crate) ready: Sender<Result<(), AudioError>>,
     /// Render endpoint friendly name; `None` = system default device.
     pub(crate) device: Option<String>,
+    /// 播放健康度：重启次数与最近一次错误，供上层 watchdog/界面读取。
+    pub(crate) health: Arc<StreamHealth>,
 }
 
 pub(crate) fn run(job: PlaybackJob) {
@@ -45,16 +58,66 @@ pub(crate) fn run(job: PlaybackJob) {
         stop,
         ready,
         device,
+        health,
     } = job;
+    // pull 归 hb_bridge 所有（从 park 槽借出，闭包内持着 ReceiverRt）：
+    // 存活于整个自愈循环，重建只换 WASAPI 流对象，绝不在这里释放或重建。
     let mut pull = pull;
-    match setup(&mut pull, device.as_deref()) {
+
+    // COM 恰好初始化一次（线程级）：自愈循环反复 setup() 都只借用这次
+    // 初始化；guard 在线程退出（含早退）时配对 CoUninitialize。
+    let _com = match ComMta::new() {
+        Ok(com) => com,
         Err(e) => {
             let _ = ready.send(Err(e));
+            return;
         }
-        Ok(mut s) => {
-            let _ = ready.send(Ok(()));
-            stream_loop(&mut s, &mut pull, &stop);
-            let _ = s.audio.stop_stream();
+    };
+
+    // 首次启动：失败要如实回报（界面据此提示"播放设备不可用"）。之后设备
+    // 失效走自愈：重建失败退避重试，**不要退出线程**——退出就意味着会话
+    // 还在却永远无声（与采集侧 2026-11-08 现场同一根因）。
+    let mut first = true;
+    // 重连退避：1s → 2s → 4s → 5s 封顶，避免空转。
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        match setup(&mut pull, device.as_deref()) {
+            Err(e) => {
+                if first {
+                    let _ = ready.send(Err(e));
+                    return;
+                }
+                health.note_error(format!("播放重建失败：{e}"));
+                if sleep_unless_stopped(&stop, backoff) {
+                    return;
+                }
+                backoff = (backoff * 2).min(MAX_RESTART_BACKOFF);
+                continue;
+            }
+            Ok(mut s) => {
+                if first {
+                    let _ = ready.send(Ok(()));
+                    first = false;
+                } else {
+                    health.note_restart();
+                }
+                backoff = Duration::from_secs(1);
+
+                let exit = stream_loop(&mut s, &mut pull, &stop);
+                let _ = s.audio.stop_stream();
+                match exit {
+                    StreamExit::Stopped => return,
+                    StreamExit::Failed(why) => {
+                        health.note_error(format!("播放中断：{why}"));
+                        if sleep_unless_stopped(&stop, backoff) {
+                            return;
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -105,12 +168,8 @@ fn setup(
     pull: &mut dyn FnMut(&mut [f32]),
     device: Option<&str>,
 ) -> Result<PlaybackSetup, AudioError> {
-    let hr = wasapi::initialize_mta();
-    if hr.is_err() {
-        return Err(AudioError::Backend(format!(
-            "CoInitializeEx(MTA) failed: {hr}"
-        )));
-    }
+    // COM 初始化在 worker 线程入口的 ComMta guard 里完成（自愈循环多次
+    // setup 不得重复初始化），这里只做 WASAPI 打开。
     let enumerator = DeviceEnumerator::new()
         .map_err(|e| AudioError::Backend(format!("device enumerator: {e}")))?;
     let dev = match device {
@@ -179,19 +238,26 @@ fn setup(
     })
 }
 
-fn stream_loop<F: FnMut(&mut [f32])>(s: &mut PlaybackSetup, pull: &mut F, stop: &AtomicBool) {
+fn stream_loop<F: FnMut(&mut [f32])>(
+    s: &mut PlaybackSetup,
+    pull: &mut F,
+    stop: &AtomicBool,
+) -> StreamExit {
     loop {
         if stop.load(Ordering::Relaxed) {
-            return;
+            return StreamExit::Stopped;
         }
         match s.event.wait_for_event(WAIT_TIMEOUT_MS) {
             Ok(()) => {}
             Err(WasapiError::EventTimeout) => continue,
-            Err(_) => return, // event/stream invalid
+            // 事件句柄失效（设备失效/驱动重置）：带错误退出内层循环，
+            // 由自愈循环重建，不能静默死亡。
+            Err(e) => return StreamExit::Failed(format!("event: {e}")),
         }
         let frames = match s.audio.get_available_space_in_frames() {
             Ok(f) => f as usize,
-            Err(_) => return, // stream invalidated (e.g. device removed)
+            // 流已失效（设备被拔/格式切换/驱动重置）：带错误退出，重建。
+            Err(e) => return StreamExit::Failed(format!("available space: {e}")),
         };
         if frames == 0 {
             continue;
@@ -202,11 +268,8 @@ fn stream_loop<F: FnMut(&mut [f32])>(s: &mut PlaybackSetup, pull: &mut F, stop: 
         out.fill(0.0);
         pull(out);
         encode_f32_le(out, &mut s.byte_scratch[..n * 8]);
-        if s.render
-            .write_to_device(n, &s.byte_scratch[..n * 8], None)
-            .is_err()
-        {
-            return;
+        if let Err(e) = s.render.write_to_device(n, &s.byte_scratch[..n * 8], None) {
+            return StreamExit::Failed(format!("write_to_device: {e}"));
         }
     }
 }

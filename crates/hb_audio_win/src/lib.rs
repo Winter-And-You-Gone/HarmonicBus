@@ -8,20 +8,38 @@
 //!
 //! Thread / RT discipline:
 //! - each stream runs on its own dedicated worker thread;
+//! - the RT rules (no allocations, no locks, no logging) apply to the
+//!   **steady-state callback path only** — i.e. while the stream is alive and
+//!   healthy. Once the stream has died (device removed, driver reset, stream
+//!   invalidated) the worker is exempt: it may allocate and lock to report
+//!   the error, sleep out a backoff and rebuild the WASAPI stream;
 //! - the steady-state path performs only the syscalls inherent to
 //!   event-driven WASAPI (event wait, GetBuffer/ReleaseBuffer) plus a
 //!   monotonic clock read on capture-silence timeouts — no allocations, no
 //!   locks, no logging per wakeup; every buffer is preallocated at setup;
 //! - `on_pcm` / `pull` run on that worker thread and are the RT boundary:
-//!   they must be allocation-, lock- and panic-free (the capture path may
-//!   pass WASAPI QPC-based timestamps, the playback path pre-zeroes the
-//!   output slice per the `mix_into` pre-clear contract);
+//!   they must be allocation-, lock- and panic-free (the capture path passes
+//!   timestamps on the process-wide engine clock, the playback path
+//!   pre-zeroes the output slice per the `mix_into` pre-clear contract);
 //! - dropping the handle sets a stop flag and joins the worker, blocking at
 //!   most a couple of engine periods.
 //!
-//! Non-goals for this layer (v1): no automatic device-switch/invalidation
-//! recovery (a removed default device ends the stream; callers re-open), no
-//! exclusive mode, no resampler quality above linear interpolation.
+//! Logging: never install a `trace`-level logger while streams are running.
+//! wasapi 0.26 emits `trace!` on the GetBuffer/ReleaseBuffer path of every
+//! single period, which would violate the RT discipline above.
+//!
+//! Recovery: both stream workers self-heal. On WASAPI failure the worker
+//! re-resolves the device (name / current default) and re-opens the stream
+//! with a 1s→2s→4s→5s backoff — interruptible by stop, reset by a successful
+//! reopen — instead of ending the stream. Only the WASAPI stream objects are
+//! rebuilt; the user callback closure (`on_pcm` / `pull`) is never dropped or
+//! recreated by the worker (the playback `pull` borrows mixer state owned by
+//! hb_bridge). Health (restart count / last error / worker finished) is
+//! exposed on the handles. Device switching stays a caller-level operation:
+//! drop the handle and re-open (hb_bridge parks the mixer state in between).
+//!
+//! Non-goals for this layer (v1): no exclusive mode, no resampler quality
+//! above linear interpolation.
 //!
 //! Platform scope: the WASAPI backend exists only on Windows. Other targets
 //! (the Android cdylib of `hb_bridge`, today) compile the same API surface as
@@ -34,6 +52,9 @@ mod capture;
 mod convert;
 #[cfg(windows)]
 mod playback;
+pub mod wifi_tuning;
+#[cfg(windows)]
+mod worker;
 
 #[cfg(not(windows))]
 use std::sync::Arc;
@@ -121,7 +142,7 @@ pub struct CaptureHandle {
     join: Option<JoinHandle<()>>,
     /// 采集健康度（重启次数 / 最近错误），供上层 watchdog 与界面读取。
     #[cfg(windows)]
-    health: Arc<capture::CaptureHealth>,
+    health: Arc<worker::StreamHealth>,
 }
 
 impl CaptureHandle {
@@ -176,6 +197,45 @@ impl Drop for CaptureHandle {
 pub struct OutputHandle {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
+    /// 播放健康度（重启次数 / 最近错误），供上层 watchdog 与界面读取。
+    #[cfg(windows)]
+    health: Arc<worker::StreamHealth>,
+}
+
+impl OutputHandle {
+    /// 播放线程是否已经结束。
+    ///
+    /// 正常停止时上层会 drop 本句柄，所以运行期间返回 `true` 只可能是
+    /// **意外退出**（设备被拔、驱动崩溃等）。自愈循环会尽量重建（见
+    /// [`Self::restarts`] / [`Self::last_error`]）；线程彻底结束说明连
+    /// 自愈也放弃了，watchdog 据此报警并重建。
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// 播放线程因底层流失效而自动重建的次数。
+    pub fn restarts(&self) -> u32 {
+        #[cfg(windows)]
+        {
+            self.health.restarts()
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    }
+
+    /// 最近一次播放错误（重建成功也保留，便于事后取证）。
+    pub fn last_error(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            self.health.last_error()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
 }
 
 impl Drop for OutputHandle {
@@ -207,10 +267,12 @@ pub(crate) fn frame_dur_ns(frames: usize) -> u64 {
 /// (linear-interpolation resampling for non-48 kHz rates).
 ///
 /// `on_pcm(samples, ts_ns)` runs on the dedicated capture thread:
-/// `samples` is valid only for the call, `ts_ns` is a monotonic QPC-derived
-/// timestamp (ns) of the chunk's capture time. While the device plays
-/// silence, the loopback stream produces no data; this layer then synthesizes
-/// silence chunks with extrapolated timestamps so the stream stays continuous.
+/// `samples` is valid only for the call, `ts_ns` is a monotonic timestamp
+/// (ns) of the chunk's capture time on the process-wide engine clock
+/// ([`hb_core::engine::now_ns`], same QPC base as the WASAPI stamps it is
+/// extrapolated from). While the device plays silence, the loopback stream
+/// produces no data; this layer then synthesizes silence chunks with
+/// extrapolated timestamps so the stream stays continuous from t0.
 #[cfg(windows)]
 pub fn start_loopback_capture(
     device: Option<&str>,
@@ -218,7 +280,7 @@ pub fn start_loopback_capture(
 ) -> Result<CaptureHandle, AudioError> {
     let (ready_tx, ready_rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    let health = Arc::new(capture::CaptureHealth::default());
+    let health = Arc::new(worker::StreamHealth::default());
     let job = capture::CaptureJob {
         device: device.map(str::to_owned),
         on_pcm: Box::new(on_pcm),
@@ -313,11 +375,13 @@ fn open_output(
 ) -> Result<OutputHandle, AudioError> {
     let (ready_tx, ready_rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let health = Arc::new(worker::StreamHealth::default());
     let job = playback::PlaybackJob {
         pull: Box::new(pull),
         stop: Arc::clone(&stop),
         ready: ready_tx,
         device,
+        health: Arc::clone(&health),
     };
     let join = std::thread::Builder::new()
         .name("hb-audio-playback".to_owned())
@@ -342,6 +406,7 @@ fn open_output(
         Ok(()) => Ok(OutputHandle {
             stop,
             join: Some(join),
+            health,
         }),
         Err(e) => {
             join_worker_bounded(join);
@@ -371,23 +436,40 @@ pub fn open_named_output(
     ))
 }
 
+/// Bounded wait for the enumeration worker. Device enumeration is a couple of
+/// COM calls; if it takes longer the endpoint stack is wedged and the caller
+/// (a UI device picker) must not hang forever — report a timeout and leave
+/// the detached worker to finish on its own.
+#[cfg(windows)]
+const ENUM_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// List friendly names of active render devices (loopback-capturable sinks).
 ///
 /// Enumeration runs on a short-lived thread so the caller's COM apartment
 /// state (STA UI threads) is never touched. Returns names in endpoint order;
-/// duplicates are possible and passed through as-is.
+/// duplicates are possible and passed through as-is. Bounded wait: a wedged
+/// endpoint stack surfaces as an error instead of hanging the caller.
 #[cfg(windows)]
 pub fn list_capture_devices() -> Result<Vec<String>, AudioError> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("hb-audio-enum".to_owned())
         .spawn(move || {
-            let res = enumerate_render_names();
+            // COM init/deinit stays on this short-lived thread (guard drop
+            // balances the successful CoInitializeEx before thread exit).
+            let res = worker::ComMta::new().and_then(|_com| enumerate_render_names());
             let _ = tx.send(res);
         })
         .map_err(|e| AudioError::Backend(format!("spawn enum thread: {e}")))?;
-    rx.recv()
-        .unwrap_or_else(|_| Err(AudioError::Backend("enum worker died".to_owned())))
+    match rx.recv_timeout(ENUM_TIMEOUT) {
+        Ok(res) => res,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(AudioError::Backend(
+            "device enumeration timed out".to_owned(),
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(AudioError::Backend("enum worker died".to_owned()))
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -399,12 +481,7 @@ pub fn list_capture_devices() -> Result<Vec<String>, AudioError> {
 
 #[cfg(windows)]
 fn enumerate_render_names() -> Result<Vec<String>, AudioError> {
-    let hr = wasapi::initialize_mta();
-    if hr.is_err() {
-        return Err(AudioError::Backend(format!(
-            "CoInitializeEx(MTA) failed: {hr}"
-        )));
-    }
+    // COM 初始化由枚举线程入口的 ComMta guard 负责，这里只做枚举。
     let enumerator = wasapi::DeviceEnumerator::new()
         .map_err(|e| AudioError::Backend(format!("device enumerator: {e}")))?;
     let collection = enumerator

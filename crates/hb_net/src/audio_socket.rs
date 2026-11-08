@@ -7,9 +7,9 @@
 //!
 //! This type is not RT: call it from the network threads only.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -30,13 +30,19 @@ const DATAGRAM_CAP: usize = 2048;
 const RECV_BUF_TARGET: usize = 512 * 1024;
 
 /// Shared allow list of `stream_id`s that may reach the engine. The host
-/// updates it from control-plane events (`SourceJoined` / `SourceExpired`…).
+/// updates it from control-plane events (`SourceJoined` / `SourceExpired`…),
+/// and may additionally pin each stream to its expected source IP via
+/// [`StreamFilter::note_peer`] (cheap anti-spoof hardening, see there).
 ///
-/// The lock is only taken by non-RT network/host threads, never by a path
+/// The locks are only taken by non-RT network/host threads, never by a path
 /// that has already entered `recv_filtered`'s receive loop with data in hand.
 #[derive(Debug, Default)]
 pub struct StreamFilter {
     ids: Mutex<HashSet<SourceId>>,
+    /// 每流已钉扎的预期源 IP：`recv_filtered` 丢弃「id 在白名单但源 IP 与记录
+    /// 不符」的包（同 id 伪造源的最廉价加固）。只按 IP 钉，不按端口——TCP 控制
+    /// 连接与 UDP 音频的临时端口本就不同。
+    peers: Mutex<HashMap<SourceId, IpAddr>>,
 }
 
 impl StreamFilter {
@@ -50,14 +56,29 @@ impl StreamFilter {
         self.ids.lock().unwrap().insert(stream_id);
     }
 
-    /// Stop allowing packets of `stream_id`.
+    /// Stop allowing packets of `stream_id` (also clears its source-IP pin,
+    /// if any — the next join re-pins via [`StreamFilter::note_peer`]).
     pub fn remove(&self, stream_id: SourceId) {
         self.ids.lock().unwrap().remove(&stream_id);
+        self.peers.lock().unwrap().remove(&stream_id);
     }
 
     /// Whether packets of `stream_id` currently pass.
     pub fn contains(&self, stream_id: SourceId) -> bool {
         self.ids.lock().unwrap().contains(&stream_id)
+    }
+
+    /// Pin the expected source IP of `stream_id`. Once pinned,
+    /// [`AudioSocket::recv_filtered`] drops packets of this id arriving from
+    /// any other IP (counted in `dropped_packets`). Streams without a pin
+    /// keep the old behavior: their source IP is not checked.
+    pub fn note_peer(&self, stream_id: SourceId, ip: IpAddr) {
+        self.peers.lock().unwrap().insert(stream_id, ip);
+    }
+
+    /// Pinned source IP of `stream_id`, if any.
+    pub fn peer_of(&self, stream_id: SourceId) -> Option<IpAddr> {
+        self.peers.lock().unwrap().get(&stream_id).copied()
     }
 
     /// Number of allowed stream ids.
@@ -174,6 +195,16 @@ impl AudioSocket {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
+            // 同 id 但换了源 IP：按伪造丢弃（廉价加固；未钉扎 IP 的流不拦，
+            // 兼容旧行为）。只比 IP 不比端口——UDP 音频与 TCP 控制的临时端口
+            // 本就不同。
+            if filter
+                .peer_of(header.stream_id)
+                .is_some_and(|expected| expected != addr.ip())
+            {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             if n > buf.len() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -286,6 +317,58 @@ mod tests {
         assert_eq!(srv.dropped_packets(), 2);
         assert!(filter.contains(5));
         assert!(!filter.contains(6));
+    }
+
+    /// 源 IP 钉扎的过滤表语义：note_peer 记录、peer_of 读回、remove 连钉扎
+    /// 一起清（下次 join 重新钉）。
+    #[test]
+    fn stream_filter_pins_and_clears_expected_peer() {
+        let f = StreamFilter::new();
+        assert_eq!(f.peer_of(5), None);
+        let peer = IpAddr::from([192, 168, 5, 16]);
+        f.note_peer(5, peer);
+        assert_eq!(f.peer_of(5), Some(peer));
+        f.remove(5);
+        assert_eq!(f.peer_of(5), None, "remove 必须连钉扎一起清");
+    }
+
+    /// 回归（2026-11-08 审查）：白名单里的 stream_id 换了一个源 IP 发包，
+    /// 必须按伪造丢弃并计数；钉扎过的 IP 放行；未钉扎的流保持旧行为。
+    /// 用回环 /8 的第二个地址（127.0.0.2）充当“另一台主机”。
+    #[test]
+    fn recv_drops_same_stream_id_from_a_different_source_ip() {
+        let srv = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        let srv_addr = srv.local_addr().unwrap();
+        let cli_a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let Ok(cli_b) = UdpSocket::bind("127.0.0.2:0") else {
+            // 平台不支持绑定回环 /8 的其他地址：无法构造异源场景，跳过。
+            return;
+        };
+        let filter = StreamFilter::new();
+        filter.insert(5);
+        let mut buf = [0u8; 984];
+
+        // 未钉扎：谁的包都放行（旧行为，向后兼容）。
+        cli_b.send_to(&make_packet(5, 0, 2), srv_addr).unwrap();
+        let got = srv.recv_filtered(&mut buf, &filter).unwrap().unwrap();
+        assert_eq!(got.addr.ip().to_string(), "127.0.0.2");
+
+        // 钉扎到 a 之后：b 的同 id 包被丢并计数，a 的放行。
+        filter.note_peer(5, cli_a.local_addr().unwrap().ip());
+        cli_b.send_to(&make_packet(5, 1, 2), srv_addr).unwrap();
+        cli_a.send_to(&make_packet(5, 2, 2), srv_addr).unwrap();
+        let got = srv.recv_filtered(&mut buf, &filter).unwrap().unwrap();
+        assert_eq!(got.header.seq, 2, "钉扎 IP 的包必须放行");
+        assert_eq!(got.addr.ip().to_string(), "127.0.0.1");
+        assert_eq!(srv.dropped_packets(), 1, "异源同 id 包必须计一次丢弃");
+
+        // 白名单移除再恢复（模拟重连）：钉扎一并清除，b 又能发进来。
+        filter.remove(5);
+        filter.insert(5);
+        cli_b.send_to(&make_packet(5, 3, 2), srv_addr).unwrap();
+        let got = srv.recv_filtered(&mut buf, &filter).unwrap().unwrap();
+        assert_eq!(got.header.seq, 3);
+        assert_eq!(srv.dropped_packets(), 1);
     }
 
     #[test]

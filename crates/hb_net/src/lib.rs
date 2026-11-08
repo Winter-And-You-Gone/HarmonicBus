@@ -94,8 +94,12 @@
 //! reason) rather than panics. Host-initiated sends return
 //! [`ServerSendError`] / [`ClientSendError`]. Malformed frames and oversized
 //! declared lengths are protocol errors that close the offending connection.
+//! 内部锁全部是 `std::sync::Mutex`，且约定锁路径不得 panic：持锁 panic 会
+//! 毒化锁，把失败级联给宿主的轮询线程。这是约定，不是机制保证。
 
 #![deny(missing_docs)]
+
+use std::net::IpAddr;
 
 pub mod audio_socket;
 pub mod auth;
@@ -133,24 +137,61 @@ pub use keepalive::{KeepaliveTracker, TickAction};
 
 /// 本机「主链路」的 IPv4 地址（把会话钉在低延迟接口上）。
 ///
-/// 做法：造一个不发包的 UDP socket 去 `connect` 一个外部地址，让内核按路由表
-/// 选好出口，再读 `local_addr()`。**不会真的发包**（UDP connect 只设对端）。
+/// 做法：候选[0] 用不发包的 UDP `connect` 8.8.8.8 让内核按路由表选出的出口
+/// 地址（**不会真的发包**，UDP connect 只设对端），其余候选来自网卡枚举；
+/// 选择规则见 [`pick_primary`]。现场动机：多网卡/双 Wi-Fi 的手机在同一网段
+/// 上有多个地址（wlan0 5G `192.168.5.16` 与 wlan1 2.4G `192.168.5.18`），
+/// 实测两条链路差 20 倍（P50 4ms vs 85ms，最大 254ms）。默认路由被 VPN/
+/// 虚拟网卡抢走时出口是公网地址，私网候选才是对端可达的链路。
 ///
-/// 为什么需要：多网卡/双 Wi-Fi 的手机在同一网段上有两个地址
-/// （现场：wlan0 5G `192.168.5.16` 与 wlan1 2.4G `192.168.5.18`），
-/// 实测两条链路差 20 倍（P50 4ms vs 85ms，最大 254ms）。接收端若绑
-/// `0.0.0.0`，内核按路由表挑出口，同一会话可能在两条链路间漂移——表现
-/// 就是"延迟忽高忽低 + 周期性卡顿后成串到达"。
-///
-/// 返回 `None` 表示无法判定（无默认路由等），调用方应退回 `0.0.0.0`。
+/// 返回 `None` 表示无法判定（无默认路由且无私网候选等），调用方应退回
+/// `0.0.0.0`。
 pub fn primary_local_ipv4() -> Option<std::net::Ipv4Addr> {
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
-    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    probe.connect((Ipv4Addr::new(8, 8, 8, 8), 53)).ok()?;
-    match probe.local_addr().ok()?.ip() {
-        IpAddr::V4(v4) if !v4.is_unspecified() && !v4.is_loopback() => Some(v4),
-        _ => None,
+
+    /// 默认路由出口的 IPv4（UDP connect 法，不发包）；回环/未指定地址视为
+    /// 判定失败。
+    fn default_route_ipv4() -> Option<Ipv4Addr> {
+        let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        probe.connect((Ipv4Addr::new(8, 8, 8, 8), 53)).ok()?;
+        match probe.local_addr().ok()?.ip() {
+            IpAddr::V4(v4) if !v4.is_unspecified() && !v4.is_loopback() => Some(v4),
+            _ => None,
+        }
     }
+
+    let mut candidates: Vec<IpAddr> = Vec::new();
+    if let Some(v4) = default_route_ipv4() {
+        candidates.push(IpAddr::V4(v4));
+    }
+    candidates.extend(
+        discovery_broadcast::local_ipv4_interfaces()
+            .into_iter()
+            .map(|(ip, _)| ip),
+    );
+    pick_primary(&candidates).and_then(|ip| match ip {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(_) => None,
+    })
+}
+
+/// [`primary_local_ipv4`] 的选择核（候选可注入，纯函数）。`candidates[0]`
+/// 约定为默认路由出口地址（可能缺省）：
+///
+/// * 默认路由出口本身就是私网（RFC1918）→ 直接选它（最可信）；
+/// * 否则（出口被 VPN/虚拟网卡抢成公网、或判定失败）→ 选枚举候选中的第一
+///   个私网地址；
+/// * 连私网候选都没有 → 维持旧行为：选默认路由出口（无则 `None`）。
+///
+/// 回环/未指定地址不算私网（`Ipv4Addr::is_private` 不含 127/8），不会被
+/// 中间规则误选。
+fn pick_primary(candidates: &[IpAddr]) -> Option<IpAddr> {
+    let is_private = |ip: &IpAddr| matches!(ip, IpAddr::V4(v4) if v4.is_private());
+    let route = candidates.first().copied();
+    if route.is_some_and(|ip| is_private(&ip)) {
+        return route;
+    }
+    candidates.iter().copied().find(is_private).or(route)
 }
 
 /// TCP control port (receiver listens).
@@ -170,3 +211,37 @@ pub const PING_PERIOD_MS: u64 = 1000;
 pub const BACKOFF_INITIAL_MS: u64 = 500;
 /// Reconnect backoff cap.
 pub const BACKOFF_MAX_SECS: u64 = 8;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 主链路选择（2026-11-08 审查）：默认路由出口被 VPN/虚拟网卡抢成公网
+    /// 时，必须改选枚举候选里的私网地址，否则接收端会绑在一个对端不可达的
+    /// 出口上。
+    #[test]
+    fn pick_primary_prefers_a_private_candidate_over_a_public_route() {
+        let public = IpAddr::from([203, 0, 113, 7]);
+        let private = IpAddr::from([192, 168, 5, 16]);
+        // [公网默认路由, 私网] → 私网。
+        assert_eq!(pick_primary(&[public, private]), Some(private));
+        // [私网] → 私网。
+        assert_eq!(pick_primary(&[private]), Some(private));
+        // [公网] → 公网（维持旧行为）。
+        assert_eq!(pick_primary(&[public]), Some(public));
+        // 私网在最前（默认路由本身就是私网）→ 直接选它。
+        assert_eq!(pick_primary(&[private, public]), Some(private));
+        // 无候选 → None。
+        assert_eq!(pick_primary(&[]), None);
+    }
+
+    /// 回环/未指定地址不算私网，不得借「第一个私网候选」混进来。
+    #[test]
+    fn pick_primary_never_picks_loopback_as_private() {
+        let public = IpAddr::from([203, 0, 113, 7]);
+        let loopback = IpAddr::from([127, 0, 0, 1]);
+        let unspecified = IpAddr::from([0, 0, 0, 0]);
+        assert_eq!(pick_primary(&[public, loopback]), Some(public));
+        assert_eq!(pick_primary(&[public, unspecified]), Some(public));
+    }
+}

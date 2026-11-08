@@ -90,7 +90,9 @@ impl DiscoverySession {
             .name("hb-bridge-discovery".into())
             .spawn(move || {
                 loop {
-                    core.poll();
+                    // 只读快照，不调 poll()：探测由后台 poller 专职驱动（它有
+                    // 1s 限速 + 300ms 应答窗口）。这里再 poll 会与 poller 竞争
+                    // 限速锁，把快照节奏抖成 500+300ms，还是重复探测。
                     let list: Vec<DiscoveredReceiver> = core
                         .snapshot()
                         .into_iter()

@@ -10,64 +10,46 @@
 //! signaled while the render device is silent. The wait timeout keeps the
 //! capture timeline alive by synthesizing silence chunks with extrapolated
 //! timestamps, so downstream stats/jitter see a continuous stream instead of
-//! underrun gaps.
+//! underrun gaps. The timeline anchor is established the moment the stream
+//! has started (not at the first real packet, which never arrives during
+//! silence), so silence synthesis runs from t0.
+//!
+//! Capture granularity: loopback packets arrive at the shared engine period,
+//! which `InitializeSharedAudioStream` cannot set for a LOOPBACK client. Setup
+//! opens a silent "dummy" render stream at the endpoint's minimum shared
+//! period first ([`open_small_period_render_stream`]), pulling the engine
+//! period (and thus the loopback callback cadence) down endpoint-wide;
+//! best-effort, falls back to the default period when unsupported.
+//!
+//! On WASAPI failure (device removed / format changed / driver reset) the
+//! worker rebuilds the stream with a backoff instead of dying silently; see
+//! [`crate::worker`]. The RT discipline (no allocation/locks/logging) applies
+//! to the steady-state path only; failure and rebuild paths may allocate.
 
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
+use wasapi::{
+    DeviceEnumerator, Direction, SampleType, StreamMode, TimingMode, WasapiError, WaveFormat,
+};
 
 use crate::convert::{InSample, StreamConverter};
+use crate::worker::{ComMta, MAX_RESTART_BACKOFF, StreamExit, StreamHealth, sleep_unless_stopped};
 use crate::{AudioError, frame_dur_ns};
 
 /// Event wait timeout. Loopback silence handling paces against this; also the
 /// upper bound on how long [`crate::CaptureHandle::drop`] can block.
 const WAIT_TIMEOUT_MS: u32 = 30;
-/// Max synthesized silence chunks (each one engine period) per timeout wakeup.
-const MAX_SILENCE_CHUNKS_PER_WAKE: usize = 5;
+/// 每次唤醒最多补合成多少 ns 的静音（200 ms，即 20 个 10 ms 引擎周期）。
+/// 正常节流下每 30 ms 醒来只欠一个周期；上界只在线程被长时间挂起（如系统
+/// 休眠恢复）后生效，防止 RT 线程无界空转追时间线——追不上的部分留给后续
+/// 唤醒，真实包侧另有 ts.max(next_ts) 的单调保护兜底。
+const MAX_SILENCE_CATCHUP_NS: u64 = 200_000_000;
 /// Max packets drained per event; one or two is normal, this is a paranoia
 /// bound against a misbehaving engine spinning the thread.
 const MAX_DRAIN_PACKETS: usize = 64;
-
-/// 采集线程重启退避上限。
-const MAX_RESTART_BACKOFF: Duration = Duration::from_secs(5);
-
-/// 采集健康度：由采集线程写、上层（watchdog / 界面）读。
-///
-/// 存在的原因：采集线程此前遇到 WASAPI 错误（设备失效、默认设备切换、采样率
-/// 被别的程序改、驱动重置）会**静默退出**，会话却仍显示"已连接"、发包为 0，
-/// 用户看到的是"连上了但没声音"，日志里也查不到任何痕迹
-/// （2026-11-08 现场：sent 冻结在 25560，lvl 冻结在 -63，rtt 仍在跳）。
-#[derive(Debug, Default)]
-pub struct CaptureHealth {
-    restarts: AtomicU32,
-    last_error: Mutex<Option<String>>,
-}
-
-impl CaptureHealth {
-    fn note_restart(&self) {
-        self.restarts.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn note_error(&self, msg: String) {
-        if let Ok(mut slot) = self.last_error.lock() {
-            *slot = Some(msg);
-        }
-    }
-
-    /// 采集线程因底层流失效而重建的次数。
-    pub fn restarts(&self) -> u32 {
-        self.restarts.load(Ordering::Relaxed)
-    }
-
-    /// 最近一次采集错误（成功重建后仍保留，便于事后取证）。
-    pub fn last_error(&self) -> Option<String> {
-        self.last_error.lock().ok().and_then(|g| g.clone())
-    }
-}
 
 /// User capture callback: HB_FORMAT samples + monotonic ns timestamp.
 pub(crate) type PcmCallback = dyn FnMut(&[f32], u64) + Send;
@@ -78,7 +60,7 @@ pub(crate) struct CaptureJob {
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) ready: Sender<Result<(), AudioError>>,
     /// 采集健康度：重启次数与最近一次错误，供上层 watchdog/界面读取。
-    pub(crate) health: Arc<CaptureHealth>,
+    pub(crate) health: Arc<StreamHealth>,
 }
 
 pub(crate) fn run(job: CaptureJob) {
@@ -89,6 +71,16 @@ pub(crate) fn run(job: CaptureJob) {
         ready,
         health,
     } = job;
+
+    // COM 恰好初始化一次（线程级）：下面的自愈循环反复 setup() 都只借用这次
+    // 初始化；guard 在线程退出（含早退）时配对 CoUninitialize。
+    let _com = match ComMta::new() {
+        Ok(com) => com,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
 
     // 首次启动：失败要如实回报（界面据此提示"采集设备不可用"）。
     let mut first = true;
@@ -136,7 +128,15 @@ pub(crate) fn run(job: CaptureJob) {
                 }
                 backoff = Duration::from_secs(1);
 
-                let exit = stream_loop(&mut s, &mut on_pcm, &stop);
+                // 锚点在流成功 start 的当下立即建立，不等首个真实包：系统
+                // 静音期 loopback 根本不产生包，等首包会让静音合成迟迟不
+                // 启动，下游看门狗把"没声音可采"误判成流死亡。Instant 在
+                // Windows 上与 WASAPI QPC 同基（同一计数器），anchor 的
+                // (now_ns, Instant) 对即设备时间线在本进程时钟基上的映射。
+                // 重建后时间线取当下真实时钟，必然 ≥ 旧时间线，不会倒退。
+                let mut tl = CaptureTimeline::anchored();
+
+                let exit = stream_loop(&mut s, &mut on_pcm, &stop, &mut tl);
                 let _ = s.audio.stop_stream();
                 match exit {
                     StreamExit::Stopped => return,
@@ -152,25 +152,36 @@ pub(crate) fn run(job: CaptureJob) {
     }
 }
 
-/// 可被 `stop` 打断的睡眠；返回 true 表示收到停止信号。
-fn sleep_unless_stopped(stop: &AtomicBool, d: Duration) -> bool {
-    let step = Duration::from_millis(50);
-    let mut left = d;
-    while !left.is_zero() {
-        if stop.load(Ordering::Relaxed) {
-            return true;
-        }
-        let s = left.min(step);
-        std::thread::sleep(s);
-        left = left.saturating_sub(s);
-    }
-    stop.load(Ordering::Relaxed)
+/// 采集时间线：下一个应发出的时间戳 + 锚点（建锚时的 `now_ns` 与 Instant）。
+///
+/// 锚点把 Instant 时钟读数换算回时间线基：`now_line = anchor_ns + at.elapsed()`。
+/// 首包建锚的旧做法在系统静音期永远等不到包，静音合成不启动，下游看门狗
+/// 误报断流；现在锚点在建流成功时即刻建立。
+struct CaptureTimeline {
+    anchor: Option<(u64, Instant)>,
+    next_ts: u64,
 }
 
-/// 采集循环退出原因：主动停止（无需重启）还是底层流失效（需要重建）。
-pub(crate) enum StreamExit {
-    Stopped,
-    Failed(String),
+impl CaptureTimeline {
+    /// 流已成功 start 时建锚：时间线取当前进程单调时钟（hb_core 的全进程
+    /// 时基，下游统计/抖动缓冲用的就是它）。
+    fn anchored() -> Self {
+        let t = hb_core::engine::now_ns();
+        Self {
+            anchor: Some((t, Instant::now())),
+            next_ts: t,
+        }
+    }
+
+    /// 时间线上"现在"的读数；无锚点时退化为 next_ts（即不再推进，防御性）。
+    fn now_line(&self) -> u64 {
+        match self.anchor {
+            Some((anchor_ns, at)) => {
+                anchor_ns.saturating_add(u64::try_from(at.elapsed().as_nanos()).unwrap_or(u64::MAX))
+            }
+            None => self.next_ts,
+        }
+    }
 }
 
 /// Everything preallocated at setup; the stream loop must not allocate again.
@@ -178,6 +189,11 @@ struct CaptureSetup {
     audio: wasapi::AudioClient,
     capture: wasapi::AudioCaptureClient,
     event: wasapi::Handle,
+    /// 哑 render 流客户端（见 [`open_small_period_render_stream`]）：必须
+    /// 持有到采集会话结束——drop 即停流，引擎 period 回到默认值。仅持有、
+    /// 从不读取，这是刻意的（存活即目的）。
+    #[allow(dead_code)]
+    engine_period_stream: Option<wasapi::AudioClient>,
     /// Device block align (bytes per frame in the mix format).
     blockalign: usize,
     converter: StreamConverter,
@@ -190,12 +206,8 @@ struct CaptureSetup {
 }
 
 fn setup(device: Option<&str>) -> Result<CaptureSetup, AudioError> {
-    let hr = wasapi::initialize_mta();
-    if hr.is_err() {
-        return Err(AudioError::Backend(format!(
-            "CoInitializeEx(MTA) failed: {hr}"
-        )));
-    }
+    // COM 初始化在 worker 线程入口的 ComMta guard 里完成（自愈循环多次
+    // setup 不得重复初始化），这里只做 WASAPI 打开。
     let enumerator = DeviceEnumerator::new()
         .map_err(|e| AudioError::Backend(format!("device enumerator: {e}")))?;
     let dev = match device {
@@ -227,6 +239,9 @@ fn setup(device: Option<&str>) -> Result<CaptureSetup, AudioError> {
             });
         }
     };
+    // 哑 render 流必须在 loopback 客户端初始化**之前**打开：引擎 period 按
+    // endpoint+mode 全局生效，先拉低再建 loopback，采集粒度从一开始就是小周期。
+    let engine_period_stream = open_small_period_render_stream(&dev, &mix);
     let (default_period, _min_period) = audio
         .get_device_period()
         .map_err(|e| AudioError::Backend(format!("get device period: {e}")))?;
@@ -271,6 +286,7 @@ fn setup(device: Option<&str>) -> Result<CaptureSetup, AudioError> {
         audio,
         capture,
         event,
+        engine_period_stream,
         blockalign,
         converter,
         byte_scratch,
@@ -279,29 +295,64 @@ fn setup(device: Option<&str>) -> Result<CaptureSetup, AudioError> {
     })
 }
 
+/// 哑 render 流：把共享引擎 period 拉到 endpoint 支持的最小值（best-effort）。
+///
+/// 为什么需要（2026-11-09，调研裁定）：`IAudioClient3::InitializeSharedAudioStream`
+/// 不接受 LOOPBACK 标志（`AUDCLNT_E_INVALID_STREAM_FLAG`），loopback 采集的
+/// 回调粒度跟着 render 引擎 period 走（共享引擎按 endpoint 全局定 period）。
+/// 在**同一 endpoint** 上先开一个最小 period 的普通 render 流，引擎 period
+/// 即被拉低，loopback 粒度从默认 ~10ms 降到驱动支持的最小值（常见 2.67ms，
+/// 采集侧端到端省 20-40ms）；静音期引擎也不再"静音"，loopback 事件持续触发，
+/// 超时合成静音只剩兜底职责。副作用（接受）：同 endpoint 其他应用的流一并
+/// 切到小 period——游戏低延迟库的标准做法。
+///
+/// 失败一律返回 None（驱动/OS 不支持小周期），采集退回默认 period 的旧行为。
+/// 输出是纯静音，underrun 即预期，无需供数线程。
+fn open_small_period_render_stream(
+    dev: &wasapi::Device,
+    mix: &WaveFormat,
+) -> Option<wasapi::AudioClient> {
+    let mut dummy = dev.get_iaudioclient().ok()?;
+    let periods = dummy.get_shared_mode_engine_period(mix).ok()?;
+    dummy
+        .initialize_shared_audio_stream(mix, TimingMode::Events, periods.min)
+        .ok()?;
+    // 事件驱动 render 必须先挂事件句柄才能 Start；本流无人等它，句柄常置位无副作用。
+    let _event = dummy.set_get_eventhandle().ok()?;
+    // render 契约：Start 前缓冲里要有数据。预填一帧静音即可；之后无人供数
+    // 只会 underrun 成静音，正是哑流的预期输出。
+    let buffer_frames = dummy.get_buffer_size().ok()? as usize;
+    if buffer_frames > 0 {
+        let render = dummy.get_audiorenderclient().ok()?;
+        let blockalign =
+            usize::from(mix.get_nchannels()).saturating_mul(mix.get_bitspersample() as usize / 8);
+        let zeros = vec![0u8; blockalign.max(1)];
+        let _ = render.write_to_device(1, &zeros, None);
+    }
+    dummy.start_stream().ok()?;
+    Some(dummy)
+}
+
 fn stream_loop<F: FnMut(&[f32], u64)>(
     s: &mut CaptureSetup,
     on_pcm: &mut F,
     stop: &AtomicBool,
+    tl: &mut CaptureTimeline,
 ) -> StreamExit {
-    // Monotonic capture timeline in ns: anchored to the WASAPI QPC timestamp
-    // of the first real packet, then advanced per emitted frame.
-    let mut next_ts: u64 = 0;
-    let mut anchor: Option<(u64, Instant)> = None;
     loop {
         if stop.load(Ordering::Relaxed) {
             return StreamExit::Stopped;
         }
         match s.event.wait_for_event(WAIT_TIMEOUT_MS) {
             Ok(()) => {
-                if let Some(why) = drain(s, on_pcm, stop, &mut next_ts, &mut anchor) {
+                if let Some(why) = drain(s, on_pcm, stop, tl) {
                     return StreamExit::Failed(why);
                 }
             }
             // Loopback is not signaled while the render device is silent:
             // keep the timeline alive with synthesized silence.
             Err(WasapiError::EventTimeout) => {
-                emit_silence(s, on_pcm, &mut next_ts, &mut anchor);
+                emit_silence(s, on_pcm, tl);
             }
             // 事件句柄失效（设备失效/驱动重置）：必须重建，不能静默退出。
             Err(e) => return StreamExit::Failed(format!("event: {e}")),
@@ -316,8 +367,7 @@ fn drain<F: FnMut(&[f32], u64)>(
     s: &mut CaptureSetup,
     on_pcm: &mut F,
     stop: &AtomicBool,
-    next_ts: &mut u64,
-    anchor: &mut Option<(u64, Instant)>,
+    tl: &mut CaptureTimeline,
 ) -> Option<String> {
     for _ in 0..MAX_DRAIN_PACKETS {
         if stop.load(Ordering::Relaxed) {
@@ -341,15 +391,10 @@ fn drain<F: FnMut(&[f32], u64)>(
         let input_bytes = frames as usize * s.blockalign;
         debug_assert!(input_bytes <= s.byte_scratch.len());
         // WASAPI QPC timestamp of the first frame, 100 ns units -> ns. Zero
-        // means unavailable; fall back to the extrapolated timeline.
-        let ts = if info.timestamp != 0 {
-            info.timestamp.saturating_mul(100)
-        } else {
-            *next_ts
-        };
-        if anchor.is_none() {
-            *anchor = Some((ts, Instant::now()));
-        }
+        // or AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR means "unavailable": fall
+        // back to the extrapolated timeline (which shares the QPC base, so
+        // the emitted stream stays monotonic).
+        let ts = packet_ts(info.timestamp, info.flags.timestamp_error, tl.next_ts);
         // AUDCLNT_BUFFERFLAGS_SILENT: buffer content is undefined, treat as
         // zeros. Feed the converter zeros so its resampler state stays in sync.
         let data: &[u8] = if info.flags.silent {
@@ -361,31 +406,183 @@ fn drain<F: FnMut(&[f32], u64)>(
         let n_out = s.converter.convert(data, &mut s.out_scratch);
         if n_out > 0 {
             // Keep the emitted timeline monotonic even when silence
-            // extrapolation ran slightly ahead of the real QPC stamp.
-            let ts_emit = ts.max(*next_ts);
+            // extrapolation ran slightly ahead of the real QPC stamp (and
+            // when the stamp was unavailable and we fell back to next_ts).
+            let ts_emit = ts.max(tl.next_ts);
             on_pcm(&s.out_scratch[..n_out * 2], ts_emit);
-            *next_ts = ts_emit.saturating_add(frame_dur_ns(n_out));
+            tl.next_ts = ts_emit.saturating_add(frame_dur_ns(n_out));
         }
     }
     None
 }
 
+/// WASAPI 包时间戳（首帧，100 ns 单位）→ ns。原始值为 0 或带
+/// AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR 位时视为不可用，回退到外推时间线
+/// next_ts；外推值与 QPC 同基，回退不会让时间线倒退。
+fn packet_ts(raw_hns: u64, timestamp_error: bool, next_ts: u64) -> u64 {
+    if raw_hns != 0 && !timestamp_error {
+        raw_hns.saturating_mul(100)
+    } else {
+        next_ts
+    }
+}
+
 /// Synthesize silence until the emitted timeline catches up with "now"
-/// (anchored to the first real packet's QPC stamp), bounded per wakeup.
+/// (anchored at stream start), bounded per wake. 系统静音期 loopback 不产生
+/// 数据，靠这里从 t0 起持续合成静音，PCM 不断流（下游看门狗不会误报）。
 fn emit_silence<F: FnMut(&[f32], u64)>(
     s: &mut CaptureSetup,
     on_pcm: &mut F,
-    next_ts: &mut u64,
-    anchor: &mut Option<(u64, Instant)>,
+    tl: &mut CaptureTimeline,
 ) {
-    let Some((qpc_ns, at)) = *anchor else { return };
-    let now = qpc_ns.saturating_add(u64::try_from(at.elapsed().as_nanos()).unwrap_or(u64::MAX));
+    let now = tl.now_line();
     let chunk_ns = frame_dur_ns(s.silence.len() / 2);
-    for _ in 0..MAX_SILENCE_CHUNKS_PER_WAKE {
-        if next_ts.saturating_add(chunk_ns) > now {
-            break;
+    let max_chunks = (MAX_SILENCE_CATCHUP_NS / chunk_ns).max(1) as usize;
+    emit_catchup(&s.silence, on_pcm, tl, now, chunk_ns, max_chunks);
+}
+
+/// 纯逻辑：按 now − next_ts 的差量合成静音块（每块一个引擎周期），每次唤醒
+/// 至多 max_chunks 块。时间由调用方注入，测试确定（不 sleep、不依赖真实
+/// 时钟推进）。
+fn emit_catchup<F: FnMut(&[f32], u64)>(
+    silence: &[f32],
+    on_pcm: &mut F,
+    tl: &mut CaptureTimeline,
+    now: u64,
+    chunk_ns: u64,
+    max_chunks: usize,
+) {
+    for _ in 0..silence_chunks_to_emit(tl.next_ts, now, chunk_ns, max_chunks) {
+        on_pcm(silence, tl.next_ts);
+        tl.next_ts = tl.next_ts.saturating_add(chunk_ns);
+    }
+}
+
+/// 距 `now` 还欠多少整块静音（欠量 / 块长，向下取整），至多 `max_chunks`。
+fn silence_chunks_to_emit(next_ts: u64, now: u64, chunk_ns: u64, max_chunks: usize) -> usize {
+    if chunk_ns == 0 {
+        return 0;
+    }
+    let due = now.saturating_sub(next_ts);
+    // Result is capped by max_chunks (usize), so the final cast is lossless.
+    (due / chunk_ns).min(max_chunks as u64) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_chunks_to_emit_is_exact_full_chunks_only() {
+        // 10 ms chunks: exactly the due amount, no partial chunk.
+        assert_eq!(silence_chunks_to_emit(0, 50_000_000, 10_000_000, 20), 5);
+        assert_eq!(silence_chunks_to_emit(0, 59_999_999, 10_000_000, 20), 5);
+        assert_eq!(
+            silence_chunks_to_emit(10_000_000, 60_000_000, 10_000_000, 20),
+            5
+        );
+        // Already caught up: nothing to emit.
+        assert_eq!(
+            silence_chunks_to_emit(60_000_000, 50_000_000, 10_000_000, 20),
+            0
+        );
+        assert_eq!(
+            silence_chunks_to_emit(50_000_000, 50_000_000, 10_000_000, 20),
+            0
+        );
+    }
+
+    #[test]
+    fn silence_chunks_to_emit_is_bounded_per_wake() {
+        // A long stall (thread suspended for 10 s) is capped, not unbounded:
+        // the remainder is left to later wakes.
+        assert_eq!(
+            silence_chunks_to_emit(0, 10_000_000_000, 10_000_000, 20),
+            20
+        );
+        assert_eq!(silence_chunks_to_emit(0, 10_000_000_000, 10_000_000, 5), 5);
+    }
+
+    #[test]
+    fn silence_chunks_to_emit_zero_chunk_ns_is_safe() {
+        assert_eq!(silence_chunks_to_emit(0, 100_000_000, 0, 20), 0);
+    }
+
+    /// 系统静音期（没有任何真实包）：emit_catchup 按锚点外推的"现在"推进
+    /// 时间线并合成静音。锚点里的 Instant 回拨 250 ms 注入，充当虚拟时钟
+    /// （emit_catchup 本身不读钟，完全由 now 参数驱动）。线程被调度延迟
+    /// 只会拉大欠量，块数仍被 200 ms 上界钉死在 20 块，断言保持确定。
+    #[test]
+    fn emit_catchup_advances_timeline_without_real_packets() {
+        let t0 = 7_000_000_000u64; // arbitrary process-relative base
+        let backdated = Instant::now() - Duration::from_millis(250);
+        let mut tl = CaptureTimeline {
+            anchor: Some((t0, backdated)),
+            next_ts: t0,
+        };
+        let chunk_ns = 10_000_000u64; // one 10 ms engine period
+        let silence = vec![0f32; 480 * 2]; // one engine period, stereo
+        let max_chunks = (MAX_SILENCE_CATCHUP_NS / chunk_ns) as usize; // 20
+        let now = tl.now_line();
+        let mut emitted: Vec<(u64, usize)> = Vec::new();
+        emit_catchup(
+            &silence,
+            &mut |s, ts| emitted.push((ts, s.len())),
+            &mut tl,
+            now,
+            chunk_ns,
+            max_chunks,
+        );
+        assert_eq!(emitted.len(), 20, "250 ms due, capped at 200 ms / wake");
+        assert_eq!(
+            emitted[0],
+            (t0, 960),
+            "first block starts exactly at the anchor"
+        );
+        for (i, (ts, len)) in emitted.iter().enumerate() {
+            assert_eq!(
+                *ts,
+                t0 + i as u64 * chunk_ns,
+                "ts advances one chunk per block"
+            );
+            assert_eq!(*len, 960);
         }
-        on_pcm(&s.silence, *next_ts);
-        *next_ts = next_ts.saturating_add(chunk_ns);
+        assert_eq!(
+            tl.next_ts,
+            t0 + 20 * chunk_ns,
+            "timeline caught up to the cap"
+        );
+    }
+
+    /// 无锚点属防御性回退：now_line 退化为 next_ts，emit 不补块、不 panic。
+    #[test]
+    fn now_line_without_anchor_degenerates_to_next_ts() {
+        let tl = CaptureTimeline {
+            anchor: None,
+            next_ts: 42,
+        };
+        assert_eq!(tl.now_line(), 42);
+        let mut tl = tl;
+        let mut emitted: Vec<(u64, usize)> = Vec::new();
+        emit_catchup(
+            &[0f32; 960],
+            &mut |s, ts| emitted.push((ts, s.len())),
+            &mut tl,
+            42,
+            10_000_000,
+            20,
+        );
+        assert!(emitted.is_empty());
+    }
+
+    #[test]
+    fn packet_ts_falls_back_on_zero_and_timestamp_error() {
+        // Valid stamp: 100 ns units -> ns.
+        assert_eq!(packet_ts(1234, false, 5), 123_400);
+        // Zero stamp: fallback to the extrapolated timeline.
+        assert_eq!(packet_ts(0, false, 5), 5);
+        // AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR: same fallback, even with a
+        // nonzero stamp (a stamp flagged invalid must not be trusted).
+        assert_eq!(packet_ts(1234, true, 5), 5);
     }
 }

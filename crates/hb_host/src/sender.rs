@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use hb_core::engine::SenderEngine;
 use hb_core::types::{DEFAULT_NAME, EngineConfig, WIFI_TARGET_MS};
-use hb_net::{AudioSocket, ClientConfig, ClientEvent, ControlClient};
+use hb_net::{AudioSocket, ClientConfig, ClientEvent, ControlClient, NOT_SELECTED_REASON};
 
 use crate::pcm_ring::pcm_ring;
 
@@ -261,7 +261,10 @@ pub fn run(
     client.disconnect("user exit");
     stop.store(true, Ordering::SeqCst);
     drop(capture);
-    let _ = snd_thread.join();
+    // 后台线程 panic 不得静默：join Err 打到 stderr，退出码仍由主流程决定。
+    if let Err(e) = snd_thread.join() {
+        eprintln!("sender worker panicked: {e:?}");
+    }
     eprintln!("sender stopped");
     Ok(())
 }
@@ -295,7 +298,11 @@ fn wait_connected(
             return Err("cancelled before connecting".into());
         }
         if let Some(reason) = &last_reject {
-            return Err(format!("receiver refused: {reason}"));
+            // not-selected 是时序性拒绝：用户"先开采集端后勾选"是正常顺序，
+            // 与其他 busy（群组/口令错）不同——继续等，让接收端勾上后自然放行。
+            if reason != NOT_SELECTED_REASON {
+                return Err(format!("receiver refused: {reason}"));
+            }
         }
         if Instant::now() >= deadline {
             return Err(format!("no receiver answered at {peer} within 10 s"));

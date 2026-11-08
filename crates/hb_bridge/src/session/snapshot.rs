@@ -34,6 +34,10 @@ pub(crate) struct RxShared {
     /// 批量处理）。这个值若接近毫秒级，说明抖动估计里混进了调度噪声；
     /// 正常情况下应当是几十微秒。
     pub ingress_max_us: AtomicU32,
+    /// UDP 收包线程因真错误（ENETDOWN 等非超时类）退出时置位：owner 退场要
+    /// 据此把 TCP server 一并 shutdown——否则会话"半死"，server 还在 accept
+    /// 新连接、welcome 指向已死的音频端口。
+    pub udp_dead: AtomicBool,
 }
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz

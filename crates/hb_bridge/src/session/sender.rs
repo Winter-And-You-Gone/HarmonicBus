@@ -122,6 +122,17 @@ impl Drop for ParkedCaptureTx {
 /// [`ParkedCaptureTx`]). `None` in [`CaptureMode::None`] (tests / JNI feed).
 type CapturePark = Arc<Mutex<Option<PcmRingTx>>>;
 
+/// Session-scoped Wi-Fi bgscan suppression (best-effort). Non-`Engaged`
+/// outcomes stay silent by contract: NoWifi = wired machine, Failed =
+/// policy-controlled radio; the mitigation is an optimization, never a
+/// session-setup gate.
+fn engage_wifi_guard() -> Option<hb_audio_win::wifi_tuning::WifiScanGuard> {
+    match hb_audio_win::wifi_tuning::engage_wifi_scan_guard() {
+        hb_audio_win::wifi_tuning::WifiScanGuardOutcome::Engaged(g) => Some(g),
+        _ => None,
+    }
+}
+
 pub(crate) struct SenderCore {
     stop: Arc<AtomicBool>,
     shared: Arc<TxShared>,
@@ -144,6 +155,10 @@ pub(crate) struct SenderCore {
     /// Unread on platforms whose capture is supplied by the platform host.
     #[cfg_attr(any(target_os = "android", target_env = "ohos"), allow(dead_code))]
     capture_device: Mutex<Option<String>>,
+    /// Wi-Fi bgscan 抑制（会话期缓解链路停顿，见 docs/latency-budget.md）：
+    /// 有 WLAN 时会话期关后台扫描，stop/drop 恢复原值；非 Windows 或无线网卡
+    /// 机器 engage 返回 NoWifi，此字段保持 None。
+    wifi_guard: Mutex<Option<hb_audio_win::wifi_tuning::WifiScanGuard>>,
 }
 
 impl SenderCore {
@@ -188,6 +203,7 @@ impl SenderCore {
                 CaptureMode::Device { device } => device.clone(),
                 _ => None,
             }),
+            wifi_guard: Mutex::new(engage_wifi_guard()),
         })
     }
 
@@ -220,6 +236,15 @@ impl SenderCore {
         // Sender thread: ring → push_pcm → UDP (host wiring; session/port
         // only change on `Connected`, so the engine and its seq space
         // survive a grace-window resume).
+        // 停顿看门狗只在 Windows loopback 采集（CaptureMode::Device）下启用：
+        // 那条路径的采集层保证静音期也合成 PCM（hb_audio_win emit_silence），
+        // "没有 PCM"才等价于管线断裂。移动端平台采集在系统静音期合法地不产帧
+        // （Kotlin 侧自认 "silence is a legal state"），误报交给各平台自己的
+        // 提示，Rust 侧不判 stalled。
+        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+        let stall_watchdog = matches!(opts.capture, CaptureMode::Device { .. });
+        #[cfg(any(target_os = "android", target_env = "ohos"))]
+        let stall_watchdog = false;
         let sender_thread = {
             let stop = Arc::clone(stop);
             let shared = Arc::clone(shared);
@@ -300,9 +325,10 @@ impl SenderCore {
                                 u32::try_from(idle.as_millis()).unwrap_or(u32::MAX),
                                 Ordering::Relaxed,
                             );
-                            shared
-                                .capture_stalled
-                                .store(idle >= Duration::from_secs(STALL_SECS), Ordering::Relaxed);
+                            shared.capture_stalled.store(
+                                stall_watchdog && idle >= Duration::from_secs(STALL_SECS),
+                                Ordering::Relaxed,
+                            );
                             if let Some(e) = &engine {
                                 let st = e.stats();
                                 shared
@@ -505,9 +531,20 @@ impl SenderCore {
         let running = self.inner.lock().unwrap().take();
         if let Some(r) = running {
             drop(r.capture); // stops + joins the capture worker
-            let _ = r.monitor_thread.join();
-            let _ = r.sender_thread.join();
+            // 后台线程 panic 不得静默：monitor 是 running=false 的唯一正常写入
+            // 点，panic 会把 UI 冻在"运行中"假活态——记进 last_error 并复位。
+            if let Err(e) = r.monitor_thread.join() {
+                let msg = format!("sender monitor thread panicked: {e:?}");
+                eprintln!("hb_bridge tx: {msg}");
+                *self.shared.last_error.lock().unwrap() = Some(msg);
+                self.shared.running.store(false, Ordering::SeqCst);
+            }
+            if let Err(e) = r.sender_thread.join() {
+                eprintln!("hb_bridge tx: sender thread panicked: {e:?}");
+            }
         }
+        // 恢复 Wi-Fi 后台扫描（guard 才有副作用；None 是 no-op）。
+        self.wifi_guard.lock().unwrap().take();
         self.shared.running.store(false, Ordering::SeqCst);
     }
 }

@@ -15,20 +15,20 @@
 //! [`AudioSocket`](crate::AudioSocket) and passes its port to
 //! [`ControlServer::bind`] so `welcome.udp_port` advertises it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hb_core::control::{ControlMsg, PROTO_VERSION};
 use hb_core::types::{MAX_SOURCES, SourceId};
 
 use crate::clock::{Clock, SystemClock};
-use crate::frame::{FrameReader, OutMsg, frame_control_msg, spawn_writer};
+use crate::frame::{FrameReader, OutMsg, frame_control_msg};
 use crate::keepalive::{KeepaliveTracker, TickAction};
 
 /// Why a source's TCP connection went away.
@@ -136,6 +136,23 @@ impl AdmissionPolicy {
 /// The sender matches this exact token to show a localized "接收端未接收本设备"
 /// instead of a generic connection error. Keep it stable: it is wire-visible.
 pub const NOT_SELECTED_REASON: &str = "not-selected";
+
+/// Fixed window for per-IP password-auth failure rate limiting. A peer that
+/// fails auth this many times inside the window gets `busy`("too many
+/// attempts") without a challenge until the window expires.
+const AUTH_FAIL_WINDOW: Duration = Duration::from_secs(60);
+/// Auth failures per [`AUTH_FAIL_WINDOW`] tolerated per peer IP.
+const AUTH_FAIL_LIMIT: u32 = 5;
+/// Upper bound `shutdown` waits for the connection writers to flush queued
+/// frames (e.g. a `bye` sent by `drop_session` right before shutdown). Real
+/// wall clock: flushing is I/O, not fake-clock time.
+const SHUTDOWN_FLUSH_CAP: Duration = Duration::from_millis(250);
+
+/// Per-peer-IP auth failure bookkeeping (fixed window from the first failure).
+struct AuthFailures {
+    count: u32,
+    window_start_ns: u64,
+}
 
 /// Failure of a host-initiated send to one client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +267,10 @@ struct Slot {
     name: String,
     /// 最近一次 hello 的对端地址：加入事件要把它带给宿主（回环判定）。
     peer: Option<std::net::SocketAddr>,
+    /// 连接代数：每次 admit 递增。读线程退出时只许结束「自己这一代」的
+    /// 会话——防止 bye flush 窗口内同名重连的新会话被旧读线程的迟到
+    /// leave 打回 Grace（误杀复用会话）。
+    generation: u64,
     state: SlotState,
 }
 
@@ -274,6 +295,11 @@ struct ServerShared {
     streams: Mutex<Vec<Arc<TcpStream>>>,
     /// Connection reader/writer thread handles, drained+joined on shutdown.
     threads: Mutex<Vec<JoinHandle<()>>>,
+    /// Per-peer-IP password-auth failures (rate limit, fixed 60s window).
+    auth_failures: Mutex<HashMap<IpAddr, AuthFailures>>,
+    /// Live connection-writer threads. `shutdown` bounded-waits on this so a
+    /// `bye` queued right before shutdown is flushed, not truncated.
+    writers_alive: AtomicU64,
 }
 
 impl ServerShared {
@@ -296,20 +322,26 @@ impl ServerShared {
         self.admission.lock().unwrap().permits(name)
     }
 
+    /// Admission for one `hello`: resume a grace-period slot with the same
+    /// name (same session id), else take an empty slot, else report full.
+    /// Returns `(session_id, generation, resumed)`; the generation increments
+    /// on **every** admit so a connection's reader thread can only end the
+    /// session it was admitted into.
     fn admit(
         &self,
         name: &str,
         tx: Sender<OutMsg>,
         peer: std::net::SocketAddr,
-    ) -> Result<(SourceId, bool), String> {
+    ) -> Result<(SourceId, u64, bool), String> {
         let mut reg = self.registry.lock().unwrap();
         for slot in reg.slots.iter_mut().flatten() {
             if let SlotState::Grace { .. } = slot.state
                 && slot.name == name
             {
+                slot.generation += 1;
                 slot.state = SlotState::Live { tx };
                 slot.peer = Some(peer);
-                return Ok((slot.id, true));
+                return Ok((slot.id, slot.generation, true));
             }
         }
         match reg.slots.iter().position(Option::is_none) {
@@ -324,21 +356,27 @@ impl ServerShared {
                     id,
                     name: name.to_owned(),
                     peer: Some(peer),
+                    generation: 1,
                     state: SlotState::Live { tx },
                 });
-                Ok((id, false))
+                Ok((id, 1, false))
             }
             None => Err("sources full".to_owned()),
         }
     }
 
-    /// Transition a live slot to grace and emit `SourceLeft`. No-op (and no
-    /// event) if the slot already left (e.g. a kick got there first).
-    fn leave(&self, id: SourceId, reason: LeaveReason) {
+    /// Transition the **given generation** of a live slot to grace and emit
+    /// `SourceLeft`. No-op (and no event) if the slot already left (e.g. a
+    /// kick got there first) — or if a newer generation took the slot over
+    /// (same-name reconnect inside the bye-flush window): the stale reader's
+    /// late exit must not push the resumed session back into grace.
+    fn leave(&self, id: SourceId, reason: LeaveReason, generation: u64) {
         let mut reg = self.registry.lock().unwrap();
         for slot in reg.slots.iter_mut().flatten() {
             if slot.id == id {
-                if let SlotState::Live { .. } = slot.state {
+                if slot.generation == generation
+                    && let SlotState::Live { .. } = slot.state
+                {
                     slot.state = SlotState::Grace {
                         left_ns: self.cfg.clock.now_ns(),
                     };
@@ -349,6 +387,41 @@ impl ServerShared {
                     });
                 }
                 return;
+            }
+        }
+    }
+
+    /// Record one password-auth failure from `ip` (fixed window).
+    fn note_auth_failure(&self, ip: IpAddr) {
+        let now = self.cfg.clock.now_ns();
+        let window_ns = AUTH_FAIL_WINDOW.as_nanos() as u64;
+        let mut map = self.auth_failures.lock().unwrap();
+        let entry = map.entry(ip).or_insert(AuthFailures {
+            count: 0,
+            window_start_ns: now,
+        });
+        if now.saturating_sub(entry.window_start_ns) >= window_ns {
+            entry.count = 0;
+            entry.window_start_ns = now;
+        }
+        entry.count += 1;
+    }
+
+    /// Whether `ip` has exhausted its auth-failure budget; a blocked peer is
+    /// answered `busy`("too many attempts") without a challenge. Expired
+    /// windows reset (deterministic, no sleeping).
+    fn auth_blocked(&self, ip: IpAddr) -> bool {
+        let now = self.cfg.clock.now_ns();
+        let window_ns = AUTH_FAIL_WINDOW.as_nanos() as u64;
+        let mut map = self.auth_failures.lock().unwrap();
+        match map.get(&ip) {
+            Some(entry) if now.saturating_sub(entry.window_start_ns) < window_ns => {
+                entry.count >= AUTH_FAIL_LIMIT
+            }
+            // 无记录或窗口已过期：清掉旧账，放行。
+            _ => {
+                map.remove(&ip);
+                false
             }
         }
     }
@@ -389,17 +462,26 @@ impl ServerShared {
     /// keepalive tracking. Exits when the connection dies, times out, or the
     /// server shuts down.
     fn run_connection(self: &Arc<Self>, stream: Arc<TcpStream>, peer: SocketAddr) {
-        let _ = peer; // v1 不打日志；保留参数给宿主扩展
+        let _ = peer; // v1 不打日志；保留参数给宿主扩展（IP 已用于认证限速）
         let clock = &self.cfg.clock;
         let tick = self.cfg.tick;
         let mut ka = KeepaliveTracker::new(clock.now_ns());
         let mut fr = FrameReader::new();
         let (tx, rx) = mpsc::channel::<OutMsg>();
-        spawn_writer(Arc::clone(&stream), rx);
+        // 写线程计数供 shutdown 的有界 flush 等待（server 侧专属；客户端走
+        // frame::spawn_writer 即可）。
+        self.writers_alive.fetch_add(1, Ordering::SeqCst);
+        let conn_shared = Arc::clone(self);
+        let writer_stream = Arc::clone(&stream);
+        thread::spawn(move || {
+            crate::frame::run_writer(writer_stream, rx);
+            conn_shared.writers_alive.fetch_sub(1, Ordering::SeqCst);
+        });
 
         // ---- 握手：群组校验 → (口令质询) → hello → welcome / busy ----
         let deadline = clock.now_ns() + self.cfg.handshake_timeout.as_nanos() as u64;
         let session_id: SourceId;
+        let session_generation: u64;
         loop {
             if self.stop.load(Ordering::SeqCst) {
                 return;
@@ -424,23 +506,39 @@ impl ServerShared {
                     let wanted = group.as_deref().filter(|g| !g.is_empty());
                     let served = self.cfg.group.normalized_name();
                     if wanted != served {
-                        let reason = match served {
+                        // 线上统一只回 "group mismatch"：确切的群组名是本端配
+                        // 置，不借 busy 文案外泄；细节只进宿主事件。
+                        let _ = self.send_to(
+                            &tx,
+                            &ControlMsg::Busy {
+                                reason: "group mismatch".to_owned(),
+                            },
+                        );
+                        let detail = match served {
                             Some(g) => format!("group mismatch (this receiver serves \"{g}\")"),
                             None => {
                                 "group mismatch (this receiver serves the default group)".to_owned()
                             }
                         };
-                        let _ = self.send_to(
-                            &tx,
-                            &ControlMsg::Busy {
-                                reason: reason.clone(),
-                            },
-                        );
-                        self.emit(ServerEvent::Rejected { name, reason });
+                        self.emit(ServerEvent::Rejected {
+                            name,
+                            reason: detail,
+                        });
                         return;
                     }
                     // 口令群组：发一次性 nonce，等 Auth；三次心跳周期内没等到就断开。
                     if let Some(key) = self.cfg.group.key() {
+                        // 认证失败限速：本 IP 在窗口内失败次数用尽后不再发
+                        // 质询（也不 sleep——直接回 busy 断开，保持确定性）。
+                        if self.auth_blocked(peer.ip()) {
+                            let reason = "too many attempts".to_owned();
+                            let _ = self.send_to(&tx, &ControlMsg::Busy { reason });
+                            self.emit(ServerEvent::Rejected {
+                                name,
+                                reason: "too many attempts".to_owned(),
+                            });
+                            return;
+                        }
                         let nonce = crate::auth::new_nonce();
                         if self
                             .send_to(
@@ -463,6 +561,7 @@ impl ServerShared {
                                     let ok = crate::auth::hex_decode(&proof_hex)
                                         .is_some_and(|p| crate::auth::verify(&key, &nonce, &p));
                                     if !ok {
+                                        self.note_auth_failure(peer.ip());
                                         let reason = "wrong group password".to_owned();
                                         let _ = self.send_to(
                                             &tx,
@@ -475,7 +574,14 @@ impl ServerShared {
                                     }
                                     break; // 认证通过 → 继续入会
                                 }
-                                Ok(Some(_)) => continue, // 质询期间其他消息：忽略
+                                // 质询期间其他消息：忽略，但 deadline 不可被
+                                // 持续供给的合法消息绕过。
+                                Ok(Some(_)) => {
+                                    if clock.now_ns() >= deadline {
+                                        return;
+                                    }
+                                    continue;
+                                }
                                 Ok(None) => {
                                     if clock.now_ns() >= deadline {
                                         return; // 认证超时：静默断开
@@ -501,7 +607,7 @@ impl ServerShared {
                         return;
                     }
                     match self.admit(&name, tx.clone(), peer) {
-                        Ok((id, resumed)) => {
+                        Ok((id, generation, resumed)) => {
                             let welcome = self.send_to(
                                 &tx,
                                 &ControlMsg::Welcome {
@@ -511,10 +617,11 @@ impl ServerShared {
                             );
                             if welcome.is_err() {
                                 // 客户端在握手期间消失：立即回收刚占的槽位。
-                                self.leave(id, LeaveReason::Closed);
+                                self.leave(id, LeaveReason::Closed, generation);
                                 return;
                             }
                             session_id = id;
+                            session_generation = generation;
                             self.emit(ServerEvent::SourceJoined {
                                 session_id: id,
                                 name: name.clone(),
@@ -535,7 +642,14 @@ impl ServerShared {
                         }
                     }
                 }
-                Ok(Some(_)) => continue, // 握手前其他消息：忽略，继续等 hello
+                // 握手前其他消息：忽略，继续等 hello——但 deadline 不可被
+                // 持续供给的合法消息绕过（否则对端可以无限拖住连接）。
+                Ok(Some(_)) => {
+                    if clock.now_ns() >= deadline {
+                        return;
+                    }
+                    continue;
+                }
                 Ok(None) => {
                     if clock.now_ns() >= deadline {
                         return; // 握手超时：静默断开（尚未入会，无事件）
@@ -546,11 +660,12 @@ impl ServerShared {
         }
 
         let id = session_id;
+        let my_generation = session_generation;
 
         // ---- 会话消息循环 ----
         loop {
             if self.stop.load(Ordering::SeqCst) {
-                self.leave(id, LeaveReason::Closed);
+                self.leave(id, LeaveReason::Closed, my_generation);
                 return;
             }
             match fr.read_frame(&stream, tick) {
@@ -579,7 +694,7 @@ impl ServerShared {
                             buffered_ms,
                         }),
                         ControlMsg::Bye { .. } => {
-                            self.leave(id, LeaveReason::Bye);
+                            self.leave(id, LeaveReason::Bye, my_generation);
                             let _ = stream.shutdown(std::net::Shutdown::Both);
                             return;
                         }
@@ -592,7 +707,7 @@ impl ServerShared {
                     let now = clock.now_ns();
                     match ka.tick(now, self.cfg.keepalive_idle, self.cfg.idle_timeout) {
                         TickAction::TimedOut => {
-                            self.leave(id, LeaveReason::Timeout);
+                            self.leave(id, LeaveReason::Timeout, my_generation);
                             let _ = stream.shutdown(std::net::Shutdown::Both);
                             return;
                         }
@@ -609,7 +724,7 @@ impl ServerShared {
                     } else {
                         LeaveReason::Error
                     };
-                    self.leave(id, reason);
+                    self.leave(id, reason, my_generation);
                     return;
                 }
             }
@@ -705,6 +820,8 @@ impl ControlServer {
             admission: Arc::new(Mutex::new(AdmissionPolicy::All)),
             streams: Mutex::new(Vec::new()),
             threads: Mutex::new(Vec::new()),
+            auth_failures: Mutex::new(HashMap::new()),
+            writers_alive: AtomicU64::new(0),
         });
 
         let accept_handle = {
@@ -712,11 +829,18 @@ impl ControlServer {
             let listener = Arc::clone(&listener);
             thread::spawn(move || {
                 let tick = shared.cfg.tick;
+                // 并发连接上限（含握手中的未认证连接）：超限静默关闭——对方
+                // 尚未证明自己值得一个帧，不给 busy，也不给它消耗写预算。
+                let max_conns = shared.cfg.max_sources.max(1) * 4;
                 while !shared.stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, peer)) => {
                             let _ = stream.set_nodelay(true);
                             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                            if shared.streams.lock().unwrap().len() >= max_conns {
+                                drop(stream);
+                                continue;
+                            }
                             let stream = Arc::new(stream);
                             shared.streams.lock().unwrap().push(Arc::clone(&stream));
                             let shared2 = Arc::clone(&shared);
@@ -798,13 +922,14 @@ impl ControlServer {
     /// grace period for its slot. The client may reconnect within the grace
     /// window and resume the same `session_id`.
     pub fn drop_session(&self, session_id: SourceId, reason: &str) -> Result<(), ServerSendError> {
-        let tx = {
+        let (tx, generation) = {
             let reg = self.shared.registry.lock().unwrap();
             match reg.slots.iter().flatten().find(|s| s.id == session_id) {
                 Some(Slot {
                     state: SlotState::Live { tx },
+                    generation,
                     ..
-                }) => tx.clone(),
+                }) => (tx.clone(), *generation),
                 _ => return Err(ServerSendError::NoSession),
             }
         };
@@ -814,18 +939,40 @@ impl ControlServer {
                 reason: reason.to_owned(),
             },
         );
-        // 槽位转宽限并发出 Kicked 事件；读线程随后退出时 leave() 幂等，不会重复发。
-        self.shared.leave(session_id, LeaveReason::Kicked);
+        // 槽位转宽限并发出 Kicked 事件；读线程随后退出时 leave() 只认自己那
+        // 一代，宽限窗口内的同名重连不会被误杀。
+        self.shared
+            .leave(session_id, LeaveReason::Kicked, generation);
         // 请求写线程 flush 后关闭连接。
         tx.send(OutMsg::CloseAfterFlush)
             .map_err(|_| ServerSendError::Closed)?;
         sent
     }
 
-    /// Stop accepting, close every connection, and join all threads. Idempotent.
+    /// Stop accepting, close every connection, and join all threads.
+    /// Idempotent.
+    ///
+    /// Teardown order (docs/protocol.md §1「v2 库内处理」): queued frames —
+    /// in particular a `bye` sent by `drop_session` right before shutdown —
+    /// get a bounded flush window first, then residual sockets are force-closed.
     pub fn shutdown(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        // 中断所有阻塞中的 socket I/O。
+        // 1) 每个在会话中的写线程收到 CloseAfterFlush：把它前面排队的帧写完
+        //    再全双工关闭（通道本身在槽位回收后也会 drain，这只是加速收敛）。
+        for slot in self.shared.registry.lock().unwrap().slots.iter().flatten() {
+            if let SlotState::Live { tx } = &slot.state {
+                let _ = tx.send(OutMsg::CloseAfterFlush);
+            }
+        }
+        // 2) 有界等待写线程退出（真实墙钟）：正常回环亚毫秒；写线程卡死时
+        //    至多吃掉这个上限，不会无限拖住宿主。
+        let flush_deadline = Instant::now() + SHUTDOWN_FLUSH_CAP;
+        while self.shared.writers_alive.load(Ordering::SeqCst) > 0
+            && Instant::now() < flush_deadline
+        {
+            thread::sleep(Duration::from_millis(2));
+        }
+        // 3) 残余连接（握手中 / 卡死的 writer）强制中断。
         for s in self.shared.streams.lock().unwrap().drain(..) {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
@@ -856,6 +1003,7 @@ impl Drop for ControlServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use std::io::Write;
     use std::time::Instant;
 
