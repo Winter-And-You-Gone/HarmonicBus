@@ -66,9 +66,11 @@ export class MetricsChart {
 
     const rtt = history.points(120, (s: MetricSample) => s.rttMs);
     const buffer = history.points(120, (s: MetricSample) => s.bufferedMs);
-    // Shared scale so both series are comparable; the target line must be
-    // visible even when all samples sit below it.
-    const ceiling = Math.max(1, MetricHistory.max(rtt), MetricHistory.max(buffer), targetMs * 1.25);
+    // Shared scale, same formula as the Flutter chart: maxY = max(60, peak*1.15).
+    // The target line is drawn clamped into the same range (yFor clamps).
+    const peak = Math.max(history.maxOf((s: MetricSample) => s.rttMs),
+      history.maxOf((s: MetricSample) => s.bufferedMs));
+    const ceiling = Math.max(60, peak * 1.15);
 
     // Dashed target watermark.
     ctx.save();

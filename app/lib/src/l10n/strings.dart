@@ -13,10 +13,8 @@ class Strings {
     required this.stopReceiver,
     required this.statusRunning,
     required this.statusStopped,
-    required this.statusNotRunning,
     required this.waitingSources,
     required this.waitingSourcesHint,
-    required this.runningSourcesFmt,
     required this.bufferTargetFmt,
     required this.latency,
     required this.loss,
@@ -76,10 +74,8 @@ class Strings {
     required this.interfaceGroupDesc,
     required this.generalGroup,
     required this.generalGroupDesc,
-    required this.deviceGroupDesc,
     required this.deviceSwitchSaved,
     required this.deviceSwitchDone,
-    required this.deviceSwitchFailed,
     required this.language,
     required this.languageDesc,
     required this.languageZh,
@@ -98,13 +94,10 @@ class Strings {
     required this.versionFooter,
     required this.connectionIssue,
     required this.silentCaptureHint,
-    required this.captureState,
     required this.chartWindow,
     required this.openLogs,
     required this.linkScoreFmt,
     required this.linkScoreWaiting,
-    required this.linkScoreHint,
-    required this.linkScoreLabel,
     required this.bluetoothWarning,
     required this.errControlPortBusy,
     required this.errAudioPortBusy,
@@ -134,16 +127,10 @@ class Strings {
   final String stopReceiver;
   final String statusRunning;
   final String statusStopped;
-  final String statusNotRunning;
-
-  /// 接收端未运行时的空态标题 / 提示。
 
   /// 运行中但尚无源时的空态标题 / 提示。
   final String waitingSources;
   final String waitingSourcesHint;
-
-  /// '{n}' 为源数量占位。
-  final String runningSourcesFmt;
 
   /// '{ms}' 为抖动目标水位占位。
   final String bufferTargetFmt;
@@ -182,7 +169,7 @@ class Strings {
   /// 发送端被接收端拒绝时的提示。
   final String receiverNotSelected;
 
-  /// 被拒之后怎么办的提示。
+  /// [receiverNotSelected] 的第二行：告诉用户怎么让接收端放行本设备。
   final String receiverNotSelectedHint;
 
   /// 回环强制拦截：本机正在收该设备音频时禁止向它推流。
@@ -267,13 +254,11 @@ class Strings {
   final String interfaceGroupDesc;
   final String generalGroup;
   final String generalGroupDesc;
-  final String deviceGroupDesc;
 
   /// 切换采集/播放设备的即时反馈。未运行时只落盘，必须明确告诉用户
   /// 「下次开始才生效」——否则看起来就像点了没反应。
   final String deviceSwitchSaved;
   final String deviceSwitchDone;
-  final String deviceSwitchFailed;
 
   final String language;
   final String languageDesc;
@@ -304,9 +289,6 @@ class Strings {
   /// 例如选了虚拟声卡但系统声音没路由进去）。
   final String silentCaptureHint;
 
-  /// Android 采集状态行（授权状态 + AudioRecord 帧数）。
-  final String captureState;
-
   /// 设置页诊断信息面板。
 
   /// 指标折线图窗口说明（最近 5 分钟）。
@@ -318,8 +300,6 @@ class Strings {
   /// '{q}' 为链路质量（好/中/差）。
   final String linkScoreFmt;
   final String linkScoreWaiting;
-  final String linkScoreHint;
-  final String linkScoreLabel;
 
   /// 接收端默认输出为蓝牙时的延迟黄条。
   final String bluetoothWarning;
@@ -359,11 +339,9 @@ class Strings {
     stopReceiver: '停止接收',
     statusRunning: '运行中',
     statusStopped: '已停止',
-    statusNotRunning: '未运行',
     waitingSources: '等待采集端接入…',
     waitingSourcesHint:
         '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
-    runningSourcesFmt: '运行中 · {n} 个源',
     bufferTargetFmt: '目标水位 {ms} ms',
     latency: '延迟',
     loss: '丢包',
@@ -423,10 +401,8 @@ class Strings {
     interfaceGroupDesc: '设置应用主题和界面文字大小。',
     generalGroup: '通用',
     generalGroupDesc: '设备名、启动行为与日志。',
-    deviceGroupDesc: '这台设备在网络里对其他设备显示的名字。',
     deviceSwitchSaved: '已保存，下次开始{role}时生效',
     deviceSwitchDone: '已切换设备',
-    deviceSwitchFailed: '切换失败，已恢复原来的设备',
     language: '界面语言',
     languageDesc: '选择应用界面显示的语言。',
     languageZh: '中文',
@@ -445,13 +421,10 @@ class Strings {
     versionFooter: 'HarmonicBus v1.36.0',
     connectionIssue: '连接问题',
     silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
-    captureState: '采集状态',
     chartWindow: '最近 5 分钟',
     openLogs: '打开日志目录',
     linkScoreFmt: '链路 {v} 分',
     linkScoreWaiting: '链路 —',
-    linkScoreHint: '链路质量分（0–100，越高越好）',
-    linkScoreLabel: '质量分',
     bluetoothWarning:
         '当前默认输出是蓝牙设备，无线音频会额外增加 100 ms 以上的延迟；建议接收端改用有线或 5 GHz Wi-Fi 音箱。',
     errControlPortBusy: '控制端口 46000 已被占用，请关闭占用该端口的程序后重试。',
@@ -483,10 +456,8 @@ class Strings {
     stopReceiver: 'Stop receiving',
     statusRunning: 'Running',
     statusStopped: 'Stopped',
-    statusNotRunning: 'Not running',
     waitingSources: 'Waiting for capture devices…',
     waitingSourcesHint: 'Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically',
-    runningSourcesFmt: 'Running · {n} sources',
     bufferTargetFmt: 'Target buffer {ms} ms',
     latency: 'Latency',
     loss: 'Loss',
@@ -548,10 +519,8 @@ class Strings {
     interfaceGroupDesc: 'Theme and text size for the app interface.',
     generalGroup: 'General',
     generalGroupDesc: 'Device name, startup behaviour and logs.',
-    deviceGroupDesc: 'The name this device shows to others on the network.',
     deviceSwitchSaved: 'Saved; applies the next time you start {role}',
     deviceSwitchDone: 'Device switched',
-    deviceSwitchFailed: 'Switch failed — reverted to the previous device',
     language: 'Language',
     languageDesc: 'Choose the language used by the app UI.',
     languageZh: '中文',
@@ -571,13 +540,10 @@ class Strings {
     versionFooter: 'HarmonicBus v1.36.0',
     connectionIssue: 'Connection problem',
     silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
-    captureState: 'Capture',
     chartWindow: 'Last 5 min',
     openLogs: 'Open log folder',
     linkScoreFmt: 'Link {v}/100',
     linkScoreWaiting: 'Link —',
-    linkScoreHint: 'Link quality score (0–100, higher is better)',
-    linkScoreLabel: 'Quality score',
     bluetoothWarning: 'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
     errControlPortBusy: 'Control port 46000 is already in use. Close the program using it and try again.',
     errAudioPortBusy: 'Audio port 46001 is already in use. Close the program using it and try again.',

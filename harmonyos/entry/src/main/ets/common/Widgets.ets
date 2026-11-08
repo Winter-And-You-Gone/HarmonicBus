@@ -41,7 +41,9 @@ import {
   Dimens,
   MeterSpec,
   NoticeSpec,
+  SelectSpec,
   SettingsSpec,
+  SwitchSpec,
   TabsSpec,
   TextSize,
   Weights,
@@ -148,18 +150,32 @@ export struct HbCard {
   }
 }
 
-/** 页内提示条（静音采集 / 连接问题 / 平台不支持）。 */
+/** 页内提示条（静音采集 / 平台不支持）。 */
 /** HbNotice 参数。调用点直接传字面量以触发按引用传递。 */
 export class HbNoticeParams {
   message: string = '';
   tone: Tone = Tone.Warn;
+  /**
+   * 可选图标（$rawfile 的 svg）。Flutter 侧传的是具名图标（volume_off 等）；
+   * 不传（null）则退化为同色圆点。用 Resource | null 而不是 ResourceStr：
+   * 联合类型上取 .length 需要收窄，ArkTS 对 Resource 没有该属性。
+   */
+  icon: Resource | null = null;
 }
 
 @Builder
 export function HbNotice(p: HbNoticeParams) {
   Row({ space: NoticeSpec.iconGap }) {
-    Circle({ width: NoticeSpec.iconSize / 2, height: NoticeSpec.iconSize / 2 })
-      .fill(toneColor(p.tone));
+    if (p.icon !== null) {
+      Image(p.icon)
+        .width(NoticeSpec.iconSize)
+        .height(NoticeSpec.iconSize)
+        .fillColor(toneColor(p.tone))
+        .objectFit(ImageFit.Contain);
+    } else {
+      Circle({ width: NoticeSpec.iconSize / 2, height: NoticeSpec.iconSize / 2 })
+        .fill(toneColor(p.tone));
+    }
     Text(p.message)
       .fontSize(TextSize.bodySmall)
       .fontColor(toneColor(p.tone))
@@ -222,7 +238,7 @@ function pressedStyle() {
  */
 @Builder
 export function HbButton(p: HbButtonParams) {
-  Row({ space: 6 }) {
+  Row({ space: 8 }) {
     Image(p.running ? $rawfile('ic_stop.svg') : $rawfile('ic_play.svg'))
       .width(ControlSpec.iconSize)
       .height(ControlSpec.iconSize)
@@ -235,7 +251,8 @@ export function HbButton(p: HbButtonParams) {
   }
   .height(ControlSpec.buttonHeightMobile)
   .width(p.compact ? 'auto' : '100%')
-  .padding({ left: ControlSpec.buttonPadX, right: ControlSpec.buttonPadX })
+  // 触摸档内距是 buttonPadXMobile(12)；桌面档 10 只在 Windows 生效。
+  .padding({ left: ControlSpec.buttonPadXMobile, right: ControlSpec.buttonPadXMobile })
   .justifyContent(FlexAlign.Center)
   .backgroundColor(p.primary ? Colors.brandButton : Color.Transparent)
   .borderRadius(ControlSpec.radius)
@@ -275,7 +292,9 @@ export struct HbField {
         .fontColor(Colors.foreground)
         .placeholderColor(Colors.foregroundSubtlest)
         .backgroundColor(Colors.input)
-        .borderRadius(Dimens.radiusMd)
+        // 圆角与 Flutter 的 hbControlDecoration 同源：control.radius = 8，
+        // 不是 Dimens.radiusMd(6)。两者不一致时输入框和下拉框会高矮胖瘦不同。
+        .borderRadius(ControlSpec.radius)
         .border({ width: 1, color: Colors.border })
         .padding({ left: ControlSpec.fieldPadXMobile, right: ControlSpec.fieldPadXMobile })
         .enabled(this.isEnabled)
@@ -332,7 +351,8 @@ export function HbSegmented(p: HbSegmentedParams) {
           if (p.subLabels !== undefined && p.subLabels.length > index &&
             p.subLabels[index].length > 0) {
             Text(p.subLabels[index])
-              .fontSize(TextSize.micro)
+              // 与 Flutter 的 HbSegmentChip 同源：labelSmall - 1 = 11。
+              .fontSize(TextSize.labelSmall - 1)
               .fontColor(p.selected === index ? Colors.foregroundSubtle : Colors.foregroundSubtlest)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -384,6 +404,205 @@ export function HbBadge(p: HbBadgeParams) {
   })
   .backgroundColor(toneBackground(p.tone))
   .borderRadius(Dimens.radiusFull);
+}
+
+// ---------------------------------------------------------------------------
+// 开关 / 静音钮 / 增益滑条 / 下拉框 —— 与 Flutter 侧同名控件同一份几何
+// ---------------------------------------------------------------------------
+
+/**
+ * 开关：令牌 SwitchSpec（32×18 胶囊、thumb 16、开=primary、关=primary@30%、
+ * thumb=primary-foreground）。替代系统 Toggle：原生 Toggle 尺寸配色是
+ * 系统默认，与安卓的令牌开关对不上。
+ */
+@Component
+export struct HbSwitch {
+  @Prop isOn: boolean = false;
+  @Prop isEnabled: boolean = true;
+  onSwitch: (value: boolean) => void = () => {
+  };
+
+  build() {
+    Stack({ alignContent: Alignment.Start }) {
+      Row()
+        .width(SwitchSpec.width)
+        .height(SwitchSpec.height)
+        .backgroundColor(this.isOn
+          ? Colors.primary
+          : withAlpha(Colors.primary, SwitchSpec.trackOffAlpha))
+        .borderRadius(SwitchSpec.height / 2);
+      Circle({ width: SwitchSpec.thumbSize, height: SwitchSpec.thumbSize })
+        .fill(Colors.primaryForeground)
+        .margin({ left: this.isOn ? SwitchSpec.width - SwitchSpec.thumbSize - 1 : 1 })
+        .animation({ duration: 100, curve: Curve.EaseOut });
+    }
+    .width(SwitchSpec.width)
+    .height(SwitchSpec.height)
+    .opacity(this.isEnabled ? 1 : SwitchSpec.disabledOpacity)
+    .enabled(this.isEnabled)
+    .onClick(() => {
+      if (this.isEnabled) {
+        this.onSwitch(!this.isOn);
+      }
+    });
+  }
+}
+
+/** 静音按钮参数。 */
+export class HbMuteButtonParams {
+  muted: boolean = false;
+  onTap: () => void = () => {
+  };
+}
+
+/**
+ * 静音按钮：未静音为白底描边图标钮，静音后浅红底红图标（rect，非胶囊）。
+ * 与 Flutter 的 MuteButton 同一规格：32×32、radius 6、图标 16。
+ */
+@Builder
+export function HbMuteButton(p: HbMuteButtonParams) {
+  Row() {
+    Image(p.muted ? $rawfile('ic_volume_off.svg') : $rawfile('ic_volume_up.svg'))
+      .width(ControlSpec.iconSize)
+      .height(ControlSpec.iconSize)
+      .fillColor(p.muted ? Colors.bad : Colors.foregroundSubtle)
+      .objectFit(ImageFit.Contain);
+  }
+  .width(ControlSpec.buttonHeight)
+  .height(ControlSpec.buttonHeight)
+  .justifyContent(FlexAlign.Center)
+  .backgroundColor(p.muted ? Colors.badBg : Colors.panel)
+  .borderRadius(Dimens.radiusMd)
+  .border({
+    width: 1,
+    color: p.muted ? withAlpha(Colors.bad, 0.24) : Colors.border,
+  })
+  .stateStyles({ pressed: pressedStyle })
+  .onClick(() => p.onTap());
+}
+
+/** 增益滑条参数（dB）。 */
+export class HbGainSliderParams {
+  value: number = 0;
+  /** 1dB 步进的整数回调（与 Flutter 的 divisions 一致）。 */
+  onChanged: (db: number) => void = () => {
+  };
+}
+
+/**
+ * 增益滑条：UI 契约 -60..+12 dB、1dB 步进；细轨 3px + 12px 圆形滑块，
+ * 主色前景黑。与 Flutter 的 DbSlider 同一份几何。
+ */
+@Builder
+export function HbGainSlider(p: HbGainSliderParams) {
+  Slider({
+    value: p.value,
+    min: -60,
+    max: 12,
+    step: 1,
+    style: SliderStyle.OutSet,
+  })
+    .width('100%')
+    .trackThickness(3)
+    .blockSize({ width: 12, height: 12 })
+    .blockColor(Colors.foreground)
+    .trackColor(Colors.track)
+    .selectedColor(Colors.foreground)
+    .padding({ left: 6, right: 6 })
+    .onChange((value: number) => p.onChanged(Math.round(value)));
+}
+
+/**
+ * 下拉框：ZCode select 的复刻（触发器=输入框同款外框，箭头 chevron 14px；
+ * 展开面板白底 1px 描边 radius 8 轻投影，项高 44（触摸），选中项无底色
+ * 只在右侧显示勾）。触发器描边随展开加深，与 Flutter 的 hbControlBorderColor
+ * 同一状态机。
+ */
+@Component
+export struct HbSelect {
+  @Prop options: string[] = [];
+  @Prop selected: number = 0;
+  /** 面板宽度：与触发器同宽（设置行右列宽）。 */
+  @Prop panelWidth: number = 280;
+  onSelect: (index: number) => void = () => {
+  };
+  @State private open: boolean = false;
+
+  @Builder
+  panel() {
+    Column({ space: 2 }) {
+      ForEach(this.options, (label: string, index: number) => {
+        Row() {
+          Text(label)
+            .fontSize(ControlSpec.fieldFontMobile)
+            .fontColor(Colors.foreground)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1);
+          if (index === this.selected) {
+            Image($rawfile('ic_check.svg'))
+              .width(16)
+              .height(16)
+              .fillColor(Colors.foreground)
+              .objectFit(ImageFit.Contain);
+          }
+        }
+        .width('100%')
+        .height(SelectSpec.itemMinHeightMobile)
+        .padding({ left: SelectSpec.itemPadX, right: SelectSpec.itemPadX })
+        .borderRadius(Dimens.radiusMd)
+        .onClick(() => {
+          this.open = false;
+          this.onSelect(index);
+        });
+      }, (label: string) => label)
+    }
+    .width(this.panelWidth)
+    .padding(SelectSpec.panelPad)
+    .backgroundColor(Colors.menu)
+    .borderRadius(ControlSpec.radius)
+    .border({ width: 1, color: Colors.border })
+    .shadow({ radius: 8, color: '#1A000000', offsetY: 3 });
+  }
+
+  build() {
+    Row() {
+      Text(this.options.length > this.selected && this.selected >= 0
+        ? this.options[this.selected] : '')
+        .fontSize(ControlSpec.fieldFontMobile)
+        .fontColor(Colors.foreground)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1);
+      Image($rawfile('ic_expand_more.svg'))
+        .width(14)
+        .height(14)
+        .fillColor(Colors.foregroundSubtle)
+        .objectFit(ImageFit.Contain);
+    }
+    .height(ControlSpec.fieldHeightMobile)
+    .width('100%')
+    .padding({ left: ControlSpec.fieldPadXMobile, right: 8 })
+    .backgroundColor(Colors.input)
+    .borderRadius(ControlSpec.radius)
+    .border({ width: 1, color: this.open ? Colors.borderHover : Colors.border })
+    .bindPopup(this.open, {
+      builder: (): void => {
+        this.panel();
+      },
+      placement: Placement.Bottom,
+      popupColor: Color.Transparent,
+      mask: false,
+      onStateChange: (event: PopupStateChangeParam) => {
+        if (!event.isVisible) {
+          this.open = false;
+        }
+      },
+    })
+    .onClick(() => {
+      this.open = !this.open;
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +728,26 @@ export class MetricHistory {
       }
     }
     return m === Number.NEGATIVE_INFINITY ? 0 : m;
+  }
+
+  /** 全量样本（不下采样）里按 pick 取最大值；空历史返回 0。 */
+  maxOf(pick: (s: MetricSample) => number): number {
+    let m = Number.NEGATIVE_INFINITY;
+    for (const s of this.samples) {
+      const v = pick(s);
+      if (v > m) {
+        m = v;
+      }
+    }
+    return m === Number.NEGATIVE_INFINITY ? 0 : m;
+  }
+
+  /** 最近一个样本按 pick 的值；空历史返回 0（图例「当前值」用）。 */
+  lastValue(pick: (s: MetricSample) => number): number {
+    if (this.samples.length === 0) {
+      return 0;
+    }
+    return pick(this.samples[this.samples.length - 1]);
   }
 }
 

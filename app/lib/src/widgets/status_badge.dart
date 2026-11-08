@@ -54,7 +54,11 @@ class StatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: tone.background(c),
         borderRadius: BorderRadius.circular(Dimens.radiusFull),
-        border: Border.all(color: color.withValues(alpha: 0.16)),
+        // 描边浓度来自令牌（badge.borderAlpha，当前 0 = 无描边）。此前硬编码
+        // 0.16，与令牌脱节，也和鸿蒙端（按令牌生成、无描边）不一致。
+        border: TokBadge.borderAlpha > 0
+            ? Border.all(color: color.withValues(alpha: TokBadge.borderAlpha))
+            : null,
       ),
       // 不要用 Container.alignment：它等价于 Align(widthFactor: null)，在
       // 有界约束下会把容器撑满整行（Wrap/Expanded 里徽章会变成一条长条）。

@@ -11,20 +11,17 @@ export interface StringsTable {
   bluetoothWarning: string;
   buffer: string;
   bufferTargetFmt: string;
-  captureState: string;
   chartWindow: string;
   close: string;
   connectionIssue: string;
   defaultDevice: string;
   defaultGroup: string;
-  deviceGroupDesc: string;
   deviceMaybeOffline: string;
   deviceName: string;
   deviceNameDesc: string;
   deviceNameHint: string;
   deviceSection: string;
   deviceSwitchDone: string;
-  deviceSwitchFailed: string;
   deviceSwitchSaved: string;
   deviceUnsupported: string;
   discoveryEmpty: string;
@@ -71,8 +68,6 @@ export interface StringsTable {
   linkIdle: string;
   linkReconnecting: string;
   linkScoreFmt: string;
-  linkScoreHint: string;
-  linkScoreLabel: string;
   linkScoreWaiting: string;
   logsDesc: string;
   logsTitle: string;
@@ -93,7 +88,6 @@ export interface StringsTable {
   roleCapture: string;
   roleReceive: string;
   rtt: string;
-  runningSourcesFmt: string;
   runtimeSettings: string;
   senderFootnote: string;
   senderTitle: string;
@@ -102,7 +96,6 @@ export interface StringsTable {
   stable: string;
   startReceiver: string;
   startSending: string;
-  statusNotRunning: string;
   statusRunning: string;
   statusStopped: string;
   stopReceiver: string;
@@ -124,7 +117,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreHint', 'linkScoreLabel', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchSaved', 'deviceUnsupported', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   autoSaveHint: '设置会即时保存，无需手动确认',
@@ -134,20 +127,17 @@ export const ZH: StringsTable = {
   bluetoothWarning: '当前默认输出是蓝牙设备，无线音频会额外增加 100 ms 以上的延迟；建议接收端改用有线或 5 GHz Wi-Fi 音箱。',
   buffer: '水位',
   bufferTargetFmt: '目标水位 {ms} ms',
-  captureState: '采集状态',
   chartWindow: '最近 5 分钟',
   close: '关闭',
   connectionIssue: '连接问题',
   defaultDevice: '默认设备',
   defaultGroup: '默认群组',
-  deviceGroupDesc: '这台设备在网络里对其他设备显示的名字。',
   deviceMaybeOffline: '可能已离线',
   deviceName: '设备名',
   deviceNameDesc: '其他设备在局域网里看到的名字。',
   deviceNameHint: '在接收端混音台中显示的名字',
   deviceSection: '本机',
   deviceSwitchDone: '已切换设备',
-  deviceSwitchFailed: '切换失败，已恢复原来的设备',
   deviceSwitchSaved: '已保存，下次开始{role}时生效',
   deviceUnsupported: '由系统屏幕采集决定，无法选择设备',
   discoveryEmpty: '未发现接收端，请确认接收端已启动并处于同一局域网',
@@ -194,8 +184,6 @@ export const ZH: StringsTable = {
   linkIdle: '未连接',
   linkReconnecting: '重连中',
   linkScoreFmt: '链路 {v} 分',
-  linkScoreHint: '链路质量分（0–100，越高越好）',
-  linkScoreLabel: '质量分',
   linkScoreWaiting: '链路 —',
   logsDesc: '打开日志文件夹（软件安装目录下，只保留最近一天）。',
   logsTitle: '日志目录',
@@ -216,7 +204,6 @@ export const ZH: StringsTable = {
   roleCapture: '采集端',
   roleReceive: '接收端',
   rtt: 'RTT',
-  runningSourcesFmt: '运行中 · {n} 个源',
   runtimeSettings: '运行设置',
   senderFootnote: '水位 / 丢包以接收端视角统计为准（发送端无逐包 ACK，不可观测）',
   senderTitle: '采集端 · 发送',
@@ -225,7 +212,6 @@ export const ZH: StringsTable = {
   stable: '稳定',
   startReceiver: '启动接收',
   startSending: '开始发送',
-  statusNotRunning: '未运行',
   statusRunning: '运行中',
   statusStopped: '已停止',
   stopReceiver: '停止接收',
@@ -255,20 +241,17 @@ export const EN: StringsTable = {
   bluetoothWarning: 'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
   buffer: 'Buffer',
   bufferTargetFmt: 'Target buffer {ms} ms',
-  captureState: 'Capture',
   chartWindow: 'Last 5 min',
   close: 'Close',
   connectionIssue: 'Connection problem',
   defaultDevice: 'Default device',
   defaultGroup: 'Default group',
-  deviceGroupDesc: 'The name this device shows to others on the network.',
   deviceMaybeOffline: 'Maybe offline',
   deviceName: 'Device name',
   deviceNameDesc: 'The name other devices see on your network.',
   deviceNameHint: 'Shown in the receiver mixer',
   deviceSection: 'This device',
   deviceSwitchDone: 'Device switched',
-  deviceSwitchFailed: 'Switch failed — reverted to the previous device',
   deviceSwitchSaved: 'Saved; applies the next time you start {role}',
   deviceUnsupported: 'The system screen capture decides the source; no device selection',
   discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
@@ -315,8 +298,6 @@ export const EN: StringsTable = {
   linkIdle: 'Offline',
   linkReconnecting: 'Reconnecting',
   linkScoreFmt: 'Link {v}/100',
-  linkScoreHint: 'Link quality score (0–100, higher is better)',
-  linkScoreLabel: 'Quality score',
   linkScoreWaiting: 'Link —',
   logsDesc: 'Open the log folder (inside the app folder; keeps the last 24 hours).',
   logsTitle: 'Log folder',
@@ -337,7 +318,6 @@ export const EN: StringsTable = {
   roleCapture: 'Capture',
   roleReceive: 'Receive',
   rtt: 'RTT',
-  runningSourcesFmt: 'Running · {n} sources',
   runtimeSettings: 'Runtime settings',
   senderFootnote: 'Buffer and loss stats reflect the receiver side (no per-packet ACK on the sender)',
   senderTitle: 'Capture · Send',
@@ -346,7 +326,6 @@ export const EN: StringsTable = {
   stable: 'Stable',
   startReceiver: 'Start receiving',
   startSending: 'Start sending',
-  statusNotRunning: 'Not running',
   statusRunning: 'Running',
   statusStopped: 'Stopped',
   stopReceiver: 'Stop receiving',

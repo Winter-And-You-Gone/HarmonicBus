@@ -25,8 +25,11 @@ import {
   SenderSession,
   SenderState,
   SourceStats,
+  WantedReceiver,
+  linkScore,
   presenceStart,
   presenceStop,
+  presenceWanted,
 } from '../common/NativeCore';
 import { AppLocale, LocaleStore, fmt, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
@@ -41,21 +44,27 @@ import {
 } from '../common/ThemeMode';
 import { common } from '@kit.AbilityKit';
 import { display } from '@kit.ArkUI';
+import { audio } from '@kit.AudioKit';
 import {
   Gap,
   HbBadge,
   HbButton,
   HbCard,
   HbField,
+  HbGainSlider,
+  HbMuteButton,
   HbNotice,
   HbSegmented,
+  HbSelect,
   HbSettingsGroup,
   HbSettingsRow,
+  HbSwitch,
   LevelMeter,
   MetricHistory,
   MetricSample,
   meterColour,
   Tone,
+  withAlpha,
 } from '../common/Widgets';
 import { MetricsChart } from '../common/MetricsChart';
 import {
@@ -74,6 +83,13 @@ import { EN, ZH, StringsTable } from '../common/generated/Strings';
 import libCapture from 'libhb.so';
 
 type Role = 'receiver' | 'sender' | 'settings';
+
+/**
+ * 采集授权被用户拒绝后的提示（待门禁同步：生成文案表暂无对应键，
+ * 先用中文常量；上生成机制时迁到 ui-contract/strings.*.json）。
+ */
+const CAPTURE_DENIED_HINT =
+  '系统未授权采集本机播放声音：请重新开始发送，并在系统弹窗中允许，否则接收端收不到声音';
 
 interface CaptureStats {
   running: boolean;
@@ -129,6 +145,13 @@ struct Index {
   @State rxAvgGap: number = 0;
   @State rxTargetMs: number = 40;
   @State rxLevels: number[] = [];
+  /**
+   * 链路质量分（0–100，多源取最低分）。-1 = 尚无数据（显示「链路 —」）。
+   * 与 Flutter 的 receiver 页顶部徽章同一口径：hb_bridge::api::quality。
+   */
+  @State rxLinkScore: number = -1;
+  /** 默认输出是蓝牙（延迟横幅）。检测失败恒为 false（与 Flutter 一致）。 */
+  @State rxBluetoothWarn: boolean = false;
   private rx: ReceiverSession | null = null;
   private rxMeters: Map<number, LevelMeter> = new Map();
   private rxHistory: Map<number, MetricHistory> = new Map();
@@ -144,6 +167,12 @@ struct Index {
   @State selectedAddress: string = '';
   @State manualHost: string = Prefs.get('manualHost', '');
   @State captureChunks: number = 0;
+  /** 发现启动失败：列表卡顶部显示「自动发现不可用」+ 重试（与 Flutter 同）。 */
+  @State discoveryError: boolean = false;
+  /** 采集端连续静音秒数（快照 1 Hz）：≥5 才提示，避免暂停播放就弹警告。 */
+  @State txSilentTicks: number = 0;
+  /** 系统内录授权被用户拒绝（stage 40）：不可重试，提示后不再每秒弹授权框。 */
+  @State captureDenied: boolean = false;
   /** 采集是否已启动（防止 pollSender 重复调 hbCaptureStart）。 */
   private captureStarted: boolean = false;
   /** 诊断：pollSender 跑了多少次、其中多少次 running=true。 */
@@ -152,6 +181,10 @@ struct Index {
   private tx: SenderSession | null = null;
   private txMeter: LevelMeter = new LevelMeter();
   private discovery: DiscoverySession | null = null;
+  /** 用户明确选了「手动输入」（含在输入框打字）：邀请不再自动连接（尊重手填）。 */
+  private manualSelected: boolean = false;
+  /** 邀请自动连接已用过的目标（对齐 Flutter 的 _autoConnectedTo：同目标不重复）。 */
+  private autoConnectedTo: string = '';
 
   // Timers
   private rxTimer: number = -1;
@@ -159,6 +192,10 @@ struct Index {
   private discoveryTimer: number = -1;
   private captureTimer: number = -1;
   private logTimer: number = -1;
+  /** setRole 推到下一帧的 setTimeout 句柄：离开页面必须清掉（竞态防护）。 */
+  private roleTimer: number = -1;
+  /** 页面已销毁：迟到的 roleTimer 不允许再启任何会话/定时器。 */
+  private destroyed: boolean = false;
 
   // Diagnostics
   /**
@@ -240,14 +277,19 @@ struct Index {
     this.rxAcceptAll = Prefs.get('rxAcceptAll', '1') === '1';
     this.rxSelected = selectedFromPrefs();
     // 与 Android 一致：启动停在接收端，并记住上次用的角色。
+    // 设置页不是角色：Flutter 侧不把 settings 写进 lastRole，这里也不恢复它
+    // （setRole 虽然持久化，但启动时映射回接收端）。
     const saved = Prefs.get('role', 'receiver');
-    this.role = saved === 'sender' ? 'sender' : saved === 'settings' ? 'settings' : 'receiver';
+    this.role = saved === 'sender' ? 'sender' : 'receiver';
+    this.refreshBluetoothWarn();
     if (this.role === 'sender') {
       this.startDiscovery();
       presenceStart(
         this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
         this.groupName,
       );
+      // 采集页的 1 Hz 节奏：发送会话在 → 拉快照；不在 → 轮询邀请。
+      this.ensureTxTimer();
     }
     // 接收端**不再自动开始**（2026-11-04 用户反馈）。
     //
@@ -257,8 +299,16 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    // 先置销毁标记并清掉 setRole 推下一帧的定时器：迟到的副作用
+    // 不允许再启任何会话（否则离开页面后还会静默开发现/信标）。
+    this.destroyed = true;
+    if (this.roleTimer >= 0) {
+      clearTimeout(this.roleTimer);
+      this.roleTimer = -1;
+    }
     presenceStop();
     this.stopReceiver();
+    this.stopTxTimer();
     this.stopSender();
   }
 
@@ -272,11 +322,20 @@ struct Index {
       return;
     }
     this.role = next;
-    Prefs.set('role', next);
+    // 设置页不是角色：与 Flutter 一致，不写 lastRole（重启后仍回到上次角色）。
+    if (next !== 'settings') {
+      Prefs.set('role', next);
+    }
     // 这些都是**同步** NAPI 调用，拿在点击处理里跑会把页面
     // 切换拖到几秒以后（实测 5.0 s）。丢到下一帧再做：
     // 用户先看到页面切过去，背后的连接建立不再阻塞交互。
-    setTimeout(() => {
+    // 句柄必须存下来：连点导航只保留最后一次，离开页面时也要清掉，
+    // 否则迟到的回调会在销毁后的页面上启会话。
+    if (this.roleTimer >= 0) {
+      clearTimeout(this.roleTimer);
+    }
+    this.roleTimer = setTimeout(() => {
+      this.roleTimer = -1;
       this.applyRoleSideEffects(next);
     }, 0);
   }
@@ -287,8 +346,13 @@ struct Index {
    * NAPI，直接写在 onClick 里会让页面切换看上去卡了好几秒。
    */
   private applyRoleSideEffects(next: Role): void {
+    // aboutToDisappear 之后才触发的定时器：页面已销毁，什么都不能再启。
+    if (this.destroyed) {
+      return;
+    }
     if (next === 'sender') {
       this.startDiscovery();
+      this.ensureTxTimer();
       // 让接收端的设备列表能看到本机。
       // Flutter 是页面级广播（不是开始推流才广播），这里对齐。
       try {
@@ -302,6 +366,7 @@ struct Index {
       }
     } else {
       this.stopDiscovery();
+      this.stopTxTimer();
       try {
         presenceStop();
         this.presenceState = 'stopped';
@@ -339,6 +404,9 @@ struct Index {
       this.rxMeters.clear();
       this.rxHistory.clear();
       this.rxCharts.clear();
+      this.rxLinkScore = -1;
+      // 每次启停都复查一次默认输出（设备可能在两次会话之间切换）。
+      this.refreshBluetoothWarn();
       this.rxTimer = setInterval(() => this.pollReceiver(), 1000);
     } catch (error) {
       this.getUIContext().getPromptAction().showToast({
@@ -459,6 +527,17 @@ struct Index {
       }
     }
 
+    // 链路质量分：多源取**最低分**（最弱的一路决定体验），空源回退 -1。
+    // 与 Flutter 的 _worstLinkScore 同一口径。
+    let worst = -1;
+    for (const source of state.sources) {
+      const score = linkScore(source.rttMs, source.jitterMs, source.lossPct);
+      if (worst < 0 || score < worst) {
+        worst = score;
+      }
+    }
+    this.rxLinkScore = worst;
+
     const levels: number[] = [];
     for (const source of state.sources) {
       let meter = this.rxMeters.get(source.streamId);
@@ -507,6 +586,11 @@ struct Index {
     this.rxRunning = false;
     this.rxSources = [];
     this.rxLevels = [];
+    this.rxLinkScore = -1;
+    // 回环守卫的数据源必须一起清：旧会话的源 IP 残留会错误拦截
+    // 下一次向同一台设备的手动发送。
+    this.rxSourceHosts = [];
+    this.refreshBluetoothWarn();
     this.rxMeters.clear();
     this.rxHistory.clear();
     this.rxCharts.clear();
@@ -518,6 +602,7 @@ struct Index {
     this.stopDiscovery();
     try {
       this.discovery = DiscoverySession.start(this.groupName);
+      this.discoveryError = false;
       this.discoveryTimer = setInterval(() => {
         if (this.discovery !== null) {
           this.hosts = this.discovery.snapshot();
@@ -525,6 +610,8 @@ struct Index {
       }, 500);
     } catch (error) {
       this.hosts = [];
+      // 与 Flutter 一致：发现失败不是静默空列表，而是给出可操作的原因。
+      this.discoveryError = true;
     }
   }
 
@@ -540,14 +627,35 @@ struct Index {
     this.hosts = [];
   }
 
+  /** 采集页 1 Hz 节奏（进页启动、离页停止）：会话在 → 拉快照，空闲 → 轮询邀请。 */
+  private ensureTxTimer(): void {
+    if (this.txTimer < 0) {
+      this.txTimer = setInterval(() => this.pollSender(), 1000);
+    }
+  }
+
+  private stopTxTimer(): void {
+    if (this.txTimer >= 0) {
+      clearInterval(this.txTimer);
+      this.txTimer = -1;
+    }
+  }
+
   private startSender(): void {
     const peer = this.selectedAddress.length > 0 ? this.selectedAddress : this.manualHost;
+    this.startSenderTo(peer);
+  }
+
+  /** 向指定地址开始发送（手动选择与邀请自动连接共用同一条路，守卫一致）。 */
+  private startSenderTo(peer: string): void {
+    // 空目标的情形按钮已是禁用态（isEnabled 与 Flutter 的 canPress 同判据），
+    // 这里兜底直接返回，不再弹 toast——hostManual 是选项文案，不是错误。
     if (peer.length === 0) {
-      this.getUIContext().getPromptAction().showToast({ message: this.S().hostManual });
       return;
     }
     // 回环强制拦截（与 Android/Windows 一致）：本机正在收该 IP 的音频时，
     // 向它推流会形成正反馈哮叫。这是安全限制，不能手动绕过。
+    // 自动路径也走这里（对齐 Flutter：拦截统一做在 _startSendingTo）。
     if (this.loopbackBlocked(peer)) {
       this.getUIContext().getPromptAction().showToast({ message: this.S().loopbackBlocked });
       return;
@@ -561,7 +669,9 @@ struct Index {
       );
       this.txRunning = true;
       this.txError = '';
-      this.txTimer = setInterval(() => this.pollSender(), 1000);
+      // 节奏定时器由进页的 ensureTxTimer 维护，这里只补挂不重建：
+      // 之前在这里直接 setInterval 覆盖句柄，离开页面的清理路径对不上。
+      this.ensureTxTimer();
 
       // 采集不能在这里启动：`hbCaptureStart()` 内部会先检查
       // `hb_ohos_sender_active()`，而它要求 Rust 侧 `running` 已经为 true。
@@ -569,6 +679,7 @@ struct Index {
       // 立即调会抛 "no active sender session"，采集永远不启动、
       // 采集状态永远 0。改成由 pollSender 在看到 running 后补启动。
       this.captureStarted = false;
+      this.captureDenied = false;
       this.captureTimer = setInterval(() => this.pollCapture(), 1000);
       this.startLogTimer();
       DiagnosticsLog.add(
@@ -577,41 +688,106 @@ struct Index {
     } catch (error) {
       this.txError = this.S().errStartFailedFmt.replace('{detail}', error.message);
       this.getUIContext().getPromptAction().showToast({ message: this.txError });
+      // 对齐 Flutter _startSendingTo 的失败路径：清掉自动连接记录，
+      // 让接收端下一次邀请还能重试（手动失败也不锁死自动路径）。
+      this.autoConnectedTo = '';
       DiagnosticsLog.add(`sender start failed: ${error.message}`);
     }
   }
 
   private pollSender(): void {
     if (this.tx === null) {
+      // 空闲：看有没有接收端邀请本机（不另开定时器，挂在页面 1 Hz 节奏上）。
+      this.pollWanted();
       return;
     }
     const state: SenderState = this.tx.snapshot();
     this.txRunning = state.running;
-    // 等 Rust 侧真正 running 后再启动采集（见 startSender 里的说明）。
-    // 每秒重试直到采集真正起来（stage 到 100）。
-    // 不靠任何“已启动”标志位：那个标志曾经在首次失败后
-    // 把后续重试全部挡掉，采集状态永远 0。
+    // 等 Rust 侧真正 running 后再启动采集（见 startSenderTo 里的说明）。
+    // 可重试失败（握手未完成、feed 未就绪等）每秒重试直到 stage 到 100；
+    // 用户拒绝授权（stage 40）是不可重试失败——继续重试等于每秒弹一次
+    // 授权框，标记已启动并提示用户重开发送。
     if (state.running && !this.captureStarted) {
-      let capOk = false;
-      let capDetail = '';
-      try {
-        capOk = libCapture.hbCaptureStart();
-        capDetail = `ret=${capOk}`;
-      } catch (e) {
-        capDetail = `throw=${e.message}`;
-      }
-      DiagnosticsLog.add(`capture start ${capDetail}`);
-      if (capOk) {
+      if (this.captureStage() === 40) {
         this.captureStarted = true;
+        this.captureDenied = true;
+        DiagnosticsLog.add('capture start denied by user (stage 40): stop retrying');
+      } else {
+        let capOk = false;
+        let capDetail = '';
+        try {
+          capOk = libCapture.hbCaptureStart();
+          capDetail = `ret=${capOk}`;
+        } catch (e) {
+          capDetail = `throw=${e.message}`;
+        }
+        DiagnosticsLog.add(`capture start ${capDetail}`);
+        if (capOk) {
+          this.captureStarted = true;
+        }
       }
     }
     this.txConnected = state.connected;
     this.txRtt = state.rttMs;
     this.txSent = state.sentPackets;
     this.txMeter.update(state.levelDbfs);
-    if (state.lastError !== null) {
-      this.txError = state.lastError;
+    // 连续静音计数（与 Flutter 同口径）：≤-90 dBFS 连续 5 秒才提示，
+    // 用户只是暂停播放不该弹警告。
+    if (state.running && state.levelDbfs <= -90) {
+      this.txSilentTicks = this.txSilentTicks + 1;
+    } else {
+      this.txSilentTicks = 0;
     }
+    if (state.lastError !== null) {
+      // 协议 §1：not-selected 是线上一等 token，发送端要精确匹配后显示
+      // 可操作文案，不能把调试 token 原样挂在错误横幅里。
+      const err = state.lastError;
+      if (err.toLowerCase().includes('not-selected')) {
+        this.txError = this.S().receiverNotSelected;
+      } else {
+        this.txError = err;
+      }
+    }
+  }
+
+  /** 采集初始化 stage（读不到 stats 按 0 处理：走可重试路径）。 */
+  private captureStage(): number {
+    try {
+      const stats = JSON.parse(libCapture.hbCaptureStats()) as CaptureStats;
+      return stats.stage;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  /**
+   * 邀请轮询（对齐 Flutter sender_page._pollWanted 的守卫语义）：
+   * 接收端勾选本机后每 2 s 单播一次邀请；本机空闲时自动连过去。
+   *
+   * 守卫：正在发送不打架；用户明确选了「手动输入」尊重手填
+   * （Flutter 的 _manualSelected）；同一目标只自动连一次——否则用户
+   * 手动停止后，接收端仍在周期邀请会把会话立刻拉起来。
+   */
+  private pollWanted(): void {
+    if (this.manualSelected || this.txRunning) {
+      return;
+    }
+    let wanted: WantedReceiver[] = [];
+    try {
+      wanted = presenceWanted();
+    } catch (error) {
+      return;
+    }
+    if (wanted.length === 0) {
+      return;
+    }
+    const last = wanted[wanted.length - 1];
+    const target = `${last.ip}:${last.port}`;
+    if (this.autoConnectedTo === target) {
+      return;
+    }
+    this.autoConnectedTo = target;
+    this.startSenderTo(target);
   }
 
   private pollCapture(): void {
@@ -662,10 +838,8 @@ struct Index {
     // 必须重置：否则下次开始发送时 pollSender 看到
     // captureStarted 仍为 true，就不会再调 hbCaptureStart。
     this.captureStarted = false;
-    if (this.txTimer >= 0) {
-      clearInterval(this.txTimer);
-      this.txTimer = -1;
-    }
+    // txTimer 不在这里清：它是**采集页**的节奏（空闲时还要轮询邀请），
+    // 归 ensureTxTimer/stopTxTimer 管理（进页/离页与切页时）。
     if (this.tx !== null) {
       this.tx.stop();
       this.tx = null;
@@ -676,6 +850,7 @@ struct Index {
     this.txConnected = false;
     this.txSent = 0;
     this.txError = '';
+    this.txSilentTicks = 0;
   }
 
   private chartFor(streamId: number): MetricsChart {
@@ -713,14 +888,42 @@ struct Index {
     // 直接用 table() 而不经 `this.s` getter：
     // ArkTS 将 struct 的 getter 编译成属性访问，在 initialRender 阶段
     // `this.s` 可能尚未就绪而得到 undefined，进而崩溃。
+    // 键与 Flutter 的 _titleFor 同源：senderTitle / mixerTitle（不是 role*）。
     const t = table(this.locale ?? AppLocale.Zh);
     if (this.role === 'receiver') {
-      return t.roleReceive;
+      return t.mixerTitle;
     }
     if (this.role === 'sender') {
-      return t.roleCapture;
+      return t.senderTitle;
     }
     return t.settings;
+  }
+
+  /**
+   * 默认输出是否为蓝牙（延迟横幅）。与 Flutter 的 `defaultOutputIsBluetooth`
+   * 同一语义：取当前渲染首选输出设备，蓝牙 A2DP 才提示。任何失败静默隐藏，
+   * 绝不阻塞混音台。
+   */
+  private refreshBluetoothWarn(): void {
+    try {
+      const info: audio.AudioRendererInfo = {
+        usage: audio.StreamUsage.STREAM_USAGE_MUSIC,
+        rendererFlags: 0,
+      };
+      const devices =
+        audio.getAudioManager().getRoutingManager()
+          .getPreferredOutputDeviceForRendererInfoSync(info);
+      const bluetooth = devices.some((device: audio.AudioDeviceDescriptor) =>
+        device.deviceType === audio.DeviceType.BLUETOOTH_A2DP);
+      if (this.rxBluetoothWarn !== bluetooth) {
+        this.rxBluetoothWarn = bluetooth;
+      }
+    } catch (error) {
+      // 拿不到路由信息就算了：顶多不提示，与 Flutter 的失败路径一致。
+      if (this.rxBluetoothWarn) {
+        this.rxBluetoothWarn = false;
+      }
+    }
   }
 
   // ---- UI ----------------------------------------------------------------
@@ -899,65 +1102,236 @@ struct Index {
     .onClick(() => this.setRole(target));
   }
 
+  /**
+   * 电平条：与 Flutter 的 LevelBar 同一几何——轨道色 track（不是 surface）、
+   * 圆角 radiusXs(2)（不是全圆）、1px 峰值保持线（前景色 45%）。
+   * 填充无 2% 下限：Flutter 是 fraction > 0.001 才画。
+   */
   @Builder
-  LevelBarView(fraction: number, colour: string) {
+  LevelBarView(fraction: number, colour: string, peak: number) {
     Stack({ alignContent: Alignment.Start }) {
       Row()
         .width('100%')
         .height(MeterSpec.height)
-        .backgroundColor(Colors.surface)
-        .borderRadius(MeterSpec.height / 2);
+        .backgroundColor(Colors.track)
+        .borderRadius(Dimens.radiusXs);
       Row()
-        .width(`${Math.max(2, fraction * 100)}%`)
+        .width(`${Math.max(0, Math.min(1, fraction)) * 100}%`)
         .height(MeterSpec.height)
         .backgroundColor(colour)
-        .borderRadius(MeterSpec.height / 2);
+        .borderRadius(Dimens.radiusXs);
+      // 峰值保持：随峰值位置右移的 1px 竖线，不抢主色。
+      Row() {
+        Row()
+          .width(1)
+          .height(MeterSpec.height)
+          .backgroundColor(withAlpha(Colors.foreground, 0.45));
+      }
+      .width(`${Math.max(0, Math.min(1, peak)) * 100}%`)
+      .height(MeterSpec.height)
+      .justifyContent(FlexAlign.End)
+      .borderRadius(Dimens.radiusXs);
     }
     .width('100%')
     .height(MeterSpec.height);
   }
 
+  // ---- 文案格式（与 Flutter 的 util/format.dart 同一口径）------------------
+
+  /** fmtMs：四舍五入到整数 + ` ms`。 */
+  private fmtMsVal(ms: number): string {
+    return `${Math.round(ms)} ms`;
+  }
+
+  /** fmtPct：一位小数 + 空格 + `%`（与 Flutter fmtPct 一致，不是 `0.53%`）。 */
+  private fmtPctVal(pct: number): string {
+    return `${pct.toFixed(1)} %`;
+  }
+
+  /** fmtDb：-60 显示为下限值，正数带 + 号。 */
+  private dbLabel(db: number): string {
+    const v = Math.max(-60, Math.min(12, db));
+    if (v <= -60) {
+      return '-60 dB';
+    }
+    const rounded = Math.round(v);
+    return `${rounded > 0 ? '+' : ''}${rounded} dB`;
+  }
+
+  /** 历史里最近一个样本的值（图例「当前值」）。 */
+  private lastSampleValue(streamId: number, pick: (s: MetricSample) => number): number {
+    const history = this.rxHistory.get(streamId);
+    return history === undefined ? 0 : history.lastValue(pick);
+  }
+
+  /** 图表纵轴上限：与 Flutter 同式 max(60, peak*1.15)，peak 取全量样本。 */
+  private chartMaxY(streamId: number): number {
+    const history = this.rxHistory.get(streamId);
+    if (history === undefined) {
+      return 60;
+    }
+    const peak = Math.max(history.maxOf((s: MetricSample) => s.rttMs),
+      history.maxOf((s: MetricSample) => s.bufferedMs));
+    return Math.max(60, peak * 1.15);
+  }
+
+  /** 图例圆点：6×6 r1 + 4 间距 + 标签（与 Flutter 的 _LegendDot 同构图）。 */
+  @Builder
+  LegendDot(colour: string, label: string) {
+    Row({ space: 4 }) {
+      Row()
+        .width(6)
+        .height(6)
+        .backgroundColor(colour)
+        .borderRadius(1);
+      Text(label)
+        .fontSize(TextSize.bodySmall);
+    }
+    .alignItems(VerticalAlign.Center);
+  }
+
+  /**
+   * 折线图块：图例行（RTT/水位/间隔 + 当前值）+ `最近 5 分钟 · 0–X ms` +
+   * 56 高画布；样本不足 2 个时整块退化为 40 高的占位文本（与 Flutter 的
+   * MetricsChart 同一行为，含无背景圆角——Flutter 画在页面底色上）。
+   */
+  /** 历史样本数（无历史 = 0）。 */
+  private historySize(streamId: number): number {
+    const history = this.rxHistory.get(streamId);
+    return history === undefined ? 0 : history.size;
+  }
+
+  /** 电平条峰值位置（0..1，无表 = 0）。 */
+  private peakOf(streamId: number): number {
+    const meter = this.rxMeters.get(streamId);
+    return meter === undefined ? 0 : meter.peakMark;
+  }
+
+  @Builder
+  ChartBlock(streamId: number, maxGapMs: number, avgGapMs: number) {
+    if (this.historySize(streamId) >= 2) {
+      Column({ space: 4 }) {
+        Row({ space: Gap.md }) {
+          this.LegendDot(Colors.chartRtt, this.S().rtt);
+          Text(`${this.lastSampleValue(streamId, (s: MetricSample) => s.rttMs).toFixed(0)} ms`)
+            .fontSize(TextSize.bodySmall);
+          this.LegendDot(Colors.chartSecond, this.S().buffer);
+          Text(`${this.lastSampleValue(streamId, (s: MetricSample) => s.bufferedMs).toFixed(0)} ms`)
+            .fontSize(TextSize.bodySmall);
+          this.LegendDot(Colors.foregroundSubtlest, this.S().gapLabel);
+          Text(`${maxGapMs.toFixed(0)}/${avgGapMs.toFixed(1)} ms`)
+            .fontSize(TextSize.bodySmall);
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center);
+
+        Text(`${this.S().chartWindow} · 0–${this.chartMaxY(streamId).toFixed(0)} ms`)
+          .fontSize(TextSize.bodySmall)
+          .fontColor(Colors.foregroundSubtlest)
+          .width('100%');
+
+        Canvas(this.chartFor(streamId).context())
+          .width('100%')
+          .height(ChartSpec.height)
+          .onAreaChange((_old: Area, now: Area) => {
+            const chart = this.chartFor(streamId);
+            chart.resize(Number(now.width), Number(now.height));
+            this.redrawChart(streamId, chart);
+          })
+          .onReady(() => {
+            this.redrawChart(streamId, this.chartFor(streamId));
+          });
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start);
+    } else {
+      Row() {
+        Text(this.S().chartWindow)
+          .fontSize(TextSize.bodySmall)
+          .fontColor(Colors.foregroundSubtlest);
+      }
+      .width('100%')
+      .height(40)
+      .justifyContent(FlexAlign.Center);
+    }
+  }
+
   @Builder
   ReceiverView() {
-    Scroll() {
+    Column() {
+      // 蓝牙延迟横幅：全幅、钉在页面顶（Flutter 里它随内容滚走，这里固定；
+      // ArkUI 自定义组件不能挂 .margin，塞进带 padding 的滚动列无法全幅出血）。
+      // 检测失败静默隐藏，与 Flutter 一致。
+      if (this.rxBluetoothWarn) {
+        Row({ space: Gap.sm }) {
+          Image($rawfile('ic_bluetooth.svg'))
+            .width(16)
+            .height(16)
+            .fillColor(Colors.warn)
+            .objectFit(ImageFit.Contain);
+          Text(this.S().bluetoothWarning)
+            .fontSize(TextSize.bodySmall)
+            .fontColor(Colors.warn)
+            .layoutWeight(1);
+        }
+        .width('100%')
+        .padding({ left: Dimens.lg, right: Dimens.lg, top: Dimens.sm, bottom: Dimens.sm })
+        .backgroundColor(Colors.warnBg)
+        .alignItems(VerticalAlign.Top);
+      }
+
+      Scroll() {
       Column({ space: Gap.md }) {
         // 设备列表（2026-11-01）：接收端常开，先把「谁可以发给我」摆出来。
-        HbCard({ title: this.S().receiverDevicesTitle }) {
+        // 标题与「全部接收」开关同一行（与 Flutter 的 _DeviceListCard 一致）。
+        HbCard() {
           Column({ space: Gap.sm }) {
             Row({ space: Gap.sm }) {
+              Text(this.S().receiverDevicesTitle)
+                .fontSize(TextSize.titleSmall)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Colors.foreground)
+                .layoutWeight(1);
               Text(this.S().receiverAcceptAll)
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest);
-              Blank();
-              Toggle({ type: ToggleType.Switch, isOn: this.rxAcceptAll })
-                .onChange((isOn: boolean) => this.setAcceptAll(isOn));
+                .fontSize(TextSize.bodySmall);
+              HbSwitch({
+                isOn: this.rxAcceptAll,
+                isEnabled: true,
+                onSwitch: (value: boolean) => this.setAcceptAll(value),
+              });
             }
-            .width('100%');
+            .width('100%')
+            .alignItems(VerticalAlign.Center);
 
             if (this.rxSenders.length === 0) {
               Text(this.S().receiverNoSenders)
                 .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtle);
+                .fontColor(Colors.foregroundSubtlest);
             } else {
               ForEach(this.rxSenders, (sender: DiscoveredSender) => {
                 Row({ space: Gap.sm }) {
                   Checkbox()
                     .select(this.rxAcceptAll || this.rxSelected.indexOf(sender.name) >= 0)
+                    .selectedColor(Colors.primary)
+                    .width(16)
+                    .height(16)
                     .enabled(!this.rxAcceptAll)
                     .onChange(() => this.toggleSender(sender.name));
                   Column({ space: 2 }) {
                     Text(sender.name)
                       .fontSize(TextSize.titleSmall)
-                      .fontColor(sender.stale ? Colors.foregroundSubtle : Colors.foreground);
+                      .fontColor(sender.stale ? Colors.foregroundSubtlest : Colors.foreground);
                     Text(sender.stale ?
                       `${sender.host} · ${this.S().deviceMaybeOffline}` : sender.host)
-                      .fontSize(TextSize.caption)
-                      .fontColor(Colors.foregroundSubtle);
+                      // 与 Flutter 同字号：labelSmall - 1 = 11。
+                      .fontSize(TextSize.labelSmall - 1)
+                      .fontColor(Colors.foregroundSubtlest);
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1);
                 }
-                .width('100%');
+                .width('100%')
+                .padding({ top: 2, bottom: 2 });
               }, (sender: DiscoveredSender) => sender.name);
             }
           }
@@ -965,7 +1339,8 @@ struct Index {
         }
 
         // 状态卡：徽章与按钮同行，下面是只读运行事实。
-        // 版式对齐 Flutter 的 _ReceiverHeader：按钮不再占整行宽。
+        // 版式对齐 Flutter 的 _ReceiverHeader：运行中追加链路质量分徽章
+        // （≥80 好 / ≥60 中 / 其余差，多源取最低分），事实行带图标。
         HbCard() {
           Column({ space: Gap.sm }) {
             Row({ space: Gap.sm }) {
@@ -973,6 +1348,17 @@ struct Index {
                 label: this.rxRunning ? this.S().statusRunning : this.S().statusStopped,
                 tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
               });
+              if (this.rxRunning) {
+                HbBadge({
+                  label: this.rxLinkScore < 0
+                    ? this.S().linkScoreWaiting
+                    : fmt(this.S().linkScoreFmt, 'v', `${this.rxLinkScore}`),
+                  // 无数据（<0）与 Flutter 的 score==null 同为 neutral 灰。
+                  tone: this.rxLinkScore < 0 ? Tone.Neutral
+                    : this.rxLinkScore >= 80 ? Tone.Ok
+                    : this.rxLinkScore >= 60 ? Tone.Warn : Tone.Bad,
+                });
+              }
               Blank();
               HbButton({
                 isEnabled: true,
@@ -994,22 +1380,37 @@ struct Index {
             .width('100%');
 
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
-              Text(fmt(this.S().bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtle)
-                .margin({ right: Gap.md });
-              Text(
-                `${this.S().group}: ${this.groupName.length > 0 ? this.groupName : this.S().defaultGroup}` +
-                  (this.groupPassword.length > 0 ? ' · 🔒' : ''),
-              )
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtle)
-                .margin({ right: Gap.md });
-              if (this.rxRunning) {
-                Text(`${this.S().gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`)
+              Row({ space: 5 }) {
+                Image($rawfile('ic_graphic_eq.svg'))
+                  .width(14)
+                  .height(14)
+                  .fillColor(Colors.foregroundSubtlest)
+                  .objectFit(ImageFit.Contain);
+                Text(fmt(this.S().bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
                   .fontSize(TextSize.bodySmall)
-                  .fontColor(Colors.foregroundSubtle);
+                  .fontColor(Colors.foregroundSubtle)
+                  .maxLines(1);
               }
+              .alignItems(VerticalAlign.Center)
+              .constraintSize({ maxWidth: 260 })
+              .margin({ right: Gap.md });
+              Row({ space: 5 }) {
+                Image($rawfile('ic_groups.svg'))
+                  .width(14)
+                  .height(14)
+                  .fillColor(Colors.foregroundSubtlest)
+                  .objectFit(ImageFit.Contain);
+                Text(
+                  `${this.S().group}: ${this.groupName.length > 0 ? this.groupName : this.S().defaultGroup}` +
+                    (this.groupPassword.length > 0 ? ' · 🔒' : ''),
+                )
+                  .fontSize(TextSize.bodySmall)
+                  .fontColor(Colors.foregroundSubtle)
+                  .maxLines(1);
+              }
+              .alignItems(VerticalAlign.Center)
+              .constraintSize({ maxWidth: 260 })
+              .margin({ right: Gap.md });
             }
             .width('100%');
           }
@@ -1029,6 +1430,9 @@ struct Index {
             HbSettingsRow({
               title: this.S().jitterTier,
               controlWidth: SettingsSpec.controlWidthWide,
+              // 三档+自动并排的分段控件需要更宽的下限：压窄会变成
+              // 「有…」「Wi-…」（与 Flutter 的 minControlWidth: 240 同因）。
+              minControlWidth: 240,
               isFirst: true,
             }) {
               HbSegmented({
@@ -1072,6 +1476,21 @@ struct Index {
                 onText: (value: string) => {
                   this.groupName = value.trim();
                   Prefs.set('groupName', this.groupName);
+                  // 群组变了：存在播报（kind=4）编码的是 presenceStart 时刻的
+                  // gid，不重启的话新群组的接收端看不到本机（两端共享 quirk，
+                  // Flutter 侧 _onSettingsChanged 同步修）。
+                  if (this.role === 'sender') {
+                    this.startDiscovery();
+                    try {
+                      presenceStop();
+                    } catch (_) {
+                      // 未启动过：忽略
+                    }
+                    presenceStart(
+                      this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
+                      this.groupName,
+                    );
+                  }
                 },
               });
             }
@@ -1105,14 +1524,36 @@ struct Index {
           .width('100%');
         }
 
-        // 未运行时不再显示「点击右上角…」提示卡（用户要求去掉）；
-        // 只有运行中且暂无源时才提示等待。
-        if (this.rxRunning && this.rxSources.length === 0) {
-          HbCard() {
-            Text(this.S().waitingSources)
-              .fontSize(TextSize.bodyMedium)
-              .fontColor(Colors.foregroundSubtle);
+        // 空态：图标块 + 标题 + 长提示，源为空就显示（与 Flutter 的
+        // _EmptyState 同一构图，不区分运行状态——停着的时候同样在等待）。
+        if (this.rxSources.length === 0) {
+          Column({ space: Gap.md }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Row()
+                .width(40)
+                .height(40)
+                .backgroundColor(Colors.sidebar)
+                .borderRadius(Dimens.radiusMd);
+              Image($rawfile('ic_graphic_eq.svg'))
+                .width(20)
+                .height(20)
+                .fillColor(Colors.foregroundSubtlest)
+                .objectFit(ImageFit.Contain);
+            }
+            Column({ space: 4 }) {
+              Text(this.S().waitingSources)
+                .fontSize(TextSize.titleSmall)
+                .fontColor(Colors.foreground);
+              Text(this.S().waitingSourcesHint)
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.foregroundSubtlest)
+                .textAlign(TextAlign.Center);
+            }
+            .alignItems(HorizontalAlign.Center);
           }
+          .width('100%')
+          .padding({ top: 96, left: Dimens.xl, right: Dimens.xl })
+          .alignItems(HorizontalAlign.Center);
         }
 
         ForEach(
@@ -1120,56 +1561,83 @@ struct Index {
           (source: SourceStats, index: number) => {
             HbCard() {
               Column({ space: Gap.sm }) {
-                Row() {
+                // 头部：名字 + 欠载/溢出徽章（与 Flutter 的 _SourceCard 一致；
+                // 静音不是开关，移到下面的增益行）。
+                Row({ space: Gap.sm }) {
                   Text(source.name)
                     .fontSize(TextSize.titleSmall)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(Colors.foreground)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1);
-                  Toggle({ type: ToggleType.Switch, isOn: !source.muted })
-                    .onChange((on: boolean) => {
-                      this.rx?.setMute(source.streamId, !on);
+                  HbBadge({
+                    label: fmt(this.S().underrunsFmt, 'n', `${source.underruns}`),
+                    tone: source.underruns > 0 ? Tone.Warn : Tone.Neutral,
+                  });
+                  if (source.overruns > 0) {
+                    HbBadge({
+                      label: fmt(this.S().overrunsFmt, 'n', `${source.overruns}`),
+                      tone: Tone.Warn,
                     });
+                  }
                 }
                 .width('100%');
 
-                Row({ space: Gap.md }) {
-                  Text(`${this.S().rtt} ${source.rttMs.toFixed(0)} ms`)
-                    .fontSize(TextSize.bodySmall)
-                    .fontColor(Colors.foregroundSubtle);
-                  Text(`${this.S().loss} ${source.lossPct.toFixed(2)}%`)
-                    .fontSize(TextSize.bodySmall)
-                    .fontColor(Colors.foregroundSubtle);
-                  Text(`${this.S().buffer} ${source.bufferedMs.toFixed(0)} ms`)
-                    .fontSize(TextSize.bodySmall)
-                    .fontColor(Colors.foregroundSubtle);
+                // 三枚彩色徽章（延迟/丢包/水位），阈值与 Flutter 的
+                // _latencyBadge/_lossBadge/_bufferBadge 同一口径。
+                Row({ space: Gap.sm }) {
+                  HbBadge({
+                    label: `${this.S().latency} ${this.fmtMsVal(source.rttMs)}`,
+                    tone: source.rttMs <= 30 ? Tone.Ok
+                      : source.rttMs <= 80 ? Tone.Warn : Tone.Bad,
+                  });
+                  HbBadge({
+                    label: `${this.S().loss} ${this.fmtPctVal(source.lossPct)}`,
+                    tone: source.lossPct <= 0.5 ? Tone.Ok
+                      : source.lossPct <= 2 ? Tone.Warn : Tone.Bad,
+                  });
+                  HbBadge({
+                    label: `${this.S().buffer} ${this.fmtMsVal(source.bufferedMs)}`,
+                    tone: Math.abs(source.bufferedMs - this.rxTargetMs) <= this.rxTargetMs * 0.5
+                      ? Tone.Ok
+                      : Math.abs(source.bufferedMs - this.rxTargetMs) <= this.rxTargetMs
+                        ? Tone.Warn : Tone.Bad,
+                  });
                 }
                 .width('100%');
+
+                this.ChartBlock(source.streamId, this.rxMaxGap, this.rxAvgGap);
 
                 this.LevelBarView(
                   index < this.rxLevels.length ? this.rxLevels[index] : 0,
                   meterColour(index < this.rxLevels.length ? this.rxLevels[index] : 0),
+                  this.peakOf(source.streamId),
                 );
 
-                // 5-minute history: RTT + buffer watermark (Flutter parity).
-                Canvas(this.chartFor(source.streamId).context())
-                  .width('100%')
-                  .height(ChartSpec.height)
-                  .borderRadius(Dimens.radiusSm)
-                  .backgroundColor(Colors.surface)
-                  .onAreaChange((_old: Area, now: Area) => {
-                    const chart = this.chartFor(source.streamId);
-                    chart.resize(Number(now.width), Number(now.height));
-                    this.redrawChart(source.streamId, chart);
-                  })
-                  .onReady(() => {
-                    this.redrawChart(source.streamId, this.chartFor(source.streamId));
+                // 静音钮 + 增益滑条 + dB 值（与 Flutter 的 _SourceCard 底行同构）。
+                Row({ space: Gap.sm }) {
+                  HbMuteButton({
+                    muted: source.muted,
+                    onTap: () => this.rx?.setMute(source.streamId, !source.muted),
                   });
-                Text(
-                  `${this.S().chartWindow} · ${this.S().gapLabel} max ${this.rxMaxGap.toFixed(0)} / avg ${this.rxAvgGap.toFixed(1)} ms`,
-                )
-                  .fontSize(TextSize.labelSmall)
-                  .fontColor(Colors.foregroundSubtlest);
+                  // @Builder 返回 void，不能链属性：包一层 Row 撑满余宽。
+                  Row() {
+                    HbGainSlider({
+                      value: source.gainDb,
+                      onChanged: (db: number) => this.rx?.setGain(source.streamId, db),
+                    });
+                  }
+                  .layoutWeight(1);
+                  Text(this.dbLabel(source.gainDb))
+                    .width(58)
+                    .textAlign(TextAlign.End)
+                    .fontSize(13)
+                    .fontColor(Colors.foreground)
+                    .fontFeature('tnum on');
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center);
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start);
@@ -1188,9 +1656,10 @@ struct Index {
       .constraintSize({ minHeight: '100%' })
       .justifyContent(FlexAlign.Start);
     }
-    .layoutWeight(1)
-    .scrollBar(BarState.Auto);
-
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto);
+    }
+    .layoutWeight(1);
   }
 
   @Builder
@@ -1220,7 +1689,10 @@ struct Index {
           });
           Blank();
           HbButton({
-            isEnabled: true,
+            // 与 Flutter 的 canPress 同判据：运行中恒可按（走停止分支）；
+            // 未运行时须已选定目标（发现项或手填非空），否则禁用。
+            isEnabled: this.txRunning || this.selectedAddress.length > 0 ||
+              this.manualHost.trim().length > 0,
             label: this.txRunning ? this.S().stopSending : this.S().startSending,
             primary: true,
             running: this.txRunning,
@@ -1239,10 +1711,30 @@ struct Index {
         // 与 Flutter 一致：运行中只要有错误就显示（停止后残留的旧错误不挂横幅）。
         // 注意不能加 `!this.txConnected`——采集中断时控制通道仍连着，
         // 那样"已连接但没声音"就永远不提示（2026-11-08 现场）。
+        // 形态是裸图标行（不是 HbNotice 底色条）：全角冒号也同 Flutter。
         if (this.txRunning && this.txError.length > 0) {
+          Row({ space: 6 }) {
+            Image($rawfile('ic_warning.svg'))
+              .width(16)
+              .height(16)
+              .fillColor(Colors.bad)
+              .objectFit(ImageFit.Contain);
+            Text(`${this.S().connectionIssue}：${this.txError}`)
+              .fontSize(TextSize.bodySmall)
+              .fontColor(Colors.bad)
+              .layoutWeight(1);
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top);
+        }
+
+        // 采集到静音的提示条：连续 5 秒 ≤-90 dBFS 才显示（与 Flutter 同阈值，
+        // 避免用户只是暂停播放就弹警告）。
+        if (this.txRunning && this.txSilentTicks >= 5) {
           HbNotice({
-            message: `${this.S().connectionIssue}: ${this.txError}`,
-            tone: Tone.Bad,
+            message: this.S().silentCaptureHint,
+            tone: Tone.Warn,
+            icon: $rawfile('ic_volume_off.svg'),
           });
         }
 
@@ -1339,8 +1831,26 @@ struct Index {
 
         HbCard() {
           Column({ space: Gap.sm }) {
-            if (this.hosts.length === 0) {
-              // 与 Flutter 一致：14x14 的转圈图标 + 8px 间距 + 文案。
+            if (this.discoveryError) {
+              // 发现失败：原因 + 行内重试（与 Flutter 的 discoveryUnavailable 行）。
+              Row({ space: Gap.sm }) {
+                Text(this.S().discoveryUnavailable)
+                  .fontSize(TextSize.bodySmall)
+                  .fontColor(Colors.bad)
+                  .layoutWeight(1);
+                Text(this.S().discoveryRetry)
+                  .fontSize(14)
+                  .fontColor(Colors.foreground)
+                  .onClick(() => {
+                    if (!this.txRunning) {
+                      this.startDiscovery();
+                    }
+                  });
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center);
+            } else if (this.hosts.length === 0) {
+              // 搜索中 + 空结果提示，两行（与 Flutter 同）。
               Row({ space: Gap.sm }) {
                 LoadingProgress()
                   .width(14)
@@ -1352,6 +1862,10 @@ struct Index {
                   .layoutWeight(1);
               }
               .width('100%');
+              Text(this.S().discoveryEmpty)
+                .fontSize(TextSize.bodySmall)
+                .fontColor(Colors.foregroundSubtlest)
+                .width('100%');
             }
             ForEach(
               this.hosts,
@@ -1374,13 +1888,19 @@ struct Index {
                   .height(14);
                   Column({ space: 2 }) {
                     Text(host.name)
-                      .fontSize(TextSize.bodyMedium)
-                      .fontColor(host.stale ? Colors.foregroundSubtle : Colors.foreground);
-                    Text(host.stale
-                      ? `${host.address} · ${this.S().deviceMaybeOffline}`
-                      : host.address)
-                      .fontSize(TextSize.bodySmall)
+                      // 字号与 Flutter 的 _HostTile 同源：13 / 11。
+                      .fontSize(TextSize.bodyMedium - 1)
+                      .fontColor(this.txRunning || host.stale
+                        ? Colors.foregroundSubtlest : Colors.foreground);
+                    Text(host.address)
+                      .fontSize(TextSize.labelSmall - 1)
                       .fontColor(Colors.foregroundSubtlest);
+                    // 离线提示独立成行（Flutter 是地址行下面第三行，不是并一行）。
+                    if (host.stale) {
+                      Text(this.S().deviceMaybeOffline)
+                        .fontSize(TextSize.labelSmall - 1)
+                        .fontColor(Colors.foregroundSubtlest);
+                    }
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start);
@@ -1388,7 +1908,8 @@ struct Index {
                 .width('100%')
                 .padding({ left: Dimens.sm, right: Dimens.sm, top: 6, bottom: 6 })
                 .backgroundColor(
-                  this.selectedAddress === host.address ? Colors.accent : Color.Transparent,
+                  // 选中底色与 Flutter 同源：灰 selected，不是 accent 浅蓝。
+                  this.selectedAddress === host.address ? Colors.selected : Color.Transparent,
                 )
                 .borderRadius(Dimens.radiusMd)
                 .onClick(() => {
@@ -1423,8 +1944,8 @@ struct Index {
                 .width(14)
                 .height(14);
                 Text(this.S().hostManual)
-                  .fontSize(TextSize.bodyMedium)
-                  .fontColor(Colors.foreground);
+                  .fontSize(TextSize.bodyMedium - 1)
+                  .fontColor(this.txRunning ? Colors.foregroundSubtlest : Colors.foreground);
               }
               .onClick(() => {
                 if (this.txRunning) {
@@ -1492,7 +2013,8 @@ struct Index {
                   .fontSize(TextSize.labelSmall)
                   .fontColor(Colors.foregroundSubtlest);
                 Row() {
-                  this.LevelBarView(this.txRunning ? this.txMeter.current : 0, this.txMeter.colour);
+                  this.LevelBarView(this.txRunning ? this.txMeter.current : 0,
+                    this.txMeter.colour, this.txMeter.peakMark);
                 }
                 .width('100%')
                 .padding({ top: 6 });
@@ -1547,9 +2069,12 @@ struct Index {
               controlWidth: SettingsSpec.controlWidthWide,
               isFirst: true,
             }) {
-              HbSegmented({
+              // 与 Flutter 同控件类型：下拉框（不是分段）——设置页的选项
+              // 控件两端必须同形，否则「语言」一行一眼就能看出是两个产品。
+              HbSelect({
                 options: [LocaleStore.label(AppLocale.Zh), LocaleStore.label(AppLocale.En)],
                 selected: this.locale === AppLocale.Zh ? 0 : 1,
+                panelWidth: SettingsSpec.controlWidthWide,
                 onSelect: (index: number) => {
                   this.setLocale(index === 0 ? AppLocale.Zh : AppLocale.En);
                 },
@@ -1561,7 +2086,7 @@ struct Index {
               description: this.S().themeDesc,
               controlWidth: SettingsSpec.controlWidthWide,
             }) {
-              HbSegmented({
+              HbSelect({
                 options: [
                   this.S().themeSystem,
                   this.S().themeLight,
@@ -1572,6 +2097,7 @@ struct Index {
                   : themeMode() === AppThemeMode.Light
                     ? 1
                     : 2,
+                panelWidth: SettingsSpec.controlWidthWide,
                 onSelect: (index: number) => {
                   const next = index === 0
                     ? AppThemeMode.System
@@ -1614,22 +2140,24 @@ struct Index {
               description: this.S().autoStartHint,
               controlWidth: SettingsSpec.controlWidthWide,
             }) {
-              // 尚未实现：与 Flutter 一致显示为禁用开关。
-              Toggle({ type: ToggleType.Switch, isOn: false })
-                .enabled(false);
+              // 尚未实现：与 Flutter 一致显示为禁用开关（令牌几何的 HbSwitch）。
+              HbSwitch({ isOn: false, isEnabled: false });
             }
           }
           .width('100%');
         }
 
+        // 两行居中（与 Flutter 的设置页底部一致）。
         Text(this.S().autoSaveHint)
           .fontSize(TextSize.labelSmall)
           .fontColor(Colors.foregroundSubtlest)
-          .width('100%');
+          .width('100%')
+          .textAlign(TextAlign.Center);
         Text(this.S().versionFooter)
           .fontSize(TextSize.labelSmall)
           .fontColor(Colors.foregroundSubtlest)
-          .width('100%');
+          .width('100%')
+          .textAlign(TextAlign.Center);
       }
       .width('100%')
       .padding(Dimens.lg)

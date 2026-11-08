@@ -4,25 +4,29 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/generated/tokens.g.dart';
 import '../theme/palette.dart';
 
 /// 电平条：输入 dBFS，内部 20fps（50ms）平滑趋近目标——攻击快、释放慢，
 /// 带峰值保持；收敛后停表，目标变化（didUpdateWidget）再恢复，静止不空转。
 ///
-/// 视觉：4–6px 细轨 + radius 2；填充绿→黄→红（ZCode 语义色），无发光。
+/// 视觉：细轨（令牌 meter.height）+ radius 2；填充绿→黄→红（ZCode 语义色），
+/// 无发光。高度默认读令牌（此前硬编码 6，令牌是 8，鸿蒙端一直按令牌取 8）。
 class LevelBar extends StatefulWidget {
   const LevelBar({
     super.key,
     required this.dbfs,
     this.minDb = -60,
     this.maxDb = 0,
-    this.height = 6,
+    this.height,
   });
 
   final double dbfs;
   final double minDb;
   final double maxDb;
-  final double height;
+
+  /// null = 用令牌 meter.height。
+  final double? height;
 
   @override
   State<LevelBar> createState() => LevelBarState();
@@ -115,7 +119,7 @@ class LevelBarState extends State<LevelBar> {
   Widget build(BuildContext context) {
     final c = context.palette;
     return SizedBox(
-      height: widget.height,
+      height: widget.height ?? TokMeter.height,
       width: double.infinity,
       child: CustomPaint(
         painter: _MeterPainter(
