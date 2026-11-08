@@ -21,6 +21,14 @@ use hb_core::types::SourceId;
 /// MTU; 2 KiB leaves headroom and still never fragments.
 const DATAGRAM_CAP: usize = 2048;
 
+/// Receiver SO_RCVBUF target. The 64 KiB default holds ~270ms of one stream
+/// but overflows under the compound burst: 8 sources × a preempted playback
+/// thread (the same failure class that forced RING_PKTS 256→512, where the
+/// app-level ring dropped 19.5%). 512 KiB ≈ 340ms of the full 12 Mbps load;
+/// best-effort — the OS may clamp it, the actual value is exposed via
+/// [`AudioSocket::recv_buffer`].
+const RECV_BUF_TARGET: usize = 512 * 1024;
+
 /// Shared allow list of `stream_id`s that may reach the engine. The host
 /// updates it from control-plane events (`SourceJoined` / `SourceExpired`…).
 ///
@@ -81,6 +89,8 @@ pub struct AudioSocket {
     sock: UdpSocket,
     stop: AtomicBool,
     dropped: AtomicU64,
+    /// SO_RCVBUF as the OS actually granted it (may differ from the target).
+    recv_buf: usize,
 }
 
 impl AudioSocket {
@@ -93,11 +103,22 @@ impl AudioSocket {
     pub fn bind_addr<A: ToSocketAddrs>(addr: A) -> io::Result<Self> {
         let sock = UdpSocket::bind(addr)?;
         sock.set_read_timeout(Some(Duration::from_millis(100)))?;
+        #[cfg(windows)]
+        disable_udp_conn_reset(&sock);
+        let recv_buf = tune_recv_buffer(&sock);
         Ok(Self {
             sock,
             stop: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
+            recv_buf,
         })
+    }
+
+    /// SO_RCVBUF the OS granted at bind time (diagnostics: a value far below
+    /// the target means the host clamped it — app-level bursts then rely on
+    /// the engine ring alone).
+    pub fn recv_buffer(&self) -> usize {
+        self.recv_buf
     }
 
     /// Local bound address (resolves the ephemeral port chosen by `:0`).
@@ -186,6 +207,41 @@ impl AudioSocket {
     }
 }
 
+/// Best-effort SO_RCVBUF bump; returns what the OS granted (0 = query failed).
+fn tune_recv_buffer(sock: &UdpSocket) -> usize {
+    let s2: socket2::SockRef = sock.into();
+    let _ = s2.set_recv_buffer_size(RECV_BUF_TARGET);
+    s2.recv_buffer_size().unwrap_or(0)
+}
+
+/// Windows: turn off the per-socket `WSAECONNRESET` behavior. An ICMP
+/// port-unreachable from an earlier `send_to` otherwise (a) makes every
+/// subsequent `recv_from` fail until the error is consumed and (b) keeps the
+/// bound port reserved after stop+drop, breaking the immediate rebind the UI
+/// depends on. The recv loop still tolerates ConnectionReset as belt-and-
+/// braces for platforms/settings where the ioctl is unavailable.
+#[cfg(windows)]
+fn disable_udp_conn_reset(sock: &UdpSocket) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{SIO_UDP_CONNRESET, WSAIoctl};
+
+    const FALSE: u32 = 0;
+    let mut returned: u32 = 0;
+    let _ = unsafe {
+        WSAIoctl(
+            sock.as_raw_socket() as usize,
+            SIO_UDP_CONNRESET,
+            &FALSE as *const u32 as *const core::ffi::c_void,
+            core::mem::size_of::<u32>() as u32,
+            core::ptr::null_mut(),
+            0,
+            &mut returned,
+            core::ptr::null_mut(),
+            None,
+        )
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +307,18 @@ mod tests {
             assert_eq!(got.packet_bytes, buf.len());
         }
         assert_eq!(srv.dropped_packets(), 0);
+    }
+
+    #[test]
+    fn bind_reports_a_granted_recv_buffer() {
+        let srv = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        // Best-effort: the OS may clamp, but must grant something usable and
+        // at least the historical default.
+        assert!(
+            srv.recv_buffer() >= 64 * 1024,
+            "rcvbuf={}",
+            srv.recv_buffer()
+        );
     }
 
     #[test]

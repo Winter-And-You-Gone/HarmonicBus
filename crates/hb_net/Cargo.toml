@@ -15,3 +15,14 @@ serde_json = { workspace = true }
 sha2 = "0.10"
 hmac = "0.12"
 getrandom = "0.4"
+# UDP audio socket kernel tuning: SO_RCVBUF on the receiver (default 64 KiB
+# can overflow under 8-source bursts + thread preemption, same failure class
+# as the RING_PKTS incident). socket2 = zero-dep, portable.
+socket2 = { version = "0.6", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# SIO_UDP_CONNRESET off: an ICMP port-unreachable from an earlier send turns
+# every later recv into WSAECONNRESET and keeps the bound port reserved
+# (see the rebind test below). Only the WinSock ioctl, nothing else;
+# Win32_System_IO is pulled in only because WSAIoctl's signature names OVERLAPPED.
+windows-sys = { version = "0.59", features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
