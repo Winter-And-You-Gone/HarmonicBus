@@ -36,6 +36,7 @@ char *hb_receiver_source_hosts(char *handle);
 char *hb_sender_start(const char *peer, const char *name, const char *group, const char *password);
 void hb_presence_start(const char *name, const char *group);
 void hb_presence_stop();
+char *hb_presence_wanted();
 void hb_sender_stop(char *handle);
 char *hb_sender_snapshot(char *handle);
 
@@ -45,6 +46,7 @@ char *hb_discovery_snapshot(void *session);
 
 char *hb_diagnostics();
 char *hb_last_error();
+int32_t hb_link_score(float rtt_ms, float jitter_ms, float loss_pct);
 void hb_free_string(char *s);
 
 void *hb_ohos_attach_feed();
@@ -120,7 +122,10 @@ napi_value ReceiverStart(napi_env env, napi_callback_info info) {
     napi_throw_type_error(env, nullptr, "hbReceiverStart(name, jitterMs, group, password)");
     return nullptr;
   }
-  napi_get_value_double(env, argv[1], &jitter);
+  if (napi_get_value_double(env, argv[1], &jitter) != napi_ok) {
+    napi_throw_type_error(env, nullptr, "hbReceiverStart(name, jitterMs, group, password)");
+    return nullptr;
+  }
   char *handle = hb_receiver_start(name.c_str(), static_cast<float>(jitter), group.c_str(), password.c_str());
   return MakeBigInt(env, handle);
 }
@@ -247,6 +252,11 @@ napi_value PresenceStop(napi_env env, napi_callback_info info) {
   return nullptr;
 }
 
+napi_value PresenceWanted(napi_env env, napi_callback_info info) {
+  (void)info;
+  return TakeString(env, hb_presence_wanted());
+}
+
 napi_value SenderSnapshot(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1] = {nullptr};
@@ -334,8 +344,13 @@ napi_value PushPcm(napi_env env, napi_callback_info info) {
   int64_t ts_ns = 0;
   napi_get_value_uint32(env, argv[2], &frames);
   napi_get_value_int64(env, argv[3], &ts_ns);
-  // Rust validates `frames * 2 <= element_count` implicitly via the ring
-  // contract; a mismatched pair would just be dropped as a malformed chunk.
+  // Bounds are enforced here, not in Rust: hb_ohos_push_pcm trusts its C
+  // caller (the native capture host), so a mismatched frames/buffer pair must
+  // be rejected before it becomes an out-of-bounds read.
+  if (static_cast<size_t>(frames) * 2 > element_count) {
+    napi_throw_type_error(env, nullptr, "hbPushPcm: frames*2 exceeds the sample buffer");
+    return nullptr;
+  }
   int32_t ok = hb_ohos_push_pcm(handle, reinterpret_cast<const float *>(data), frames, ts_ns);
   napi_value result;
   napi_get_boolean(env, ok != 0, &result);
@@ -365,6 +380,25 @@ napi_value RequestStopSession(napi_env env, napi_callback_info info) {
   return nullptr;
 }
 
+/// `hbLinkScore(rttMs, jitterMs, lossPct)` → 0–100。纯函数，与 Flutter FFI
+/// 共用同一份 Rust 实现，禁止在 ArkTS 里复写公式。
+napi_value LinkScore(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3] = {nullptr};
+  napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+  double rtt = 0.0;
+  double jitter = 0.0;
+  double loss = 0.0;
+  if (argc >= 1) napi_get_value_double(env, argv[0], &rtt);
+  if (argc >= 2) napi_get_value_double(env, argv[1], &jitter);
+  if (argc >= 3) napi_get_value_double(env, argv[2], &loss);
+  int32_t score = hb_link_score(static_cast<float>(rtt), static_cast<float>(jitter),
+                                static_cast<float>(loss));
+  napi_value result;
+  napi_create_int32(env, score, &result);
+  return result;
+}
+
 /// Module registration. `napi_module_register` is called by the loader with
 /// this descriptor; the module name matches `library` in module.json5/CMake.
 napi_value Init(napi_env env, napi_value exports) {
@@ -382,11 +416,13 @@ napi_value Init(napi_env env, napi_value exports) {
       {"hbSenderSnapshot", nullptr, SenderSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbPresenceStart", nullptr, PresenceStart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbPresenceStop", nullptr, PresenceStop, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbPresenceWanted", nullptr, PresenceWanted, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiscoveryStart", nullptr, DiscoveryStart, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiscoveryStop", nullptr, DiscoveryStop, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiscoverySnapshot", nullptr, DiscoverySnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDiagnostics", nullptr, Diagnostics, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbLastError", nullptr, LastError, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"hbLinkScore", nullptr, LinkScore, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbAttachFeed", nullptr, AttachFeed, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbPushPcm", nullptr, PushPcm, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"hbDetachFeed", nullptr, DetachFeed, nullptr, nullptr, nullptr, napi_default, nullptr},

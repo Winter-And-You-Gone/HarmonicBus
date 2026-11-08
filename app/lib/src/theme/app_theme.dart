@@ -68,7 +68,7 @@ class AppTheme {
   static const monoTextStyle = TextStyle(fontFamily: 'monospace');
 
   /// 组件主题里的独立 [TextStyle] **不会**继承 ThemeData 级的 fontFamilyFallback。
-  /// 直接写 ontFamily: fontFamily 的样式在中文环境下会退回 tofu（方块）——
+  /// 直接写 fontFamily: fontFamily 的样式在中文环境下会退回 tofu（方块）——
   /// 日志目录按钮的「打开日志目录」就曾整串显示成方框。凡是自建 TextStyle，
   /// 一律从这里起手。
   static const TextStyle baseTextStyle = TextStyle(
@@ -639,7 +639,8 @@ class AppColor {
   static const card = TokColor.card;
   static const input = TokColor.input;
 
-  /// 聚焦/展开态底色（ZCode `--color-input-focused` = neutral-50 #fafafa）。
+  /// 聚焦/展开态底色。v1.5.4 再裁定为**纯白**（不再是 neutral-50 #fafafa），
+  /// 聚焦态的层次改由描边加深表达。
   static const inputFocused = TokColor.inputFocused;
 
   /// 下拉项悬停底色（ZCode `--color-menu-hover` = neutral-100）。

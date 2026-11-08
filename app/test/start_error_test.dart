@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/util/start_error.dart';
@@ -137,5 +138,67 @@ void main() {
     );
     expect(message, contains('first line'));
     expect(message, isNot(contains('second line')));
+  });
+
+  test('not-selected 必带第二行操作提示（zh/en，其余映射不带）', () {
+    for (final s in [Strings.zh, Strings.en]) {
+      expect(
+        bridgeErrorHint(s, Exception('Busy: not-selected'), receiver: false),
+        s.receiverNotSelectedHint,
+      );
+      // 其余错误（含 stopping / receiver 方向）没有第二行提示。
+      expect(bridgeErrorHint(s, Exception('boom'), receiver: false), isNull);
+      expect(
+        bridgeErrorHint(
+          s,
+          Exception('Busy: not-selected'),
+          receiver: false,
+          stopping: true,
+        ),
+        isNull,
+      );
+      expect(
+        bridgeErrorHint(s, Exception('Busy: not-selected'), receiver: true),
+        isNull,
+      );
+    }
+  });
+
+  testWidgets('展示层拼接：receiverNotSelected 的 SnackBar 文案带 hint 第二行', (
+    tester,
+  ) async {
+    // showBridgeError 需要 Messenger；用 widget 测试装载一个 Scaffold。
+    final s = Strings.zh;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              return TextButton(
+                onPressed: () => showBridgeError(
+                  context,
+                  s,
+                  Exception('Busy: not-selected'),
+                  receiver: false,
+                ),
+                child: const Text('go'),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go'));
+    await tester.pump(); // SnackBar 浮现动画开始
+    final snackBarText = tester.widget<Text>(
+      find
+          .descendant(of: find.byType(SnackBar), matching: find.byType(Text))
+          .first,
+    );
+    final captured = snackBarText.data;
+    expect(captured, isNotNull);
+    expect(captured, contains(s.receiverNotSelected));
+    expect(captured, contains(s.receiverNotSelectedHint));
+    expect(captured, contains('\n'));
   });
 }

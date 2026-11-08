@@ -1,9 +1,16 @@
 {
   "string": [
-    { "name": "module_desc", "value": "HarmonicBus LAN audio aggregation" },
-    { "name": "EntryAbility_desc", "value": "HarmonicBus" },
-    { "name": "EntryAbility_label", "value": "HarmonicBus" },
-    { "name": "perm_mic_reason", "value": "Capture system playback audio to stream to the receiver" },
-    { "name": "perm_bg_reason", "value": "Keep audio streaming while the app is in the background" }
+    {
+      "name": "module_desc",
+      "value": "HarmonicBus LAN audio aggregation"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "HarmonicBus"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "HarmonicBus"
+    }
   ]
 }

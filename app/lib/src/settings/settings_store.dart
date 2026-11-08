@@ -153,6 +153,7 @@ class SettingsStore {
   }
 
   static JitterTier? _parseJitterTier(String? raw) => switch (raw) {
+    'auto' => JitterTier.auto,
     'wired' => JitterTier.wired,
     'wifi' => JitterTier.wifi,
     'stable' => JitterTier.stable,

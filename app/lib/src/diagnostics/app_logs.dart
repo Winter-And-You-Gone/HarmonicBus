@@ -25,6 +25,17 @@ class AppLogs {
   static const String _prefix = 'app-';
   static const String _suffix = '.log';
 
+  /// 会写进日志目录的文件名前缀。除了本类的按天日志（`app-`），还有
+  /// MetricsRecorder 落在同目录的每会话 CSV（`receiver-*.csv`，见
+  /// bridge/metrics_log.dart）与可写性探针（`write-probe`，崩溃时可能残留）。
+  /// 新增往这个目录写文件的代码必须把前缀加进来，否则 24h 清理兜不住，
+  /// 磁盘占用会无界增长（2026-11-08 现场：CSV 永不清理）。
+  static const List<String> _prunePrefixes = <String>[
+    'app-',
+    'receiver-',
+    'write-probe',
+  ];
+
   /// 保留窗口：只留最近一天。
   static const Duration retention = Duration(hours: 24);
 
@@ -165,7 +176,7 @@ class AppLogs {
       for (final entity in dir.listSync()) {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.last;
-        if (!name.startsWith(_prefix)) continue;
+        if (!_prunePrefixes.any(name.startsWith)) continue;
         try {
           final age = now.difference(entity.statSync().modified);
           if (age > retention) entity.deleteSync();

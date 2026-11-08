@@ -17,6 +17,7 @@ export const hbReceiverSourceHosts: (handle: bigint) => string;
 export const hbSenderStart: (peer: string, name: string, group: string, password: string) => bigint;
 export const hbPresenceStart: (name: string, group: string) => void;
 export const hbPresenceStop: () => void;
+export const hbPresenceWanted: () => string;
 export const hbSenderStop: (handle: bigint) => void;
 export const hbSenderSnapshot: (handle: bigint) => string;
 
@@ -26,11 +27,12 @@ export const hbDiscoverySnapshot: (handle: bigint) => string;
 
 export const hbDiagnostics: () => string;
 export const hbLastError: () => string;
+export const hbLinkScore: (rttMs: number, jitterMs: number, lossPct: number) => number;
 
 // PCM seam: the ArkTS capture host attaches the ring, pushes interleaved
 // stereo f32 at 48 kHz with a monotonic timestamp (ns), then detaches.
 export const hbAttachFeed: () => bigint;
-export const hbPushPcm: (handle: bigint, samples: ArrayBuffer, frames: number, tsNs: number) => boolean;
+export const hbPushPcm: (handle: bigint, samples: Float32Array, frames: number, tsNs: number) => boolean;
 export const hbDetachFeed: (handle: bigint) => void;
 export const hbSenderActive: () => boolean;
 export const hbRequestStopSession: () => void;

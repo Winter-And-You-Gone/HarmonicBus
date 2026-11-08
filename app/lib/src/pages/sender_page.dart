@@ -221,6 +221,9 @@ class _SenderPageState extends State<SenderPage> {
     if (group == _browsedGroup) return;
     _browsedGroup = group;
     unawaited(_restartDiscovery());
+    // 存在播报（kind=4）编码的是 startPresence 时刻的 gid：不重启的话新群组
+    // 的接收端看不到本机（鸿蒙端 onText 同步重启 presence）。
+    unawaited(_startPresence());
   }
 
   /// 枚举可选音频设备；失败降级为「只有默认设备」，不影响采集。
@@ -323,13 +326,15 @@ class _SenderPageState extends State<SenderPage> {
   /// 用邀请给的地址直接开始发送（不经过选设备）。
   Future<void> _startSendingTo(String address) async {
     final s = _settings.strings;
-    if (await _loopbackBlocked(address)) {
-      _autoConnectedTo = address;
-      _showLoopbackBlocked(address);
-      return;
-    }
+    // _busy 先置位再 await：回环拦截也是一次异步往返，期间按钮必须保持
+    // 禁用（与 _toggle 的忙态模式一致），finally 保证任何分支都复位。
     setState(() => _busy = true);
     try {
+      if (await _loopbackBlocked(address)) {
+        _autoConnectedTo = address;
+        _showLoopbackBlocked(address);
+        return;
+      }
       await _bridge.startSender(
         host: address,
         deviceName: _settings.effectiveDeviceName,
@@ -396,13 +401,12 @@ class _SenderPageState extends State<SenderPage> {
     // 不额外开定时器）。
     unawaited(_pollWanted());
     // 只在"空↔非空"翻转时记一行：这正是"设备列表闪烁"的现场证据，
-    // 平时不刷屏（日志只保留一天）。instance 前缀区分通道来源：
-    // `bcast-<ip>` = UDP 广播/单播发现，其它 = mDNS。
+    // 平时不刷屏（日志只保留一天）。发现通道只剩 UDP 广播/单播一种
+    // （mDNS 已于 2026-11-01 移除），无需再按 instance 前缀区分来源。
     if (hosts.isEmpty != _hosts.isEmpty) {
       AppLogs.add(
         'discovery ${hosts.isEmpty ? 'LIST EMPTY' : 'LIST OK'} '
-        'count=${hosts.length} group=${_settings.effectiveGroupName.isEmpty ? '<default>' : _settings.effectiveGroupName} '
-        'sources=${hosts.map((h) => h.instance.startsWith('bcast-') ? 'bcast' : 'mdns').toSet().join(',')}',
+        'count=${hosts.length} group=${_settings.effectiveGroupName.isEmpty ? '<default>' : _settings.effectiveGroupName}',
       );
     }
     setState(() {
@@ -473,20 +477,19 @@ class _SenderPageState extends State<SenderPage> {
     final s = settings.strings;
     final host = _chosenHost;
     if (!running && host == null) return;
-    // 回环强制拦截：本机正在收这个 IP 的音频时，不允许向它推流（会啸叫）。
-    // 手动选择同样拦截——这是安全约束，不是可选项。
-    if (!running && await _loopbackBlocked(host!)) {
-      _showLoopbackBlocked(host);
-      return;
-    }
+    // _busy 先置位再 await（对齐 receiver_page 的模式）：回环拦截是一次
+    // 异步往返，期间不置忙态的话按钮可被连点，两个 start 会交错进行。
     setState(() => _busy = true);
     try {
-      if (running) {
-        await _bridge.stopSender();
-        _sending = false;
-      } else {
+      if (!running) {
+        // 回环强制拦截：本机正在收这个 IP 的音频时，不允许向它推流（会啸叫）。
+        // 手动选择同样拦截——这是安全约束，不是可选项。
+        if (await _loopbackBlocked(host!)) {
+          _showLoopbackBlocked(host);
+          return;
+        }
         await _bridge.startSender(
-          host: host!,
+          host: host,
           deviceName: settings.effectiveDeviceName,
           group: settings.effectiveGroupName,
           password: _passwordCtrl.text,
@@ -495,6 +498,9 @@ class _SenderPageState extends State<SenderPage> {
         _sending = true;
         // 手动选了目标：清掉"因邀请自动连"的记忆，换目标时才允许再自动连。
         _autoConnectedTo = null;
+      } else {
+        await _bridge.stopSender();
+        _sending = false;
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -920,7 +926,7 @@ class _HostTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontSize: 13,
+                      fontSize: TokText.labelMedium,
                       color: !enabled
                           ? c.disabledText
                           : (stale ? c.textTertiary : c.foreground),
@@ -939,7 +945,7 @@ class _HostTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
-                                fontSize: 13,
+                                fontSize: TokText.labelMedium,
                                 color: !enabled
                                     ? c.disabledText
                                     : (stale ? c.textTertiary : c.foreground),
@@ -951,7 +957,10 @@ class _HostTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(fontSize: 11, color: c.textTertiary),
+                                ?.copyWith(
+                                  fontSize: TokText.labelSmall,
+                                  color: c.textTertiary,
+                                ),
                           ),
                         if (stale)
                           Text(
@@ -959,7 +968,10 @@ class _HostTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(fontSize: 11, color: c.textTertiary),
+                                ?.copyWith(
+                                  fontSize: TokText.labelSmall,
+                                  color: c.textTertiary,
+                                ),
                           ),
                       ],
                     ),
@@ -995,7 +1007,7 @@ class _StatTile extends StatelessWidget {
           Text(
             value,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontSize: 18,
+              fontSize: TokText.headlineLarge,
               fontWeight: FontWeight.w700,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),

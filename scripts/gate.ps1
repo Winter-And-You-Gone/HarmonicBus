@@ -34,7 +34,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipRust,
-    [switch]$SkipFlutter
+    [switch]$SkipFlutter,
+    [switch]$SkipArkTS
 )
 
 $ErrorActionPreference = 'Stop'
@@ -108,8 +109,31 @@ try {
 
     Write-Step 'Contract: strings.dart -> ui-contract -> ArkTS/Dart tokens'
     $python = Resolve-Tool 'python' @('C:\Python312\python.exe')
+    # 导出是"自愈式"重写：只看退出码的话，生成物过期时门禁照样 PASS、只留下
+    # 脏工作区。对比**导出前后**的文件哈希（不能比 git status——工作区本来
+    # 就可能有未提交改动）：有变化 = 生成物与 strings.dart 不同步，挡下来。
+    $ContractPaths = @(
+        'ui-contract\strings.zh.json',
+        'ui-contract\strings.en.json',
+        'harmonyos\entry\src\main\ets\common\generated\Strings.ets',
+        'harmonyos\entry\src\main\ets\common\generated\Theme.ets'
+    )
+    $before = @{}
+    foreach ($p in $ContractPaths) {
+        if (Test-Path -LiteralPath $p) {
+            $before[$p] = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+        }
+    }
     Invoke-Step 'export-ui-contract.py' { & $python scripts\export-ui-contract.py }
     Invoke-Step 'gen-ui-tokens.py --check' { & $python scripts\gen-ui-tokens.py --check }
+    foreach ($p in $ContractPaths) {
+        if ((Test-Path -LiteralPath $p) -and $before.ContainsKey($p)) {
+            $after = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+            if ($after -ne $before[$p]) {
+                throw "GATE FAILED: $p 与 strings.dart 不同步（export 改写了它）。运行 scripts/export-ui-contract.py 并把生成物一并提交。"
+            }
+        }
+    }
 
     # JNI 符号与 Kotlin 包名是**运行时**才解析的：不一致时 loadLibrary 照样成功，
     # 首次调用才抛 UnsatisfiedLinkError。2026-11-07 就因包名改名而漏改符号，
@@ -148,9 +172,16 @@ try {
     # 只有 **Error** 才阻塞门禁：默认规则集里的 performance 建议（例如
     # 「优先用 @Builder 而不是自定义组件」）属于重构方向而非错误，
     # 它们会一直在那里，拿来当门禁条件只会逼着人把门禁关掉。
+    #
+    # 工具缺失不再静默放行：要么装 devecocli，要么显式传 -SkipArkTS 承担
+    # "本轮 ArkTS 无人看" 的责任——软门禁静默跳过等于没有门禁。
     $DevecoCli = Get-Command devecocli -ErrorAction SilentlyContinue
     if ($null -eq $DevecoCli) {
-        Write-Host '  (skipped: devecocli not installed — npm i -g @deveco/deveco-cli)' -ForegroundColor Yellow
+        if ($SkipArkTS) {
+            Write-Host '  (skipped: -SkipArkTS)' -ForegroundColor Yellow
+        } else {
+            throw "GATE FAILED: devecocli not installed — npm i -g @deveco/deveco-cli，或显式传 -SkipArkTS 跳过 ArkTS 门禁"
+        }
     } else {
         $lintOut = & $DevecoCli.Source check lint harmonyos 2>&1 | Out-String
         $lintOut -split "`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 30 | ForEach-Object {

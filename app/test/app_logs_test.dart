@@ -80,5 +80,24 @@ void main() {
       AppLogs.prune(tmp, DateTime.now());
       expect(other.existsSync(), isTrue);
     });
+
+    test('超 24 小时的指标 CSV（receiver-*.csv）一并清理', () {
+      final tmp = Directory.systemTemp.createTempSync('hb-logs-test3');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final staleCsv = File(
+        '${tmp.path}${Platform.pathSeparator}receiver-20260101-000000.csv',
+      )..writeAsStringSync('timestamp,elapsed_s\n');
+      final freshCsv = File(
+        '${tmp.path}${Platform.pathSeparator}receiver-20260102-000000.csv',
+      )..writeAsStringSync('timestamp,elapsed_s\n');
+      staleCsv.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(hours: 25)),
+      );
+
+      AppLogs.prune(tmp, DateTime.now());
+
+      expect(staleCsv.existsSync(), isFalse, reason: '旧 CSV 必须被清理');
+      expect(freshCsv.existsSync(), isTrue, reason: '一天内的 CSV 必须保留');
+    });
   });
 }

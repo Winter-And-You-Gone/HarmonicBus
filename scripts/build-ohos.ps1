@@ -102,6 +102,33 @@ New-Item -ItemType Directory -Force -Path $LibDir | Out-Null
 Copy-Item $built (Join-Path $LibDir 'libhb_bridge.so') -Force
 Write-Host "staged $(Join-Path $LibDir 'libhb_bridge.so')"
 
+# x86_64（模拟器 ABI）必须与 arm64 同源构建：napi_init.cpp 引用的导出
+# （如 hb_link_score）只要 arm64 有、x86_64 库是旧拷贝，模拟器 ABI 链接就
+# 直接 undefined symbol（2026-11-09 实测）。-ArmOnly 时 x86_64 目录整体被
+# park，无需构建。
+if (-not $ArmOnly) {
+    if (-not $SkipRust) {
+        Write-Step 'Cross-compiling Rust core (x86_64-unknown-linux-ohos)'
+        Push-Location $RepoRoot
+        try {
+            $x86Args = @('build', '-p', 'hb_bridge', '--target', 'x86_64-unknown-linux-ohos')
+            if ($Release) { $x86Args += '--release' }
+            & cargo @x86Args
+            if ($LASTEXITCODE -ne 0) { throw "cargo build failed (x86_64, $LASTEXITCODE)" }
+        } finally {
+            Pop-Location
+        }
+    }
+    $builtX86 = Join-Path $RepoRoot "target\x86_64-unknown-linux-ohos\$profile\libhb_bridge.so"
+    if (-not (Test-Path $builtX86)) {
+        throw "missing $builtX86 — run without -SkipRust"
+    }
+    $LibDirX86 = Join-Path $HarmonyDir 'entry\libs\x86_64'
+    New-Item -ItemType Directory -Force -Path $LibDirX86 | Out-Null
+    Copy-Item $builtX86 (Join-Path $LibDirX86 'libhb_bridge.so') -Force
+    Write-Host "staged $(Join-Path $LibDirX86 'libhb_bridge.so')"
+}
+
 # 关键：清掉 CMake 增量产物。
 #
 # `libhb.so` 是 CMake 把 NAPI 隔模与预置的 `libhb_bridge.so` 链接而成的。

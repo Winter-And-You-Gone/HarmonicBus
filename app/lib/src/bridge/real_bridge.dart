@@ -28,8 +28,8 @@ const int _ctrlPort = 46000;
 ///
 /// 铁律（docs/architecture.md）：音频数据不过桥——这里只搬运控制命令与
 /// 1 Hz 统计快照，并把 gen 类型薄映射为 api.dart 的 UI 类型。
-/// gen 快照没有抖动目标水位字段：接收端水位由 startReceiver 的档位决定，
-/// 本类自行保存并在快照映射时回填。
+/// gen 的会话级快照仍没有抖动目标水位字段（逐源 targetMs 已有），
+/// 会话级目标由 startReceiver 的档位决定，本类自行保存并在快照映射时回填。
 class RealBridge implements HarmonicBusBridge {
   RealBridge();
 
@@ -97,10 +97,11 @@ class RealBridge implements HarmonicBusBridge {
   /// 1 Hz 指标 CSV（Windows；失败时 no-op）。随接收会话启停。
   MetricsRecorder? _metrics;
 
-  /// 发现/接收会话的代际号：stop/dispose 递增，使仍在 await 中的 start
+  /// 发现/接收/发送会话的代际号：stop/dispose 递增，使仍在 await 中的 start
   /// 放弃后续副作用（避免页面快速离开再进入时，旧 start 覆盖新会话）。
   int _discoveryGeneration = 0;
   int _receiverGeneration = 0;
+  int _senderGeneration = 0;
 
   /// 多播锁的“代际所有者”：只有当前所有者能释放，避免旧 start 的清理
   /// 抢在新 start 持锁后释放。0 = 未持有。
@@ -220,13 +221,18 @@ class RealBridge implements HarmonicBusBridge {
     final generation = ++_receiverGeneration;
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
     // Rust 的覆盖优先于本次档位参数（ReceiverSession::start 内已如此），
-    // 本地先算出同一个值，供运行态快照回填。
-    final target = _pendingJitterTargetMs ?? jitterTier.targetMs;
+    // 本地先算出同一个值，供运行态快照回填。自适应档的档位参数是 -1 哨兵，
+    // 本地展示用起始提示值代替（-1 不进任何 UI 状态）。
+    final requested = jitterTier.targetMs;
+    final target =
+        _pendingJitterTargetMs ??
+        (requested < 0 ? autoJitterStartMs : requested);
     await _teardownReceiver();
     if (_disposed || generation != _receiverGeneration) return;
     _jitterTargetMs = target;
-    // Android 上接收端要收组播/广播包（mDNS 响应、UDP 音频），持锁期间
-    // 省电策略不会过滤；先于 mDNS 广播注册，避免首个查询收不到。
+    // Android 上接收端要收广播/组播地址的 UDP 包（发现应答与音频流），
+    // 持锁期间省电策略不会过滤这些地址；必须先于会话建立拿到锁，
+    // 否则首包（握手/音频）会被内核丢掉。
     await _acquireMulticast(discovery: false, generation: generation);
     if (_disposed || generation != _receiverGeneration) {
       await _releaseMulticast(discovery: false, onlyIfGeneration: generation);
@@ -379,8 +385,10 @@ class RealBridge implements HarmonicBusBridge {
   @override
   void setJitterTargetNow(double jitterMs) {
     if (_disposed) return;
+    // 原值透传给 Rust：负数是"开自适应"的哨兵，由引擎侧解释。
     gen.setJitterTargetNow(jitterMs: jitterMs);
-    final target = jitterMs.clamp(2.0, 250.0).toDouble();
+    // 本地状态只存展示值：哨兵/越界值不许进 UI（clamp 会把 -1 变成 2ms）。
+    final target = resolveJitterTargetMs(jitterMs);
     _pendingJitterTargetMs = target;
     // 运行中：hb_core 在会话构造期固定水位，保持当前会话的实际目标；
     // 新档位留给下一次 start（停止时由 _teardownReceiver 切到停止态快照）。
@@ -394,6 +402,12 @@ class RealBridge implements HarmonicBusBridge {
       ),
     );
   }
+
+  /// 跨 FFI 的抖动目标值 → 本地展示值。负数是自适应哨兵（见
+  /// [JitterTier.auto]），换成起始提示值；正数夹到 Rust 侧接受的范围内。
+  @visibleForTesting
+  static double resolveJitterTargetMs(double jitterMs) =>
+      jitterMs < 0 ? autoJitterStartMs : jitterMs.clamp(2.0, 250.0).toDouble();
 
   @override
   int linkScore({
@@ -443,15 +457,24 @@ class RealBridge implements HarmonicBusBridge {
 
   @override
   Future<void> setSourceGain(int streamId, double gainDb) async {
-    await _receiver?.setSourceGain(
-      streamId: streamId,
-      gainDb: gainDb.clamp(minGainDb, maxGainDb),
-    );
+    try {
+      await _receiver?.setSourceGain(
+        streamId: streamId,
+        gainDb: gainDb.clamp(minGainDb, maxGainDb),
+      );
+    } on Object catch (error) {
+      // 拖滑杆与停止会话竞争时会话可能恰好已销毁：记日志，不抛未处理异常。
+      debugPrint('RealBridge: setSourceGain failed: $error');
+    }
   }
 
   @override
   Future<void> setSourceMute(int streamId, bool muted) async {
-    await _receiver?.setSourceMute(streamId: streamId, muted: muted);
+    try {
+      await _receiver?.setSourceMute(streamId: streamId, muted: muted);
+    } on Object catch (error) {
+      debugPrint('RealBridge: setSourceMute failed: $error');
+    }
   }
 
   @override
@@ -463,7 +486,11 @@ class RealBridge implements HarmonicBusBridge {
     String? captureDevice,
   }) async {
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
+    // 代际守卫与 receiver/discovery 同款：stop/dispose 递增后，仍在 await
+    // 中的旧 start 不得覆盖新会话（快速离开再进入页面的竞态）。
+    final generation = ++_senderGeneration;
     await _teardownSender();
+    if (_disposed || generation != _senderGeneration) return;
     _senderHost = host;
     try {
       final session = await gen.SenderSession.start(
@@ -475,9 +502,15 @@ class RealBridge implements HarmonicBusBridge {
         group: group,
         password: password,
       );
+      if (_disposed || generation != _senderGeneration) {
+        // stop/dispose 与 start 竞争：新会话立即关掉，不写已关闭的控制器。
+        await session.stop();
+        return;
+      }
       _sender = session;
       _senderSub = session.snapshotStream().listen(
         (snapshot) {
+          if (_disposed) return;
           final mapped = mapSenderSnapshot(snapshot, host: _senderHost);
           _lastSenderSnapshot = mapped;
           _senderCtrl.add(mapped);
@@ -492,10 +525,14 @@ class RealBridge implements HarmonicBusBridge {
       DiagnosticsLog.instance.add('sender start host=$host');
       _startDiagnosticsTimer();
     } on Object catch (error) {
-      DiagnosticsLog.instance.add('sender start failed: $error');
-      await setSenderActive(active: false);
-      _senderHost = '';
-      _senderCtrl.add(SenderSnapshot.idle);
+      if (generation == _senderGeneration) {
+        DiagnosticsLog.instance.add('sender start failed: $error');
+        await setSenderActive(active: false);
+        _senderHost = '';
+        _senderCtrl.add(SenderSnapshot.idle);
+      }
+      // 过代际的失败不做清理：新 start 已接管 _senderHost/授权状态，
+      // 旧路径在这里乱动会覆盖新会话的状态。
       rethrow;
     }
   }
@@ -520,7 +557,10 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   @override
-  Future<void> stopSender() => _teardownSender();
+  Future<void> stopSender() {
+    _senderGeneration++;
+    return _teardownSender();
+  }
 
   @override
   void dispose() {
@@ -529,6 +569,7 @@ class RealBridge implements HarmonicBusBridge {
     // 让仍在 await 中的 start 看到自己已过期（不再写流/不抢新会话）。
     _receiverGeneration++;
     _discoveryGeneration++;
+    _senderGeneration++;
     // 抽象返回 void（对齐 MockBridge）；拆会话的 Future 不等待，
     // 优雅停止由 DesktopHost 退出流程先 await stopReceiver/stopSender。
     // 关闭流控制器放在 teardown 之后，避免“add after close”。
@@ -736,6 +777,7 @@ class RealBridge implements HarmonicBusBridge {
     sources: [for (final source in s.sources) mapSourceSnapshot(source)],
     maxArrivalGapMs: s.maxArrivalGapMs,
     avgArrivalGapMs: s.avgArrivalGapMs,
+    maxIngressMs: s.maxIngressMs,
   );
 
   /// 链路态判定（hb_bridge session/sender.rs 语义）：

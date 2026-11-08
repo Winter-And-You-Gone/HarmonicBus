@@ -11,6 +11,11 @@ library;
 const double minGainDb = -60.0;
 const double maxGainDb = 12.0;
 
+/// 自适应档的本地展示提示值（ms），对齐 hb_core 的 AUTO_START_MS。
+/// -1 哨兵只用于跨 FFI 传"开自适应"，任何 UI 状态都不得出现 -1：
+/// 引擎给出逐源实测目标之前，界面一律显示这个起始值。
+const double autoJitterStartMs = 20.0;
+
 /// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms / stable 85ms
 /// 目标水位）。stable 供 Wi-Fi 链路有周期性停顿（扫描/省电）时使用。
 enum JitterTier {

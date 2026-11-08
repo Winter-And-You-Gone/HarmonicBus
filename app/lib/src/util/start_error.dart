@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/strings.dart';
+import '../theme/generated/tokens.g.dart';
 
 /// Maps a bridge failure to a short, actionable sentence.
 ///
@@ -19,6 +20,7 @@ String describeBridgeError(
   final lower = raw.toLowerCase();
   // 接收端没勾选这台设备：给可操作的原因，而不是笼统的连接失败。
   // token 由 hb_net::NOT_SELECTED_REASON 定义，是线上一等值，精确匹配。
+  // 第二行操作提示由 [bridgeErrorHint] 提供，展示层（showBridgeError）拼上。
   if (!receiver && !stopping && lower.contains('not-selected')) {
     return s.receiverNotSelected;
   }
@@ -90,6 +92,26 @@ String describeBridgeError(
   return template.replaceFirst('{detail}', _firstLine(raw));
 }
 
+/// Second-line hint for the "receiver did not select this device" mapping,
+/// or null when the error maps to something else.
+///
+/// Kept separate from [describeBridgeError] (whose return value is asserted
+/// verbatim in tests): the display layer composes main sentence + hint, so
+/// wherever `receiverNotSelected` is shown the hint always rides along.
+String? bridgeErrorHint(
+  Strings s,
+  Object error, {
+  required bool receiver,
+  bool stopping = false,
+}) {
+  final lower = error.toString().toLowerCase();
+  // 与 describeBridgeError 的 not-selected 分支同一个判据（同一 token）。
+  if (!receiver && !stopping && lower.contains('not-selected')) {
+    return s.receiverNotSelectedHint;
+  }
+  return null;
+}
+
 /// Shows the friendly sentence in a SnackBar; "详情" opens the raw error,
 /// which is what a user should copy into a bug report.
 void showBridgeError(
@@ -105,11 +127,17 @@ void showBridgeError(
     receiver: receiver,
     stopping: stopping,
   );
+  final hint = bridgeErrorHint(
+    s,
+    error,
+    receiver: receiver,
+    stopping: stopping,
+  );
   final messenger = ScaffoldMessenger.of(context);
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
-      content: Text(message),
+      content: Text(hint == null ? message : '$message\n$hint'),
       behavior: SnackBarBehavior.floating,
       duration: const Duration(seconds: 6),
       action: SnackBarAction(
@@ -124,7 +152,10 @@ void showBridgeError(
               content: SingleChildScrollView(
                 child: SelectableText(
                   error.toString(),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: TokText.labelSmall,
+                  ),
                 ),
               ),
               actions: [

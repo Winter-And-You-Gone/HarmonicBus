@@ -335,7 +335,8 @@ class _TitleBar extends StatelessWidget {
             Text(
               'HarmonicBus',
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                fontSize: 12.5,
+                // 品牌字 12.5px 不在字号阶梯上，归到最近的 labelMedium 档。
+                fontSize: TokText.labelMedium,
                 fontWeight: FontWeight.w400,
                 color: c.textSecondary,
               ),
@@ -349,8 +350,10 @@ class _TitleBar extends StatelessWidget {
                 key: shellContentTitleKey,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontSize: TokText.titleMedium,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const SizedBox(width: Dimens.sm),
@@ -597,8 +600,10 @@ class _Sidebar extends StatelessWidget {
                   : Text(
                       s.versionFooter,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(fontSize: 11, color: c.textTertiary),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontSize: TokText.labelSmall,
+                        color: c.textTertiary,
+                      ),
                     ),
             ),
           ],
@@ -741,7 +746,7 @@ class _BottomNavItem extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    fontSize: 11,
+                    fontSize: TokText.labelSmall,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
                     color: foreground,
                   ),
@@ -806,7 +811,8 @@ class _NavItem extends StatelessWidget {
     final foreground = selected ? c.foreground : c.textSecondary;
     // 规格来自 ZCode 设置页侧栏实拍（2x 截图量得，见 tokens.json 的 nav 段）：
     // 图标 14、图标与文字间距 9、文字 14、项高 32、行距 36、圆角 12、
-    // 项内左距 11。选中底 selected 叠在 #2B2B2B 上恰为实拍的 #414141。
+    // 项内左距 11。浅色主题下选中底是黑 5% 平涂（selected = #0D0D0D0D），
+    // 不再是早期暗色稿的 #2B2B2B/#414141 叠色。
     final iconWidget = Icon(icon, size: TokNav.iconSize, color: foreground);
     return Tooltip(
       message: label,

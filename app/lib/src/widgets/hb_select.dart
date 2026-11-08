@@ -92,10 +92,9 @@ class _HbSelectState<T> extends State<HbSelect<T>> with WidgetsBindingObserver {
   bool _buttonFocused = false;
 
   /// 高亮项（ZCode 的 `data-highlighted`）：鼠标悬停与键盘选择共用同一个
-  /// 状态，所以任何时刻最多只有一行灰底。
-  ///
-  /// **展开时是 -1（无高亮）**：ZCode 的 item-aligned 面板会盖住触发器，
-  /// 若一打开就把选中项点亮，看起来像输入框自己变灰了。选中只由右侧勾表达。
+  /// 状态，所以任何时刻最多只有一行灰底。展开时由 [_openPanel] 初始化为
+  /// 当前选中项——item-aligned 面板把选中行对齐到触发器位置，灰底正好
+  /// 落在原输入框处；闭合态无弹层，这个值不起作用。
   int _highlight = 0;
 
   /// 面板相对触发器顶边的位移（item-aligned：负值代表向上盖住触发器）。

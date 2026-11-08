@@ -33,6 +33,8 @@ void main() {
       expect(ui.levelDbfs, -18.25);
       expect(ui.bufferedMs, 41.5);
       expect(ui.jitterMs, 2.75);
+      // 每源实时目标水位：水位徽章与图表参考线都靠它（自适应时逐源不同）。
+      expect(ui.targetMs, 40);
       expect(ui.rttMs, 5.125);
       expect(ui.lossPct, 0.5);
       expect(ui.underruns, 7);
@@ -90,6 +92,19 @@ void main() {
       expect(ui.sources.map((s) => s.streamId), [1, 2]);
       expect(ui.maxArrivalGapMs, 412.5);
       expect(ui.avgArrivalGapMs, 3.2);
+      // 宿主导入延迟必须透传：区分「网络断档」与「接收线程被卡住」。
+      expect(ui.maxIngressMs, 0.8);
+    });
+
+    test('resolveJitterTargetMs：auto 哨兵与越界值的本地展示值', () {
+      // 负数是自适应哨兵（-1），本地展示换 hb_core AUTO_START_MS 对齐的
+      // 起始提示值，绝不能让 clamp 把它变成 2ms 的"目标水位"。
+      expect(RealBridge.resolveJitterTargetMs(JitterTier.auto.targetMs), 20.0);
+      expect(RealBridge.resolveJitterTargetMs(-42), 20.0);
+      // 正常值原样；越界值夹到 Rust 接受的范围。
+      expect(RealBridge.resolveJitterTargetMs(40), 40.0);
+      expect(RealBridge.resolveJitterTargetMs(2), 2.0);
+      expect(RealBridge.resolveJitterTargetMs(300), 250.0);
     });
 
     test('mapSenderSnapshot：连接态 → connected，streamId 取会话 id', () {

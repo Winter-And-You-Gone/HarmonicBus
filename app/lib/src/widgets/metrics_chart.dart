@@ -24,7 +24,8 @@ class MetricsChart extends StatefulWidget {
 
   final int streamId;
 
-  /// 当前会话的抖动目标水位（画虚线参考线）。
+  /// 该源当前生效的抖动目标水位（画虚线参考线）。自适应时随源快照实时
+  /// 变化；≤0 表示快照尚未携带目标，参考线不画。
   final double targetMs;
 
   /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：max 量化链路断档。
@@ -209,13 +210,16 @@ class _ChartPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    // 目标水位参考线：比网格更深一档的虚线。
-    final targetY = size.height - (targetMs / maxY) * size.height;
-    final dashPaint = Paint()
-      ..color = targetLine
-      ..strokeWidth = 1;
-    for (double x = 0; x < size.width; x += 6) {
-      canvas.drawLine(Offset(x, targetY), Offset(x + 3, targetY), dashPaint);
+    // 目标水位参考线：比网格更深一档的虚线。目标无效（≤0）时不画，
+    // 否则会贴着底边冒充一条"0ms 目标"。
+    if (targetMs > 0) {
+      final targetY = size.height - (targetMs / maxY) * size.height;
+      final dashPaint = Paint()
+        ..color = targetLine
+        ..strokeWidth = 1;
+      for (double x = 0; x < size.width; x += 6) {
+        canvas.drawLine(Offset(x, targetY), Offset(x + 3, targetY), dashPaint);
+      }
     }
 
     _drawLine(canvas, size, (s) => s.rtt, rtt);

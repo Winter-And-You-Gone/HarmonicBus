@@ -36,22 +36,18 @@ const receiverGroupPasswordFieldKey = Key('receiver.groupPassword');
 /// 播放设备下拉框（仅 Windows 有枚举入口）。
 const receiverOutputDeviceFieldKey = Key('receiver.outputDevice');
 
-/// 接收端混音台：每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
-///
-/// 2026-11-01 起**常开**：进入页面即自动开始接收，不再需要先点「开始接收」。
-/// 设备列表在上方（接收端设备列表），勾选谁就收谁的音频。仍然保留停止/开始
-/// 按钮，因为用户可能需要临时掐断全部接收（例如接电话）。
 /// 接收端是否在进入页面时自动开始接收。
 ///
-/// **2026-11-04 改为 false**：之前是常开（`true`），用户反馈「一打开就在接收」
-/// 不符合预期——它会静默占住 UDP 46001、并在用户没准备好时
-/// 就开始收音频。现在需要用户点一下「开始接收」。
+/// **默认 false（2026-11-04 裁定）**：常开（true）会静默占住 UDP 46001、
+/// 并在用户没准备好时就开始收音频，用户反馈「一打开就在接收」不符合
+/// 预期——现在需要用户点一下「开始接收」。
 ///
-/// 保留这个开关而不直接删掉自动启动逻辑：test 里有需要常开的用例，
-/// 且将来若要做「记住上次的启动意愿」也从这里走。
-bool receiverAutoStartDefault = false;
+/// 保留这个开关而不直接删掉自动启动逻辑：test 里有需要自动启动的用例，
+/// 且将来若要做「记住上次的启动意愿」也从这里走。const 是为了能直接作
+/// 为 [ReceiverPage] 构造参数的默认值。
+const bool receiverAutoStartDefault = false;
 
-/// lutter test 会在编译期注入 FLUTTER_TEST=true（--dart-define）。
+/// Flutter test 会在编译期注入 FLUTTER_TEST=true（--dart-define）。
 /// 这是唯一对所有测试文件都生效的判定方式，不依赖任何测试夹具。
 bool get isFlutterTestRun =>
     WidgetsBinding.instance.runtimeType.toString().contains('Test');
@@ -61,11 +57,15 @@ bool get isFlutterTestRun =>
 Duration? get receiverDevicePollInterval =>
     isFlutterTestRun ? null : const Duration(seconds: 2);
 
+/// 接收端混音台：每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
+///
+/// 设备列表在上方（接收端设备列表），勾选谁就收谁的音频。停止/开始按钮
+/// 仍然保留：用户可能需要临时掐断全部接收（例如接电话）。
 class ReceiverPage extends StatefulWidget {
-  const ReceiverPage({super.key, this.autoStart = true});
+  const ReceiverPage({super.key, this.autoStart = receiverAutoStartDefault});
 
-  /// True = 进入页面即开始接收（常开）。生产恒为 true；测试可传 false，
-  /// 以保持旧的「先停着、由用例显式启动」语义。
+  /// True = 进入页面即自动开始接收。默认值与生产一致（false，
+  /// 2026-11-04 裁定）；需要常开语义的用例显式传 true。
   final bool autoStart;
 
   static const routeName = '/receiver';
@@ -81,7 +81,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
   @override
   void initState() {
     super.initState();
-    // 常开：首帧后启动。放在 post-frame 里是因为要读 Provider。
+    // 自动启动放在 post-frame 里：要读 Provider。
     if (widget.autoStart) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _autoStart());
     }
@@ -113,10 +113,13 @@ class _ReceiverPageState extends State<ReceiverPage> {
     final bridge = context.read<HarmonicBusBridge>();
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    // 未启动时顶部“目标水位”跟随设置档位；启动后由快照携带会话实际目标。
+    // 未启动时顶部“目标水位”跟随设置档位；自适应档的 -1 是跨 FFI 哨兵，
+    // 不进 UI，展示用起始提示值。启动后由快照携带会话实际目标。
     final initialSnapshot = ReceiverSnapshot(
       running: false,
-      jitterTargetMs: settings.jitterTier.targetMs,
+      jitterTargetMs: settings.jitterTier.isAuto
+          ? autoJitterStartMs
+          : settings.jitterTier.targetMs,
       sources: const [],
     );
     // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
@@ -173,7 +176,9 @@ class _ReceiverPageState extends State<ReceiverPage> {
                   separatorBuilder: (_, _) => const SizedBox(height: Dimens.md),
                   itemBuilder: (_, i) => _SourceCard(
                     source: rs.sources[i],
-                    targetMs: rs.jitterTargetMs,
+                    // 每源用引擎实时下发的目标水位（自适应时逐源不同）；
+                    // 会话级 jitterTargetMs 只在无源的表头展示。
+                    targetMs: rs.sources[i].targetMs,
                     maxGapMs: rs.maxArrivalGapMs,
                     avgGapMs: rs.avgArrivalGapMs,
                   ),
@@ -761,8 +766,10 @@ class _SourceCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   source.name,
-                  style: Theme.of(context).textTheme.titleSmall
-                      ?.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontSize: TokText.titleSmall,
+                    fontWeight: FontWeight.w700,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -824,7 +831,7 @@ class _SourceCard extends StatelessWidget {
                   fmtDb(source.gainDb),
                   textAlign: TextAlign.right,
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontSize: 13,
+                    fontSize: TokText.labelMedium,
                     fontFeatures: const [FontFeature.tabularFigures()],
                     color: c.foreground,
                   ),
@@ -862,7 +869,14 @@ class _SourceCard extends StatelessWidget {
   }
 
   /// 水位徽章：偏离抖动目标水位越远越差。
+  /// 目标无效（≤0，快照尚未携带该源的目标）时无法判定偏差，回退中性。
   StatusBadge _bufferBadge(Strings s) {
+    if (targetMs <= 0) {
+      return StatusBadge(
+        label: '${s.buffer} ${fmtMs(source.bufferedMs)}',
+        tone: BadgeTone.neutral,
+      );
+    }
     final deviation = (source.bufferedMs - targetMs).abs();
     final tone = deviation <= targetMs * 0.5
         ? BadgeTone.ok
@@ -1101,8 +1115,10 @@ class _SenderRow extends StatelessWidget {
                       : sender.host,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall
-                      ?.copyWith(fontSize: 11, color: c.textTertiary),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: TokText.labelSmall,
+                    color: c.textTertiary,
+                  ),
                 ),
               ],
             ),

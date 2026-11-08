@@ -68,6 +68,12 @@ void main() {
     expect(empty.locale, isNull); // main 回退中文
   });
 
+  test('自适应档持久化为 auto：读回不丢档（不能掉回默认以外的档）', () async {
+    SharedPreferences.setMockInitialValues({'settings.jitterTier': 'auto'});
+    final data = await const SettingsStore().load();
+    expect(data.jitterTier, JitterTier.auto);
+  });
+
   testWidgets('设置页修改后落盘，重启控制器可恢复', (tester) async {
     final bridge = MockBridge();
     addTearDown(bridge.dispose);

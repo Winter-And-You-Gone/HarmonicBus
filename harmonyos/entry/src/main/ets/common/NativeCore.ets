@@ -76,6 +76,7 @@ const EMPTY_RECEIVER: ReceiverState = {
   sources: [],
   maxArrivalGapMs: 0,
   avgArrivalGapMs: 0,
+  maxIngressMs: 0,
 };
 
 const EMPTY_SENDER: SenderState = {
@@ -261,9 +262,35 @@ export function presenceStop(): void {
   libhb.hbPresenceStop();
 }
 
+/** 一台邀请过本机的接收端（协议 §0.1 kind=5）。 */
+export interface WantedReceiver {
+  /** 接收端 IP。 */
+  ip: string;
+  /** 接收端控制 TCP 端口（`ip:port` 可直接喂 SenderSession.start）。 */
+  port: number;
+}
+
+/**
+ * 近期邀请过本机的接收端（newest last，6 s TTL；空数组 = 暂时没人邀请）。
+ *
+ * 采集端页面的 1 Hz 节奏上轮询：空闲时拿到邀请就自动开始发送
+ * （守卫语义见 Index.ets 的 pollWanted）。
+ */
+export function presenceWanted(): WantedReceiver[] {
+  return parseJson<WantedReceiver[]>(libhb.hbPresenceWanted(), []);
+}
+
 /** Multi-line diagnostics for the settings page. */
 export function diagnostics(): string {
   return libhb.hbDiagnostics();
+}
+
+/**
+ * 链路质量分（0–100，越高越好）。与 Flutter FFI 走同一份 Rust 实现
+ * （hb_bridge::api::quality::link_score），公式不允许在 ArkTS 复写。
+ */
+export function linkScore(rttMs: number, jitterMs: number, lossPct: number): number {
+  return libhb.hbLinkScore(rttMs, jitterMs, lossPct);
 }
 
 /** Push one interleaved-stereo f32 chunk into the sender's ring. */
@@ -271,7 +298,9 @@ export function pushPcm(feed: bigint, samples: Float32Array, frames: number, tsN
   if (feed === 0n) {
     return false;
   }
-  return libhb.hbPushPcm(feed, samples.buffer as ArrayBuffer, frames, tsNs);
+  // 直接传 Float32Array：native 侧按 typedarray 校验（napi_float32_array），
+  // 传 .buffer（ArrayBuffer）反而会被拒。
+  return libhb.hbPushPcm(feed, samples, frames, tsNs);
 }
 
 export function detachFeed(feed: bigint): void {
