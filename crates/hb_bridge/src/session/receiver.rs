@@ -131,14 +131,21 @@ impl ReceiverOptions {
         password: String,
         output_device: Option<String>,
     ) -> Self {
+        // 绑定主链路地址而不是 0.0.0.0。
+        //
+        // 双 Wi-Fi 手机在同一网段有两个地址（5G 与 2.4G），实测 P50 4ms vs 85ms、
+        // 最大差到 254ms。绑通配地址时内核按路由表挑出口，同一会话可能漂移，
+        // 表现就是延迟忽高忽低 + 周期性卡顿后成串到达（2026-11-08 现场）。
+        // 取不到主链路地址就退回 0.0.0.0（行为与旧版一致）。
+        let bind_ip = hb_net::primary_local_ipv4().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED);
         Self {
             name,
             jitter_target_ms,
             auto_target: false,
             group,
             password,
-            ctrl_bind: SocketAddr::from(([0, 0, 0, 0], CTRL_PORT)),
-            audio_bind: SocketAddr::from(([0, 0, 0, 0], AUDIO_PORT)),
+            ctrl_bind: SocketAddr::from((bind_ip, CTRL_PORT)),
+            audio_bind: SocketAddr::from((bind_ip, AUDIO_PORT)),
             advertise: true,
             output_device,
             playback: PlaybackMode::Device,
@@ -220,19 +227,43 @@ impl ReceiverCore {
         let (cmd_tx, cmd_rx) = mpsc::channel::<CtrlCmd>();
 
         // Binds first: failures here need no thread cleanup.
-        let audio = Arc::new(
-            AudioSocket::bind_addr(opts.audio_bind)
-                .with_context(|| format!("bind audio UDP {}", opts.audio_bind))?,
-        );
+        //
+        // 主链路地址可能刚好消失（换网/拔线）：退回通配地址，宁可回到旧的
+        // 「由内核选路」，也不要因为一个地址失效就让整个接收端起不来。
+        let audio = Arc::new(match AudioSocket::bind_addr(opts.audio_bind) {
+            Ok(s) => s,
+            Err(e) if !opts.audio_bind.ip().is_unspecified() => {
+                let fallback = SocketAddr::from(([0, 0, 0, 0], opts.audio_bind.port()));
+                AudioSocket::bind_addr(fallback).with_context(|| {
+                    format!(
+                        "bind audio UDP {fallback} (after {e} on {})",
+                        opts.audio_bind
+                    )
+                })?
+            }
+            Err(e) => return Err(e).with_context(|| format!("bind audio UDP {}", opts.audio_bind)),
+        });
         let audio_port = audio.local_addr().context("resolve audio UDP port")?.port();
         // 群组策略：空群组名 = 默认群组；空密码 = 不设口令（docs/protocol.md §1）。
         let group_cfg = hb_net::GroupConfig {
             name: (!opts.group.is_empty()).then(|| opts.group.clone()),
             password: (!opts.password.is_empty()).then(|| opts.password.clone()),
         };
+        // 控制端口用同一个策略：指定地址绑不上就用通配地址。
+        let ctrl_bind = if opts.ctrl_bind.ip().is_unspecified() {
+            opts.ctrl_bind
+        } else {
+            match std::net::TcpListener::bind(opts.ctrl_bind) {
+                Ok(probe) => {
+                    drop(probe);
+                    opts.ctrl_bind
+                }
+                Err(_) => SocketAddr::from(([0, 0, 0, 0], opts.ctrl_bind.port())),
+            }
+        };
         let server = Arc::new(
             ControlServer::bind(
-                opts.ctrl_bind,
+                ctrl_bind,
                 audio_port,
                 ServerConfig {
                     group: group_cfg,

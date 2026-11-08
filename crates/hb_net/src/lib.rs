@@ -131,6 +131,28 @@ pub use endpoint::ReceiverEndpoint;
 pub use frame::{FrameError, FrameReader, OutMsg, frame_control_msg, parse_control_frame};
 pub use keepalive::{KeepaliveTracker, TickAction};
 
+/// 本机「主链路」的 IPv4 地址（把会话钉在低延迟接口上）。
+///
+/// 做法：造一个不发包的 UDP socket 去 `connect` 一个外部地址，让内核按路由表
+/// 选好出口，再读 `local_addr()`。**不会真的发包**（UDP connect 只设对端）。
+///
+/// 为什么需要：多网卡/双 Wi-Fi 的手机在同一网段上有两个地址
+/// （现场：wlan0 5G `192.168.5.16` 与 wlan1 2.4G `192.168.5.18`），
+/// 实测两条链路差 20 倍（P50 4ms vs 85ms，最大 254ms）。接收端若绑
+/// `0.0.0.0`，内核按路由表挑出口，同一会话可能在两条链路间漂移——表现
+/// 就是"延迟忽高忽低 + 周期性卡顿后成串到达"。
+///
+/// 返回 `None` 表示无法判定（无默认路由等），调用方应退回 `0.0.0.0`。
+pub fn primary_local_ipv4() -> Option<std::net::Ipv4Addr> {
+    use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    probe.connect((Ipv4Addr::new(8, 8, 8, 8), 53)).ok()?;
+    match probe.local_addr().ok()?.ip() {
+        IpAddr::V4(v4) if !v4.is_unspecified() && !v4.is_loopback() => Some(v4),
+        _ => None,
+    }
+}
+
 /// TCP control port (receiver listens).
 pub const CTRL_PORT: u16 = 46000;
 /// UDP audio port (receiver binds; sent to clients in `welcome`).
