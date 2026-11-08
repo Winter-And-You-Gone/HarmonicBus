@@ -78,6 +78,8 @@ pub struct EngineConfig {
     ///
     /// 停用时行为与从前完全一致（固定档位），方便对比与回退。
     pub auto_target: bool,
+    /// advisory only：引擎固定 `MAX_SOURCES` 个槽位，本字段不改变引擎行为；
+    /// 源数准入由 TCP 层（hb_net ControlServer 的同名配置）把守。
     pub max_sources: usize,
 }
 

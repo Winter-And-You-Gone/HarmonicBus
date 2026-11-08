@@ -93,11 +93,32 @@ const GRACE_FRAMES: u64 = SR as u64 * 5;
 /// 重采样比率钳位 ±1%（协议 §3 2026-10-27 裁定：真机两端时钟差可超过
 /// 0.2%，原 ±2000ppm 会让缓冲钉在容量上限并持续溢出）。
 const MAX_DEV: f64 = 0.01;
+/// rubato `SincFixedIn::set_resample_ratio` 的允许域是**倒数域**
+/// `[1/max_relative, max_relative]`（rubato 0.16.2 asynchro_sinc.rs:527-528），
+/// 不是对称的 ±max_relative。钳位下限若取 `1-MAX_DEV`=0.99，会落在
+/// 1/1.01≈0.990099 之外，深负误差时每次 set_resample_ratio 都被 rubato
+/// 拒绝、比率冻结在旧值。因此下限按倒数域取。
+const RATIO_MAX: f64 = 1.0 + MAX_DEV;
+const RATIO_MIN: f64 = 1.0 / RATIO_MAX;
 /// PI 比例增益（每 ms 水位误差的 ppm 贡献）；±5ms 误差打满 ±2000ppm。
 const KP: f64 = 4.0e-4;
 /// PI 积分增益（每 ms·s 的 ppm 贡献）；持续 1ms 误差 ~10s 收敛掉 1000ppm 漂移。
 const KI: f64 = 1.0e-4;
 const INTEG_LIMIT: f64 = MAX_DEV / KI;
+/// 漂移前馈：每包瞬时速率 = (到达间隔 − 采集间隔)/采集间隔（ppm），
+/// 取滑动窗口的中位数——停顿/攒包产生 ±18000ppm 量级的单包离群，只要占比
+/// <50% 就进不了中位数（真机停顿占空比 ~2-4%）。前馈测的是「发送采集钟↔
+/// 接收单调钟」的跨设备分量（−2000ppm 现场事故的来源）；DAC↔系统钟残差
+/// 仍由 PI 的 I 项吸收，钳位语义不变。
+const FF_RATE_WINDOW: usize = 512;
+/// 中位数重算周期（包）：400pps 下 80ms。
+const FF_RECOMPUTE_EVERY: u32 = 32;
+/// 中位数 → 前馈输出的一阶平滑（80ms 步长，时间常数 ≈ 0.4s）。
+const FF_EMA: f32 = 0.2;
+/// 单样本速率截断（ppm）：只防重尾端值，幅度不影响中位数排名。
+const FF_SAMPLE_CAP_PPM: f64 = 10_000.0;
+/// 信任中位数前需要的最少样本（≈160ms 的流）。
+const FF_MIN_SAMPLES: usize = 64;
 /// 积分门限：误差超过 ±2ms 时冻结积分——预缓冲过冲/突发丢包的大误差只允许
 /// P 项响应，否则积分器在暂态期间绕上 ±20ms·s，恢复后会把比率拖向错误方向
 /// （实测会陷入 欠载↔重缓冲 死循环）。
@@ -324,8 +345,6 @@ struct SlotShared {
     ctrl_err_bits: AtomicU32,
     /// 诊断：PI 积分器值（已归一化，KI×integ 就是它对比率的贡献）。
     ctrl_integ_bits: AtomicU64,
-    /// 诊断：实际应用到重采样器的比率。
-    ctrl_ratio_bits: AtomicU64,
     /// 诊断：播放回调次数。
     cb_count: AtomicU64,
     /// 诊断：最近一次回调要求的帧数。
@@ -345,9 +364,12 @@ struct SlotShared {
     /// RT：静默超宽限时写入"声明 dormant 时的 epoch"（每次发布重申）；
     /// 非 RT 仅当该值等于当前槽位 epoch 才回收——新流复用槽位后陈旧声明自动失效。
     dormant_epoch: AtomicU32,
+    /// 非 RT（前馈估计器）→ RT：漂移前馈（ppm，f32 bits）。0 = 尚未生效
+    /// （预热未过/样本不足），此时 PI 行为与无前馈完全一致。
+    drift_ff_bits: AtomicU32,
 }
 
-/// PI 控制器：输出重采样比率（1.0±2000ppm 钳位）。
+/// PI 控制器：输出重采样比率（1.0±1% 钳位；下限受 rubato 倒数域约束）。
 struct DriftCtrl {
     integ: f64,
 }
@@ -358,16 +380,19 @@ impl DriftCtrl {
     }
 
     /// err_ms：目标水位−实际水位（契约 §3 的误差方向，ms）。
+    /// ff_ppm：漂移前馈（发送采集钟↔接收钟速率差的中位数估计）；I 项只需
+    /// 修 DAC↔系统钟残差与估计偏差，跨设备大漂移不再依赖慢积分。
     /// 水位低于目标 → 正误差 → ratio > 1 → 固定输出需求下每回调消耗的输入帧
     /// 变少（D/r）→ 水位回升。注意 pull 型拓扑里比率符号与"输出端速率可变"的
     /// 推型拓扑相反。
-    fn update(&mut self, err_ms: f32, dt_s: f32) -> f64 {
+    fn update(&mut self, err_ms: f32, dt_s: f32, ff_ppm: f32) -> f64 {
         let err = err_ms as f64;
         if err.abs() <= INTEG_GATE_MS {
             self.integ = (self.integ + err * dt_s as f64).clamp(-INTEG_LIMIT, INTEG_LIMIT);
         }
-        let u = KP * err + KI * self.integ;
-        1.0 + u.clamp(-MAX_DEV, MAX_DEV)
+        let u = ff_ppm as f64 * 1.0e-6 + KP * err + KI * self.integ;
+        // 钳合成的比率而不是钳 u：0.99 < 1/1.01，钳 u 会让下半侧越出 rubato 倒数域。
+        (1.0 + u).clamp(RATIO_MIN, RATIO_MAX)
     }
 
     fn reset(&mut self) {
@@ -383,7 +408,8 @@ fn build_resampler() -> SincFixedIn<f32> {
         oversampling_factor: 128,
         window: WindowFunction::BlackmanHarris2,
     };
-    // max_relative 1.01 → 允许比率 [0.99, 1.01]，覆盖 ±1% 钳位域。
+    // max_relative 1.01 → 允许比率 [1/1.01, 1.01]（倒数域），覆盖钳位域
+    // [RATIO_MIN, RATIO_MAX]。
     SincFixedIn::<f32>::new(1.0, 1.01, params, CHUNK_FRAMES, 2)
         .expect("resampler params are constant-valid")
 }
@@ -582,12 +608,16 @@ impl SourceRt {
     /// 播放一段：激活（预缓冲到位）→ 消费 ready（env/gain 平滑）→
     /// 欠载时保持上一帧电平线性淡出并计一次 underrun。
     fn play_segment(&mut self, seg: &mut [f32], sh: &SlotShared, target_frames: usize) {
-        let gain_target =
-            if sh.muted.load(Ordering::Relaxed) || sh.suspended.load(Ordering::Relaxed) {
-                0.0
-            } else {
-                f32::from_bits(sh.gain_lin_bits.load(Ordering::Relaxed))
-            };
+        let suspended = sh.suspended.load(Ordering::Relaxed);
+        let gain_target = if sh.muted.load(Ordering::Relaxed) || suspended {
+            0.0
+        } else {
+            f32::from_bits(sh.gain_lin_bits.load(Ordering::Relaxed))
+        };
+        // suspended（宿主挂起/显式 release）是硬静音：不等增益平滑斜坡——
+        // release 后残留缓冲必须立刻无声（平滑斜坡在 10ms 量级仍有余音）。
+        // muted 是用户操作，保留平滑防爆音。
+        let g_of = |env: f32, smooth: f32| if suspended { 0.0 } else { env * smooth };
         let mut produced = 0usize;
         loop {
             if !self.active {
@@ -603,7 +633,7 @@ impl SourceRt {
                     while produced < seg.len() / 2 {
                         self.step_env();
                         self.gain_smooth += (gain_target - self.gain_smooth) * GAIN_SMOOTH;
-                        let g = self.env * self.gain_smooth;
+                        let g = g_of(self.env, self.gain_smooth);
                         if g > 0.0 {
                             seg[produced * 2] += self.hold[0] * g;
                             seg[produced * 2 + 1] += self.hold[1] * g;
@@ -618,15 +648,20 @@ impl SourceRt {
                 self.active = false;
                 self.underruns += 1;
                 self.env_target = 0.0;
-                // 重置积分器与比率：欠载多为网络断续而非漂移，陈旧积分会拖慢重缓冲；
-                // 比率回 1.0，drift 统计在重缓冲期如实显示 0。
+                // 重置积分器：欠载多为网络断续而非漂移，陈旧积分会拖慢重缓冲。
+                // 比率回 **1+前馈** 而不是 1.0：时钟差是流属性，重缓冲不该丢掉
+                // 这个知识——回 1.0 的话，恢复后 PI 要从零重新追漂移，追上之前
+                // 水位一路下滑，容易在重缓冲后立刻二次欠载。前馈未生效（0）时
+                // 行为与旧实现一致。
                 self.drift.reset();
-                self.ratio = 1.0;
-                let _ = self.resampler.set_resample_ratio(1.0, false);
+                let ff = f32::from_bits(sh.drift_ff_bits.load(Ordering::Relaxed)) as f64 * 1.0e-6;
+                let ratio = (1.0 + ff).clamp(RATIO_MIN, RATIO_MAX);
+                self.ratio = ratio;
+                let _ = self.resampler.set_resample_ratio(ratio, false);
                 while produced < seg.len() / 2 {
                     self.step_env();
                     self.gain_smooth += (gain_target - self.gain_smooth) * GAIN_SMOOTH;
-                    let g = self.env * self.gain_smooth;
+                    let g = g_of(self.env, self.gain_smooth);
                     if g > 0.0 {
                         seg[produced * 2] += self.hold[0] * g;
                         seg[produced * 2 + 1] += self.hold[1] * g;
@@ -640,7 +675,7 @@ impl SourceRt {
             self.hold = [l, r];
             self.step_env();
             self.gain_smooth += (gain_target - self.gain_smooth) * GAIN_SMOOTH;
-            let g = self.env * self.gain_smooth;
+            let g = g_of(self.env, self.gain_smooth);
             seg[produced * 2] += l * g;
             seg[produced * 2 + 1] += r * g;
             self.sq_acc += (l * l + r * r) as f64;
@@ -675,6 +710,7 @@ impl ReceiverRt {
         // 单次回调内就会把 ready 抽空（表现为 underruns 持续增长）。
         CB_COUNT.fetch_add(1, Ordering::Relaxed);
         CB_LAST_FRAMES.store(frames as u32, Ordering::Relaxed);
+        CB_MAX_FRAMES.fetch_max(frames as u32, Ordering::Relaxed);
         let mut over_target = false;
         for (s, sh) in self.slots.iter().zip(self.shared.iter()) {
             sh.cb_count.fetch_add(1, Ordering::Relaxed);
@@ -802,15 +838,19 @@ impl ReceiverRt {
             }
             // 误差 = 目标 − 实际（协议 §3 方向）
             let err_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
-            let ratio = s.drift.update(err_ms as f32, dt_s as f32);
+            let ff_ppm = f32::from_bits(sh.drift_ff_bits.load(Ordering::Relaxed));
+            let ratio = s.drift.update(err_ms as f32, dt_s as f32, ff_ppm);
             s.ratio = ratio;
             // 诊断透出：这三个量能直接区分“误差方向反了”与“积分器饱和”。
             sh.ctrl_err_bits
                 .store((err_ms as f32).to_bits(), Ordering::Relaxed);
             sh.ctrl_integ_bits
                 .store(s.drift.integ.to_bits(), Ordering::Relaxed);
-            sh.ctrl_ratio_bits.store(ratio.to_bits(), Ordering::Relaxed);
-            let _ = s.resampler.set_resample_ratio(ratio, false);
+            // 钳位修复后请求值理论上恒在 rubato 允许域内；一旦仍被拒绝（比率会
+            // 冻结在旧值）必须可见，计入 RES_ERR。
+            if s.resampler.set_resample_ratio(ratio, false).is_err() {
+                RES_ERR_COUNT.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 
@@ -949,6 +989,14 @@ struct SlotInfo {
     rel_warmup_ts: u64,
     /// 预热已完成（累积已归零，可开始出样本）。
     rel_ready: bool,
+    /// 漂移前馈：每包瞬时速率样本环（ppm），[`FF_RATE_WINDOW`] 容量。
+    ff_rate_ring: std::collections::VecDeque<f64>,
+    /// 中位数排序暂存（预分配，避免每 80ms 分配）。
+    ff_scratch: Vec<f64>,
+    /// 当前平滑后的前馈估计（ppm）。
+    ff_ppm: f32,
+    /// 重算周期计数。
+    ff_pkt_count: u32,
     /// 控制器当前选定的目标水位（ms）。
     auto_target_ms: f32,
     /// 控制器起点（ms）：本引擎配置的目标。换源/重连后回到它，
@@ -992,6 +1040,10 @@ impl SlotInfo {
             rel_warmup: 0,
             rel_warmup_ts: 0,
             rel_ready: false,
+            ff_rate_ring: std::collections::VecDeque::with_capacity(FF_RATE_WINDOW),
+            ff_scratch: Vec::with_capacity(FF_RATE_WINDOW),
+            ff_ppm: 0.0,
+            ff_pkt_count: 0,
             auto_target_ms: AUTO_START_MS,
             start_ms: AUTO_START_MS,
             last_ctrl_ns: 0,
@@ -1025,11 +1077,28 @@ impl SlotInfo {
         self.rel_warmup = 0;
         self.rel_warmup_ts = 0;
         self.rel_ready = false;
+        self.ff_rate_ring.clear();
+        self.ff_ppm = 0.0;
+        self.ff_pkt_count = 0;
         self.auto_target_ms = self.start_ms;
         self.last_ctrl_ns = 0;
         self.underruns_seen = 0;
         self.auto_boost = false;
         self.healthy_s = 0.0;
+    }
+
+    /// 重算漂移前馈：速率样本环取中位数，EMA 平滑后即新估计。
+    /// 调用方（[`ReceiverEngine::observe_network_at`]）负责发布到共享原子。
+    fn refresh_drift_ff(&mut self) {
+        if self.ff_rate_ring.len() < FF_MIN_SAMPLES {
+            return;
+        }
+        self.ff_scratch.clear();
+        self.ff_scratch.extend(self.ff_rate_ring.iter().copied());
+        self.ff_scratch
+            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let median = self.ff_scratch[self.ff_scratch.len() / 2] as f32;
+        self.ff_ppm += FF_EMA * (median - self.ff_ppm);
     }
 }
 
@@ -1157,6 +1226,8 @@ impl ReceiverEngine {
         // 同时产生“+17.5ms 缺口”和“−17.5ms 密集到达”，|D| 把两边都算成偏差，
         // 峰峰值只算净位移——实测旧方法把 3ms RTT 局域网推到 58ms。
         let mut fresh = false;
+        // 本包是否完成了一次前馈重算（每 FF_RECOMPUTE_EVERY 包一次）。
+        let mut ff_fresh = false;
         // 注意：不要用 `prev_capture_ns != 0` 当“已初始化”判据。
         // capture_ts 为 0 是完全合法的发送端时间戳（合成源、以 0 起算的时钟），
         // 一旦首包恰好是 0，判据永远为假 → 此后所有包都不出样本 →
@@ -1210,13 +1281,40 @@ impl ReceiverEngine {
                 if info.span_len < AUTO_SPAN_WINDOW {
                     info.span_len += 1;
                 }
+                // 漂移前馈采样：每包瞬时速率（见 FF_RATE_WINDOW 契约）。
+                // 不回归累积量——重基准与停顿台阶会污染斜率；逐包速率的
+                // 中位数对两者都稳健。d_cap ≥ 1ns（capture 严格前进才进本分支）。
+                //
+                // 到达间隔合理性包络 [0.1, 20]×d_cap：过密（收即喂宿主的批量
+                // 排空把间隔压成微秒、攒包批内压缩）与过疏（链路停顿）的样本
+                // 都不反映时钟速率，剔除。未打戳宿主的样本会全部落在包络外
+                // → 前馈自动保持 0，退化为纯 PI，与旧行为完全兼容；打戳宿主
+                // 的批内压缩样本同样被剔除，批间正常样本照常入环。
+                let lo = d_cap * 0.1;
+                let hi = d_cap * 20.0;
+                if d_arr >= lo && d_arr <= hi {
+                    let rate_ppm = ((d_arr - d_cap) / d_cap) * 1.0e6;
+                    info.ff_rate_ring
+                        .push_back(rate_ppm.clamp(-FF_SAMPLE_CAP_PPM, FF_SAMPLE_CAP_PPM));
+                    if info.ff_rate_ring.len() > FF_RATE_WINDOW {
+                        info.ff_rate_ring.pop_front();
+                    }
+                    info.ff_pkt_count += 1;
+                    if info.ff_pkt_count >= FF_RECOMPUTE_EVERY {
+                        info.ff_pkt_count = 0;
+                        info.refresh_drift_ff();
+                        ff_fresh = true;
+                    }
+                }
             }
             fresh = true;
             // 基准只跟着「capture 时间前进」的包走。
             info.prev_arrival_ns = Some(now_ns);
             info.prev_capture_ns = h.capture_ts_ns;
         } else if info.prev_arrival_ns.is_none()
-            || h.capture_ts_ns + 1_000_000_000 < info.prev_capture_ns
+            // 回绕安全写法：capture_ts 来自网络包（内容不可信），不得对它做裸加法
+            // （u64::MAX 附近的值在 debug 构建会溢出 panic，release 静默回绕）。
+            || info.prev_capture_ns.wrapping_sub(h.capture_ts_ns) > 1_000_000_000
         {
             // 首包，或发送端时钟重置（同槽位重连、capture_ts 大幅回退）：
             // 重取基准，避免此后所有包都因“时间戳未前进”被永久跳过。
@@ -1230,6 +1328,12 @@ impl ReceiverEngine {
         // “缺口”是假的。实测：1% 重复包就把峰峰值顶到 6ms，且偏移会随时间累积；
         // 乱序则留下一次性的常数偏移。两者都不是抖动，不该抬高水位。
 
+        if ff_fresh {
+            let ff = info.ff_ppm;
+            self.shared[slot]
+                .drift_ff_bits
+                .store(ff.to_bits(), Ordering::Relaxed);
+        }
         if !fresh {
             info.last_ctrl_ns = now_ns;
             return;
@@ -1337,7 +1441,13 @@ impl ReceiverEngine {
         let stream_id = self.slots[i].stream_id;
         self.slots[i].reset_for_release();
         self.shared[i].muted.store(false, Ordering::Relaxed);
-        self.shared[i].suspended.store(false, Ordering::Relaxed);
+        // 上一代流的漂移前馈随之失效：不清的话，同槽位新流会在预热期
+        // 继承旧钟差（PI 虽能纠正，但起点就是错的）。
+        self.shared[i].drift_ff_bits.store(0, Ordering::Relaxed);
+        // 显式 release 立即静音：RT 增益路径对 suspended 置零，残留缓冲不再出声。
+        // 不能用 dormant_epoch 表达——RT 的 publish 每个回调都会按 silent_frames
+        // 重写它，一次性声明会被冲掉。槽位复用时 slot_for 会把 suspended 复位。
+        self.shared[i].suspended.store(true, Ordering::Relaxed);
         self.shared[i]
             .gain_lin_bits
             .store(1.0f32.to_bits(), Ordering::Relaxed);
@@ -1371,6 +1481,8 @@ impl ReceiverEngine {
             if dormant_epoch != 0 && dormant_epoch == info.epoch {
                 let id = info.stream_id;
                 info.reset_for_release();
+                // 漂移前馈随槽位回收失效（同 release_source 的理由）。
+                sh.drift_ff_bits.store(0, Ordering::Relaxed);
                 self.events
                     .push_back(EngineEvent::SourceLeft { stream_id: id });
             } else {
@@ -1458,11 +1570,15 @@ impl ReceiverEngine {
         }
         let i = self.slots.iter().position(|s| !s.joined)?;
         let info = &mut self.slots[i];
-        info.joined = true;
         info.stream_id = id;
         info.reset_for_release();
         info.joined = true; // reset_for_release 清了 joined，这里恢复
         info.epoch = info.epoch.wrapping_add(1);
+        if info.epoch == 0 {
+            // epoch 0 是 RT 侧“未分配”哨兵（drain_ring/update_control/mix_segment/
+            // publish_stats 都按 0 跳过），回绕时跳过不用。
+            info.epoch = 1;
+        }
         self.shared[i].epoch.store(info.epoch, Ordering::Relaxed);
         // 复用槽位：共享侧的“上一代流”状态必须清掉。
         //
@@ -1477,6 +1593,7 @@ impl ReceiverEngine {
             sh.underruns.store(0, Ordering::Relaxed);
             sh.overruns.store(0, Ordering::Relaxed);
             sh.dormant_epoch.store(0, Ordering::Relaxed);
+            sh.drift_ff_bits.store(0, Ordering::Relaxed);
             sh.jitter_net_bits
                 .store(0.0f32.to_bits(), Ordering::Relaxed);
             sh.jitter_mad_bits
@@ -1989,6 +2106,118 @@ mod tests {
         );
     }
 
+    // ---------- 漂移前馈（速率中位数估计器） ----------
+
+    fn drift_ff(engine: &ReceiverEngine) -> f32 {
+        f32::from_bits(engine.shared[0].drift_ff_bits.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn drift_ff_tracks_constant_clock_skew() {
+        // 源时钟偏慢 200ppm：每包到达比 capture 多走 500ns（2.5ms 的 200ppm）。
+        // 前馈应估出 ≈+200ppm（正误差方向 = 需要更大的消耗比率）。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        let mut arrival = 1_000_000u64;
+        let mut capture = 1_000_000u64;
+        for k in 0..2200u64 {
+            // 预热 5.5s，不出样本。
+            feed(&mut e, k as u32, arrival, capture);
+            arrival += STEP_NS;
+            capture += STEP_NS;
+        }
+        for k in 2200..10_000u64 {
+            feed(&mut e, k as u32, arrival, capture);
+            arrival += STEP_NS + 500;
+            capture += STEP_NS;
+        }
+        let ff = drift_ff(&e);
+        assert!(
+            (180.0..=220.0).contains(&ff),
+            "前馈应估计出 ≈+200ppm，实际 {ff}"
+        );
+    }
+
+    #[test]
+    fn drift_ff_robust_to_periodic_stalls() {
+        // 每 600ms 一次 60ms 停顿（真机占空比量级）：停顿包的到达间隔
+        // 25×d_cap 被包络剔除，正常包照常入环，中位数不受污染。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        let mut arrival = 1_000_000u64;
+        let mut capture = 1_000_000u64;
+        for k in 0..2200u64 {
+            feed(&mut e, k as u32, arrival, capture);
+            arrival += STEP_NS;
+            capture += STEP_NS;
+        }
+        for k in 2200..14_000u64 {
+            feed(&mut e, k as u32, arrival, capture);
+            if (k - 2200) % 600 == 599 {
+                arrival += 60_000_000; // 停顿：本包晚到 60ms
+            } else {
+                arrival += STEP_NS + 500;
+            }
+            capture += STEP_NS;
+        }
+        let ff = drift_ff(&e);
+        assert!(
+            (170.0..=230.0).contains(&ff),
+            "停顿不得污染前馈（应仍 ≈+200ppm），实际 {ff}"
+        );
+    }
+
+    #[test]
+    fn drift_ff_rejects_compressed_arrival_intervals() {
+        // 「收即喂」宿主把批量排空的间隔压成微秒级（d_arr ≪ d_cap）：
+        // 包络必须剔除全部样本，前馈保持 0、退化为纯 PI——否则压缩间隔
+        // 会被当成 -10000ppm 的时钟差把比率打到钳位（Sim 测试曾复现）。
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        let mut arrival = 1_000_000u64;
+        let mut capture = 1_000_000u64;
+        for k in 0..2200u64 {
+            feed(&mut e, k as u32, arrival, capture);
+            arrival += STEP_NS;
+            capture += STEP_NS;
+        }
+        for k in 2200..10_000u64 {
+            feed(&mut e, k as u32, arrival, capture);
+            arrival += 1_000; // 1µs：批量排空形态
+            capture += STEP_NS;
+        }
+        let ff = drift_ff(&e);
+        assert_eq!(ff, 0.0, "压缩到达间隔的样本必须被包络剔除，实际 {ff}");
+    }
+
+    #[test]
+    fn underrun_reseeds_ratio_from_feedforward() {
+        // 欠载重播种：比率回 1+前馈而不是 1.0——时钟差是流属性，重缓冲
+        // 不该丢掉这个知识，否则恢复后 PI 从零追漂移，水位一路下滑容易
+        // 二次欠载。前馈为 0 时行为与旧实现一致。
+        let (mut eng, mut rt) = ReceiverEngine::new(cfg_auto(20.0));
+        feed(&mut eng, 0, 1_000_000, 1_000_000);
+        let mut out = vec![0.0f32; SEG_FRAMES * 2];
+        rt.mix_into(&mut out); // 同步 epoch
+        eng.shared[0]
+            .drift_ff_bits
+            .store(200.0f32.to_bits(), Ordering::Relaxed);
+        {
+            let s = &mut rt.slots[0];
+            s.active = true;
+            s.ever_played = true;
+            s.ready.clear();
+            s.fifo.clear();
+        }
+        rt.mix_into(&mut out); // ready 空 → 欠载路径
+        let s = &rt.slots[0];
+        assert!(!s.active, "欠载后应进入重缓冲态");
+        let expect = (1.0 + 200.0e-6f64).clamp(RATIO_MIN, RATIO_MAX);
+        assert!(
+            (s.ratio - expect).abs() < 1e-9,
+            "欠载比率应回 1+前馈，实际 {}",
+            s.ratio
+        );
+        assert_eq!(s.drift.integ, 0.0, "积分器仍应重置");
+    }
+
     // ---------- 发送端 ----------
 
     #[test]
@@ -2217,6 +2446,10 @@ mod tests {
             while self.frac >= 120.0 {
                 self.frac -= 120.0;
                 let samples = [self.level; SAMPLES_PER_PKT];
+                // 虚拟时钟：到达 = 采集时刻（零网络延迟的理想链路）。此前走
+                // on_udp_packet 用真实单调钟打到达戳，套件并行满负载时调度突发
+                // 会直接进前馈估计器的逐包速率（中位数被成批延迟包推偏），收敛
+                // 断言负载敏感——违反"测试不依赖真实时钟"纪律。
                 let ts = (self.frames_emitted as f64 * 1e9 / 48000.0) as u64;
                 let pkt = audio_pkt(self.stream_id, self.seq, ts, &samples);
                 self.seq = self.seq.wrapping_add(1);
@@ -2225,19 +2458,20 @@ mod tests {
                     continue;
                 }
                 if let Some(prev) = self.held.take() {
-                    eng.on_udp_packet(&prev);
+                    eng.on_udp_packet_stamped(&prev, ts);
                 }
                 if self.rng.f64() < self.swap_rate {
                     self.held = Some(pkt);
                 } else {
-                    eng.on_udp_packet(&pkt);
+                    eng.on_udp_packet_stamped(&pkt, ts);
                 }
             }
         }
 
         fn flush(&mut self, eng: &mut ReceiverEngine) {
             if let Some(p) = self.held.take() {
-                eng.on_udp_packet(&p);
+                let ts = (self.frames_emitted as f64 * 1e9 / 48000.0) as u64;
+                eng.on_udp_packet_stamped(&p, ts);
             }
         }
     }
@@ -2511,8 +2745,8 @@ mod tests {
     #[test]
     fn receiver_survives_loss_jitter_reorder() {
         // 0.05% 随机丢包 + 3% 相邻乱序（固定种子）。扰动造成的最大交付停滞
-        // （乱序窗 9 包 + 偶发换位链 ≈ 12 包 ≈ 30ms）小于 40ms（wifi 档）目标：
-        // 断言零欠载、水位收敛、丢包统计≈注入值。
+        // （乱序窗 4 包 + 偶发换位链 ≈ 12.5ms，(窗+1)×2.5ms）远小于 40ms
+        // （wifi 档）目标：断言零欠载、水位收敛、丢包统计≈注入值。
         let mut sim = Sim::new(40.0);
         let mut feed = Feed::new(1, 0.25);
         feed.drop_rate = 0.0005;
@@ -2701,6 +2935,72 @@ mod tests {
             sim.eng.stats().iter().all(|s| s.stream_id != 2),
             "释放后该源不应再出现在 stats 里"
         );
+    }
+
+    /// 显式 release 必须立刻掐掉 RT 侧残留音频：宿主正常序是 suspend→5s→release，
+    /// 但 API 层面"release 之后旧流还出声"是隐患（残缓冲最多一个目标水位的音频）。
+    #[test]
+    fn release_source_silences_residual_buffer_immediately() {
+        let mut sim = Sim::new(15.0);
+        let mut a = Feed::new(1, 0.5);
+        let mean = |out: &[f32]| out.iter().map(|v| v.abs() as f64).sum::<f64>() / out.len() as f64;
+        let mut amp = 0.0f64;
+        for _ in 0..300 {
+            a.step(&mut sim.eng);
+            amp = mean(sim.mix());
+        }
+        assert!(amp > 0.3, "基线应有声，实际 {amp}");
+
+        sim.eng.release_source(1);
+        // suspended 走 GAIN_SMOOTH 去爆音斜率（每帧 ×(1-0.002)），与用户静音
+        // 同语义，不是硬切：第 1 段末 gain_smooth≈0.38（段均值 ~0.60×满幅），
+        // 之后指数归零。断言三段式：已开始衰减 → 迅速衰减 → 有限步归零。
+        amp = mean(sim.mix());
+        assert!(amp < 0.45, "release 后第 1 段必须已在衰减，实际 {amp}");
+        for _ in 0..4 {
+            amp = mean(sim.mix());
+        }
+        assert!(amp < 0.05, "release 后应迅速衰减，实际 {amp}");
+        for _ in 0..40 {
+            amp = mean(sim.mix());
+        }
+        assert!(amp < 1e-6, "release 后残留缓冲必须归零，实际 {amp}");
+    }
+
+    /// capture_ts_ns 直接来自网络包（内容不可信）：u64::MAX 附近的值不得让
+    /// observe_network_at 的"时钟重置"判定做裸加法溢出（debug panic / release 回绕）。
+    #[test]
+    fn capture_ts_near_u64_max_does_not_overflow() {
+        let (mut eng, _rt) = ReceiverEngine::new(cfg(15.0));
+        let huge = u64::MAX;
+        // 首包建立基准（prev_capture = u64::MAX）。
+        let pkt = audio_pkt(1, 0, huge, &[0.1f32; SAMPLES_PER_PKT]);
+        let (h, _) = PacketHeader::decode_packet(&pkt).unwrap();
+        let slot = eng.slot_for(h.stream_id).expect("slot");
+        eng.observe_network_at(slot, &h, 0);
+        // 第二包 capture 不前进 → 走"时钟重置/乱序"判定分支：旧实现在这里做
+        // `h.capture_ts_ns + 1e9` 裸加法，debug 构建必溢出 panic。
+        let pkt = audio_pkt(1, 1, huge, &[0.1f32; SAMPLES_PER_PKT]);
+        let (h, _) = PacketHeader::decode_packet(&pkt).unwrap();
+        eng.observe_network_at(slot, &h, 2_500_000);
+    }
+
+    /// PI 输出必须落在 rubato 的倒数域 [1/1.01, 1.01] 内：钳位下限若是 0.99，
+    /// set_resample_ratio 会被 rubato 拒绝、比率冻结在旧值（曾实测）。
+    #[test]
+    fn drift_ratio_stays_within_rubato_domain() {
+        let mut c = DriftCtrl::new();
+        // 误差远超积分门限：积分冻结，纯 P 项打满钳位。
+        let lo = c.update(-10_000.0, 1.0, 0.0);
+        let hi = c.update(10_000.0, 1.0, 0.0);
+        assert_eq!(lo, RATIO_MIN, "深负误差应打到倒数域下限");
+        assert_eq!(hi, RATIO_MAX, "深正误差应打到上限");
+        // 边界值必须被 rubato 接受（>=/<= 语义）。
+        let mut r = build_resampler();
+        r.set_resample_ratio(RATIO_MIN, false)
+            .expect("RATIO_MIN 必须在 rubato 允许域内");
+        r.set_resample_ratio(RATIO_MAX, false)
+            .expect("RATIO_MAX 必须在 rubato 允许域内");
     }
 
     #[test]
@@ -3018,27 +3318,27 @@ mod tests {
         let mut d = DriftCtrl::new();
         // ±1% 钳位：10ms 误差 → 4000ppm（未触顶）；30ms → 触顶 1%。
         assert!(
-            (d.update(10.0, 0.01) - 1.004).abs() < 1e-12,
+            (d.update(10.0, 0.01, 0.0) - 1.004).abs() < 1e-12,
             "+10ms 误差应为 +4000ppm"
         );
         assert!(
-            (d.update(30.0, 0.01) - 1.01).abs() < 1e-12,
+            (d.update(30.0, 0.01, 0.0) - 1.01).abs() < 1e-12,
             "+30ms 应打满 +1%"
         );
         assert!(
-            (d.update(-30.0, 0.01) - 0.99).abs() < 1e-12,
-            "-30ms 应打满 -1%"
+            (d.update(-30.0, 0.01, 0.0) - RATIO_MIN).abs() < 1e-12,
+            "-30ms 应打满倒数域下限（0.99 会被 rubato 拒绝）"
         );
         d = DriftCtrl::new();
         let mut prev = 1.0;
         for _ in 0..2000 {
-            let r = d.update(0.1, 0.01); // 持续 0.1ms 误差 → 积分增长
+            let r = d.update(0.1, 0.01, 0.0); // 持续 0.1ms 误差 → 积分增长
             assert!(r >= prev - 1e-12);
             prev = r;
         }
         assert!(prev > 1.0002, "积分项应把比率推过 +100ppm，实际 {prev}");
         d.reset();
-        assert!((d.update(0.0, 0.01) - 1.0).abs() < 1e-12);
+        assert!((d.update(0.0, 0.01, 0.0) - 1.0).abs() < 1e-12);
     }
 
     #[test]
