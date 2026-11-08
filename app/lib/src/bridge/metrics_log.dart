@@ -121,6 +121,9 @@ class MetricsRecorder {
       'jitter=${s.jitterMs.toStringAsFixed(1)} '
       'buf=${s.bufferedMs.toStringAsFixed(1)} '
       'loss=${s.lossPct.toStringAsFixed(2)} '
+      // muted 必须记：接收端电平是**增益前**测的，被静音时 lvl 仍正常，
+      // 没有这个字段就无法区分"没声音"是静音还是没数据（2026-11-08 排查）。
+      'muted=${s.muted} '
       'under=${s.underruns} over=${s.overruns} '
       'drift=${s.driftPpm.toStringAsFixed(0)} '
       'lvl=${s.levelDbfs.toStringAsFixed(1)} '

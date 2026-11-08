@@ -437,7 +437,8 @@ struct Index {
         `rx src=${source.streamId} "${source.name}" ` +
           `rtt=${source.rttMs.toFixed(1)} jitter=${source.jitterMs.toFixed(1)} ` +
           `buf=${source.bufferedMs.toFixed(1)} target=${source.targetMs.toFixed(0)} ` +
-          `loss=${source.lossPct.toFixed(2)} under=${source.underruns} over=${source.overruns} ` +
+          `loss=${source.lossPct.toFixed(2)} muted=${source.muted} ` +
+          `under=${source.underruns} over=${source.overruns} ` +
           `drift=${source.driftPpm.toFixed(0)} lvl=${source.levelDbfs.toFixed(1)} ` +
           `gapMax=${state.maxArrivalGapMs.toFixed(0)} gapAvg=${state.avgArrivalGapMs.toFixed(1)}`,
       );
@@ -1234,9 +1235,10 @@ struct Index {
         }
         .width('100%');
 
-        // 与 Flutter 一致：只在「运行中且未连上」时显示连接问题；
-        // 停止后残留的旧错误不再挂横幅。
-        if (this.txRunning && !this.txConnected && this.txError.length > 0) {
+        // 与 Flutter 一致：运行中只要有错误就显示（停止后残留的旧错误不挂横幅）。
+        // 注意不能加 `!this.txConnected`——采集中断时控制通道仍连着，
+        // 那样"已连接但没声音"就永远不提示（2026-11-08 现场）。
+        if (this.txRunning && this.txError.length > 0) {
           HbNotice({
             message: `${this.S().connectionIssue}: ${this.txError}`,
             tone: Tone.Bad,

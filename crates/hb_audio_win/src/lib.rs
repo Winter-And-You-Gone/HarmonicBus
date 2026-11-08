@@ -119,6 +119,43 @@ fn join_worker_bounded(join: JoinHandle<()>) {
 pub struct CaptureHandle {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
+    /// 采集健康度（重启次数 / 最近错误），供上层 watchdog 与界面读取。
+    #[cfg(windows)]
+    health: Arc<capture::CaptureHealth>,
+}
+
+impl CaptureHandle {
+    /// 采集线程是否已经结束。
+    ///
+    /// 正常停止时上层会 drop 本句柄，所以运行期间返回 `true` 只可能是
+    /// **意外退出**（设备被拔、驱动崩溃等）。watchdog 据此报警并重建。
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// 采集线程因底层流失效而自动重建的次数。
+    pub fn restarts(&self) -> u32 {
+        #[cfg(windows)]
+        {
+            self.health.restarts()
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    }
+
+    /// 最近一次采集错误（重建成功也保留，便于事后取证）。
+    pub fn last_error(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            self.health.last_error()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
 }
 
 impl Drop for CaptureHandle {
@@ -181,11 +218,13 @@ pub fn start_loopback_capture(
 ) -> Result<CaptureHandle, AudioError> {
     let (ready_tx, ready_rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let health = Arc::new(capture::CaptureHealth::default());
     let job = capture::CaptureJob {
         device: device.map(str::to_owned),
         on_pcm: Box::new(on_pcm),
         stop: Arc::clone(&stop),
         ready: ready_tx,
+        health: Arc::clone(&health),
     };
     let join = std::thread::Builder::new()
         .name("hb-audio-capture".to_owned())
@@ -212,6 +251,7 @@ pub fn start_loopback_capture(
         Ok(()) => Ok(CaptureHandle {
             stop,
             join: Some(join),
+            health,
         }),
         Err(e) => {
             // Setup failed fast: the worker has already sent its verdict and

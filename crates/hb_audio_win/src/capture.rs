@@ -13,9 +13,10 @@
 //! underrun gaps.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
 
@@ -31,6 +32,43 @@ const MAX_SILENCE_CHUNKS_PER_WAKE: usize = 5;
 /// bound against a misbehaving engine spinning the thread.
 const MAX_DRAIN_PACKETS: usize = 64;
 
+/// 采集线程重启退避上限。
+const MAX_RESTART_BACKOFF: Duration = Duration::from_secs(5);
+
+/// 采集健康度：由采集线程写、上层（watchdog / 界面）读。
+///
+/// 存在的原因：采集线程此前遇到 WASAPI 错误（设备失效、默认设备切换、采样率
+/// 被别的程序改、驱动重置）会**静默退出**，会话却仍显示"已连接"、发包为 0，
+/// 用户看到的是"连上了但没声音"，日志里也查不到任何痕迹
+/// （2026-11-08 现场：sent 冻结在 25560，lvl 冻结在 -63，rtt 仍在跳）。
+#[derive(Debug, Default)]
+pub struct CaptureHealth {
+    restarts: AtomicU32,
+    last_error: Mutex<Option<String>>,
+}
+
+impl CaptureHealth {
+    fn note_restart(&self) {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn note_error(&self, msg: String) {
+        if let Ok(mut slot) = self.last_error.lock() {
+            *slot = Some(msg);
+        }
+    }
+
+    /// 采集线程因底层流失效而重建的次数。
+    pub fn restarts(&self) -> u32 {
+        self.restarts.load(Ordering::Relaxed)
+    }
+
+    /// 最近一次采集错误（成功重建后仍保留，便于事后取证）。
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.lock().ok().and_then(|g| g.clone())
+    }
+}
+
 /// User capture callback: HB_FORMAT samples + monotonic ns timestamp.
 pub(crate) type PcmCallback = dyn FnMut(&[f32], u64) + Send;
 
@@ -39,6 +77,8 @@ pub(crate) struct CaptureJob {
     pub(crate) on_pcm: Box<PcmCallback>,
     pub(crate) stop: Arc<AtomicBool>,
     pub(crate) ready: Sender<Result<(), AudioError>>,
+    /// 采集健康度：重启次数与最近一次错误，供上层 watchdog/界面读取。
+    pub(crate) health: Arc<CaptureHealth>,
 }
 
 pub(crate) fn run(job: CaptureJob) {
@@ -47,23 +87,90 @@ pub(crate) fn run(job: CaptureJob) {
         mut on_pcm,
         stop,
         ready,
+        health,
     } = job;
-    match setup(device.as_deref()) {
-        Err(e) => {
-            let _ = ready.send(Err(e));
+
+    // 首次启动：失败要如实回报（界面据此提示"采集设备不可用"）。
+    let mut first = true;
+    // 设备失效后的重连退避：1s → 2s → 4s → 5s 封顶，避免空转。
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return;
         }
-        Ok(mut s) => {
-            if s.audio.start_stream().is_err() {
-                let _ = ready.send(Err(AudioError::Backend(
-                    "loopback capture start_stream failed".to_owned(),
-                )));
-                return;
+        match setup(device.as_deref()) {
+            Err(e) => {
+                if first {
+                    let _ = ready.send(Err(e));
+                    return;
+                }
+                // 重启阶段失败：记下来，退避后重试。**不要退出线程**——
+                // 退出就意味着"连接正常但永远没有声音"（2026-11-08 现场）。
+                health.note_error(format!("采集重建失败：{e}"));
+                if sleep_unless_stopped(&stop, backoff) {
+                    return;
+                }
+                backoff = (backoff * 2).min(MAX_RESTART_BACKOFF);
+                continue;
             }
-            let _ = ready.send(Ok(()));
-            stream_loop(&mut s, &mut on_pcm, &stop);
-            let _ = s.audio.stop_stream();
+            Ok(mut s) => {
+                if s.audio.start_stream().is_err() {
+                    let msg =
+                        AudioError::Backend("loopback capture start_stream failed".to_owned());
+                    if first {
+                        let _ = ready.send(Err(msg));
+                        return;
+                    }
+                    health.note_error(format!("采集重建失败：{msg}"));
+                    if sleep_unless_stopped(&stop, backoff) {
+                        return;
+                    }
+                    backoff = (backoff * 2).min(MAX_RESTART_BACKOFF);
+                    continue;
+                }
+                if first {
+                    let _ = ready.send(Ok(()));
+                    first = false;
+                } else {
+                    health.note_restart();
+                }
+                backoff = Duration::from_secs(1);
+
+                let exit = stream_loop(&mut s, &mut on_pcm, &stop);
+                let _ = s.audio.stop_stream();
+                match exit {
+                    StreamExit::Stopped => return,
+                    StreamExit::Failed(why) => {
+                        health.note_error(format!("采集中断：{why}"));
+                        if sleep_unless_stopped(&stop, backoff) {
+                            return;
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+/// 可被 `stop` 打断的睡眠；返回 true 表示收到停止信号。
+fn sleep_unless_stopped(stop: &AtomicBool, d: Duration) -> bool {
+    let step = Duration::from_millis(50);
+    let mut left = d;
+    while !left.is_zero() {
+        if stop.load(Ordering::Relaxed) {
+            return true;
+        }
+        let s = left.min(step);
+        std::thread::sleep(s);
+        left = left.saturating_sub(s);
+    }
+    stop.load(Ordering::Relaxed)
+}
+
+/// 采集循环退出原因：主动停止（无需重启）还是底层流失效（需要重建）。
+pub(crate) enum StreamExit {
+    Stopped,
+    Failed(String),
 }
 
 /// Everything preallocated at setup; the stream loop must not allocate again.
@@ -172,19 +279,23 @@ fn setup(device: Option<&str>) -> Result<CaptureSetup, AudioError> {
     })
 }
 
-fn stream_loop<F: FnMut(&[f32], u64)>(s: &mut CaptureSetup, on_pcm: &mut F, stop: &AtomicBool) {
+fn stream_loop<F: FnMut(&[f32], u64)>(
+    s: &mut CaptureSetup,
+    on_pcm: &mut F,
+    stop: &AtomicBool,
+) -> StreamExit {
     // Monotonic capture timeline in ns: anchored to the WASAPI QPC timestamp
     // of the first real packet, then advanced per emitted frame.
     let mut next_ts: u64 = 0;
     let mut anchor: Option<(u64, Instant)> = None;
     loop {
         if stop.load(Ordering::Relaxed) {
-            return;
+            return StreamExit::Stopped;
         }
         match s.event.wait_for_event(WAIT_TIMEOUT_MS) {
             Ok(()) => {
-                if !drain(s, on_pcm, stop, &mut next_ts, &mut anchor) {
-                    return;
+                if let Some(why) = drain(s, on_pcm, stop, &mut next_ts, &mut anchor) {
+                    return StreamExit::Failed(why);
                 }
             }
             // Loopback is not signaled while the render device is silent:
@@ -192,35 +303,37 @@ fn stream_loop<F: FnMut(&[f32], u64)>(s: &mut CaptureSetup, on_pcm: &mut F, stop
             Err(WasapiError::EventTimeout) => {
                 emit_silence(s, on_pcm, &mut next_ts, &mut anchor);
             }
-            Err(_) => return, // event/stream invalid
+            // 事件句柄失效（设备失效/驱动重置）：必须重建，不能静默退出。
+            Err(e) => return StreamExit::Failed(format!("event: {e}")),
         }
     }
 }
 
-/// Drain all pending packets. Returns false when the stream is gone or `stop`
-/// was set (caller exits the loop).
+/// Drain all pending packets. Returns `None` on success, or the failure reason
+/// when the stream is gone (device removed / format changed / driver reset) —
+/// the caller rebuilds the capture rather than dying silently.
 fn drain<F: FnMut(&[f32], u64)>(
     s: &mut CaptureSetup,
     on_pcm: &mut F,
     stop: &AtomicBool,
     next_ts: &mut u64,
     anchor: &mut Option<(u64, Instant)>,
-) -> bool {
+) -> Option<String> {
     for _ in 0..MAX_DRAIN_PACKETS {
         if stop.load(Ordering::Relaxed) {
-            return false;
+            return None;
         }
         let size = match s.capture.get_next_packet_size() {
             Ok(Some(n)) => n,
-            Ok(None) => return true, // exclusive mode packets: not our stream type
-            Err(_) => return false,  // stream invalidated (e.g. device removed)
+            Ok(None) => return None, // exclusive mode packets: not our stream type
+            Err(e) => return Some(format!("get_next_packet_size: {e}")),
         };
         if size == 0 {
-            return true;
+            return None;
         }
         let (frames, info) = match s.capture.read_from_device(&mut s.byte_scratch) {
             Ok(x) => x,
-            Err(_) => return false,
+            Err(e) => return Some(format!("read_from_device: {e}")),
         };
         if frames == 0 {
             continue;
@@ -254,7 +367,7 @@ fn drain<F: FnMut(&[f32], u64)>(
             *next_ts = ts_emit.saturating_add(frame_dur_ns(n_out));
         }
     }
-    true
+    None
 }
 
 /// Synthesize silence until the emitted timeline catches up with "now"

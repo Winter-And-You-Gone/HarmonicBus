@@ -574,9 +574,9 @@ class _SenderPageState extends State<SenderPage> {
                 ),
               ],
             ),
-            if (running &&
-                ss.link != SenderLinkState.connected &&
-                ss.lastError != null)
+            // 采集中断时 link 仍是 connected（控制通道活着），所以这里不能
+            // 只在"未连接"时提示，否则"已连接但没声音"永远不显示原因。
+            if (running && ss.lastError != null)
               Padding(
                 padding: const EdgeInsets.only(top: Dimens.sm),
                 child: Row(

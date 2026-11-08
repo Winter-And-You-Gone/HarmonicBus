@@ -28,6 +28,12 @@ use hb_net::{AudioSocket, ClientConfig, ClientEvent, ControlClient};
 use super::pcm_ring::{PcmRingTx, pcm_ring};
 use super::snapshot::TxShared;
 
+/// 音频管线停顿判定阈值：运行中超过这个时长没有 PCM 就报警。
+///
+/// 采集层在设备静音时会合成静音块，所以"这段时间没有任何 PCM"等价于
+/// **管线断了**，不是"系统没在放歌"。
+const STALL_SECS: u64 = 3;
+
 /// 1 s of frames in the capture→sender ring (worst-case absorption while the
 /// sender thread stalls; same sizing as the host wiring).
 const RING_FRAMES: usize = 48_000;
@@ -241,6 +247,8 @@ impl SenderCore {
                     let mut cur_session = 0u32;
                     let mut scratch: Vec<f32> = Vec::with_capacity(SCRATCH_SAMPLES);
                     let mut last_stats = Instant::now();
+                    // 上一块 PCM 的时刻：停顿判定用（见 STALL_SECS）。
+                    let mut last_pcm = Instant::now();
                     loop {
                         if stop.load(Ordering::SeqCst) {
                             break;
@@ -272,6 +280,7 @@ impl SenderCore {
                             shared.stale_drops.fetch_add(stale, Ordering::Relaxed);
                         }
                         if let Some((ts, _frames)) = ring_rx.pop(&mut scratch) {
+                            last_pcm = Instant::now();
                             if let Some(e) = &mut engine {
                                 let target =
                                     SocketAddr::new(peer_ip, port_cur.load(Ordering::SeqCst));
@@ -285,6 +294,15 @@ impl SenderCore {
                         if last_stats.elapsed() >= Duration::from_secs(1) {
                             last_stats += Duration::from_secs(1);
                             shared.pcm_drops.store(ring_rx.dropped(), Ordering::Relaxed);
+                            // 停顿看门狗：把"静默死亡"变成可见的错误。
+                            let idle = last_pcm.elapsed();
+                            shared.pcm_idle_ms.store(
+                                u32::try_from(idle.as_millis()).unwrap_or(u32::MAX),
+                                Ordering::Relaxed,
+                            );
+                            shared
+                                .capture_stalled
+                                .store(idle >= Duration::from_secs(STALL_SECS), Ordering::Relaxed);
                             if let Some(e) = &engine {
                                 let st = e.stats();
                                 shared

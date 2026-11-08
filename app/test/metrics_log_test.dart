@@ -127,6 +127,8 @@ void main() {
     expect(line, contains('jitter=8.2'));
     expect(line, contains('buf=21.7'));
     expect(line, contains('loss=0.12'));
+    // 静音状态必须落盘：电平是增益前测的，被静音时看不出异常
+    expect(line, contains('muted=false'));
     expect(line, contains('under=1'));
     expect(line, contains('over=0'));
     expect(line, contains('drift=-18'));

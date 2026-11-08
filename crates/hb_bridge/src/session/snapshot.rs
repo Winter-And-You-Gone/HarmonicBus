@@ -2,7 +2,7 @@
 //! pushers / tests. Non-RT paths only (1 Hz cadence on both sides).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use hb_core::types::SourceStats;
 
@@ -60,4 +60,61 @@ pub(crate) struct TxShared {
     /// reason or busy rejection. Cleared on a successful connect. Read by the
     /// sender-page hint and the diagnostics panel.
     pub last_error: Mutex<Option<String>>,
+    /// 音频管线停顿标志：运行中连续 [`STALL_SECS`] 没有收到任何 PCM。
+    ///
+    /// 采集层在设备静音时会合成静音块，所以"没有 PCM"只可能是管线断了
+    /// （采集线程退出、设备被拔、驱动重置、JNI 喂数据停止）。
+    /// 2026-11-08 现场：采集线程静默退出，界面仍显示"已连接"、发包为 0，
+    /// 用户只看到"连上了但没声音"，日志里也没有任何错误。
+    pub capture_stalled: AtomicBool,
+    /// 距上一块 PCM 的毫秒数（诊断用；停顿解除后归零）。
+    pub pcm_idle_ms: AtomicU32,
+}
+
+impl TxShared {
+    /// 界面上要显示的发送端错误：**采集中断优先于连接类错误**。
+    ///
+    /// 采集中断时控制通道仍然连着（link=connected），界面若只显示连接类
+    /// 错误，用户面对的就是"已连接但没声音"且看不到任何原因
+    /// （2026-11-08 现场，sent 冻结在 25560）。
+    pub fn effective_error(&self) -> Option<String> {
+        if self.capture_stalled.load(Ordering::Relaxed) {
+            let secs = self.pcm_idle_ms.load(Ordering::Relaxed).max(1000) / 1000;
+            Some(format!(
+                "音频采集中断（{secs} 秒无数据）：请重新选择采集设备或重开一次发送"
+            ))
+        } else {
+            self.last_error.lock().map(|g| g.clone()).unwrap_or(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_error_prefers_capture_stall_over_connection_state() {
+        let shared = TxShared::default();
+        assert_eq!(shared.effective_error(), None);
+
+        // 连接类错误：照常显示
+        *shared.last_error.lock().unwrap() = Some("连接断开：Timeout".to_owned());
+        assert_eq!(
+            shared.effective_error().as_deref(),
+            Some("连接断开：Timeout")
+        );
+
+        // 采集中断：即使 link=connected（没有连接类错误）也要报出来
+        *shared.last_error.lock().unwrap() = None;
+        shared.capture_stalled.store(true, Ordering::Relaxed);
+        shared.pcm_idle_ms.store(3_400, Ordering::Relaxed);
+        let msg = shared.effective_error().expect("停顿必须产生错误提示");
+        assert!(msg.contains("音频采集中断"), "{msg}");
+        assert!(msg.contains("3 秒"), "{msg}");
+
+        // 恢复后回到连接类错误（此处为无）
+        shared.capture_stalled.store(false, Ordering::Relaxed);
+        assert_eq!(shared.effective_error(), None);
+    }
 }
