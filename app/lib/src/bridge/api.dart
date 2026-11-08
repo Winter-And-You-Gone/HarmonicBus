@@ -32,10 +32,6 @@ enum JitterTier {
   bool get isAuto => this == JitterTier.auto;
 }
 
-/// 链路质量分档，对齐 `hb_bridge::api::quality::LinkQuality`（好/中/差）。
-/// 顺序即严重度：聚合多源时取枚举序号最大者。
-enum LinkQuality { good, fair, poor }
-
 /// 每源快照（对应 hb_core SourceStats）。
 class SourceSnapshot {
   const SourceSnapshot({
@@ -323,8 +319,9 @@ abstract class HarmonicBusBridge {
   /// 引擎在会话构造期固定水位，运行中的会话不会被热改。
   void setJitterTargetNow(double jitterMs);
 
-  /// 用接收端视角的实测值（SourceStats）做链路质量分档。
-  LinkQuality linkQuality({
+  /// 用接收端视角的实测值（SourceStats）算链路质量分（0–100，越高越好；
+  /// 0 = 无法判断）。
+  int linkScore({
     required double rttMs,
     required double jitterMs,
     required double lossPct,

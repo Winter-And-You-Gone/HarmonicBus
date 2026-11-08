@@ -339,7 +339,7 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
     final running = widget.snapshot.running;
-    final quality = _worstLinkQuality(bridge, widget.snapshot.sources);
+    final score = _worstLinkScore(bridge, widget.snapshot.sources);
     // 自适应时展示引擎当前选中的值（取各源实测均值，
     // 没有源时退回起烋）；固定档仍用设定值。
     final autoTier = settings.jitterTier == JitterTier.auto;
@@ -384,13 +384,10 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
                         ),
                         if (running)
                           StatusBadge(
-                            label: quality == null
-                                ? s.linkQualityWaiting
-                                : s.linkQualityFmt.replaceFirst(
-                                    '{q}',
-                                    _qualityLabel(s, quality),
-                                  ),
-                            tone: _qualityTone(quality),
+                            label: score == null
+                                ? s.linkScoreWaiting
+                                : s.linkScoreFmt.replaceFirst('{v}', '$score'),
+                            tone: _scoreTone(score),
                           ),
                       ],
                     ),
@@ -564,35 +561,27 @@ class _ReceiverHeaderState extends State<_ReceiverHeader> {
     );
   }
 
-  /// 多源时取最差一档（保守展示），空源返回 null。
-  LinkQuality? _worstLinkQuality(
-    HarmonicBusBridge bridge,
-    List<SourceSnapshot> sources,
-  ) {
-    LinkQuality? worst;
+  /// 多源时取**最低分**（最弱的一路决定体验），空源返回 null。
+  int? _worstLinkScore(HarmonicBusBridge bridge, List<SourceSnapshot> sources) {
+    int? worst;
     for (final source in sources) {
-      final quality = bridge.linkQuality(
+      final score = bridge.linkScore(
         rttMs: source.rttMs,
         jitterMs: source.jitterMs,
         lossPct: source.lossPct,
       );
-      if (worst == null || quality.index > worst.index) worst = quality;
+      if (worst == null || score < worst) worst = score;
     }
     return worst;
   }
 
-  String _qualityLabel(Strings s, LinkQuality quality) => switch (quality) {
-    LinkQuality.good => s.linkQualityGood,
-    LinkQuality.fair => s.linkQualityFair,
-    LinkQuality.poor => s.linkQualityPoor,
-  };
-
-  BadgeTone _qualityTone(LinkQuality? quality) => switch (quality) {
-    null => BadgeTone.neutral,
-    LinkQuality.good => BadgeTone.ok,
-    LinkQuality.fair => BadgeTone.warn,
-    LinkQuality.poor => BadgeTone.bad,
-  };
+  /// 分数 → 徽章配色：≥80 好、≥60 中、其余差。
+  BadgeTone _scoreTone(int? score) {
+    if (score == null) return BadgeTone.neutral;
+    if (score >= 80) return BadgeTone.ok;
+    if (score >= 60) return BadgeTone.warn;
+    return BadgeTone.bad;
+  }
 }
 
 /// 运行设置卡片里的只读事实行（图标 + 短文案）。长度上限防止超长群组名

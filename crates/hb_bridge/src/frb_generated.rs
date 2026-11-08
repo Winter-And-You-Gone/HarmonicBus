@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 645277021;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -213700710;
 
 // Section: executor
 
@@ -254,14 +254,14 @@ fn wire__crate__api__init_app_impl(
         },
     )
 }
-fn wire__crate__api__quality__link_quality_impl(
+fn wire__crate__api__quality__link_score_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "link_quality",
+            debug_name: "link_score",
             port: None,
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
@@ -280,7 +280,7 @@ fn wire__crate__api__quality__link_quality_impl(
             let api_loss_pct = <f32>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>(crate::api::quality::link_quality(
+                let output_ok = Ok::<_, ()>(crate::api::quality::link_score(
                     api_rtt_ms,
                     api_jitter_ms,
                     api_loss_pct,
@@ -1286,26 +1286,6 @@ impl SseDecode for f32 {
     }
 }
 
-impl SseDecode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
-    }
-}
-
-impl SseDecode for crate::api::quality::LinkQuality {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <i32>::sse_decode(deserializer);
-        return match inner {
-            0 => crate::api::quality::LinkQuality::Good,
-            1 => crate::api::quality::LinkQuality::Fair,
-            2 => crate::api::quality::LinkQuality::Poor,
-            _ => unreachable!("Invalid variant for LinkQuality: {}", inner),
-        };
-    }
-}
-
 impl SseDecode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1551,6 +1531,13 @@ impl SseDecode for crate::api::presence::WantedReceiver {
     }
 }
 
+impl SseDecode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
+    }
+}
+
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -1701,7 +1688,7 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         2 => wire__crate__api__diagnostics__diagnostics_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__quality__link_quality_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__quality__link_score_impl(ptr, rust_vec_len, data_len),
         8 => wire__crate__api__system__list_audio_devices_impl(ptr, rust_vec_len, data_len),
         28 => wire__crate__api__receiver__set_jitter_target_now_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
@@ -1771,28 +1758,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::discovery::DiscoverySession>
     for crate::api::discovery::DiscoverySession
 {
     fn into_into_dart(self) -> crate::api::discovery::DiscoverySession {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::quality::LinkQuality {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        match self {
-            Self::Good => 0.into_dart(),
-            Self::Fair => 1.into_dart(),
-            Self::Poor => 2.into_dart(),
-            _ => unreachable!(),
-        }
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::quality::LinkQuality
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::quality::LinkQuality>
-    for crate::api::quality::LinkQuality
-{
-    fn into_into_dart(self) -> crate::api::quality::LinkQuality {
         self
     }
 }
@@ -2114,30 +2079,6 @@ impl SseEncode for f32 {
     }
 }
 
-impl SseEncode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
-    }
-}
-
-impl SseEncode for crate::api::quality::LinkQuality {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(
-            match self {
-                crate::api::quality::LinkQuality::Good => 0,
-                crate::api::quality::LinkQuality::Fair => 1,
-                crate::api::quality::LinkQuality::Poor => 2,
-                _ => {
-                    unimplemented!("");
-                }
-            },
-            serializer,
-        );
-    }
-}
-
 impl SseEncode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2322,6 +2263,13 @@ impl SseEncode for crate::api::presence::WantedReceiver {
         <String>::sse_encode(self.host, serializer);
         <u16>::sse_encode(self.port, serializer);
         <String>::sse_encode(self.address, serializer);
+    }
+}
+
+impl SseEncode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
     }
 }
 

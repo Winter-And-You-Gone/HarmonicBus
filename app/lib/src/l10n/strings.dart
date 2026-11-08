@@ -101,11 +101,10 @@ class Strings {
     required this.captureState,
     required this.chartWindow,
     required this.openLogs,
-    required this.linkQualityFmt,
-    required this.linkQualityGood,
-    required this.linkQualityFair,
-    required this.linkQualityPoor,
-    required this.linkQualityWaiting,
+    required this.linkScoreFmt,
+    required this.linkScoreWaiting,
+    required this.linkScoreHint,
+    required this.linkScoreLabel,
     required this.bluetoothWarning,
     required this.errControlPortBusy,
     required this.errAudioPortBusy,
@@ -317,11 +316,10 @@ class Strings {
   final String openLogs;
 
   /// '{q}' 为链路质量（好/中/差）。
-  final String linkQualityFmt;
-  final String linkQualityGood;
-  final String linkQualityFair;
-  final String linkQualityPoor;
-  final String linkQualityWaiting;
+  final String linkScoreFmt;
+  final String linkScoreWaiting;
+  final String linkScoreHint;
+  final String linkScoreLabel;
 
   /// 接收端默认输出为蓝牙时的延迟黄条。
   final String bluetoothWarning;
@@ -450,11 +448,10 @@ class Strings {
     captureState: '采集状态',
     chartWindow: '最近 5 分钟',
     openLogs: '打开日志目录',
-    linkQualityFmt: '链路 {q}',
-    linkQualityGood: '好',
-    linkQualityFair: '中',
-    linkQualityPoor: '差',
-    linkQualityWaiting: '链路 —',
+    linkScoreFmt: '链路 {v} 分',
+    linkScoreWaiting: '链路 —',
+    linkScoreHint: '链路质量分（0–100，越高越好）',
+    linkScoreLabel: '质量分',
     bluetoothWarning:
         '当前默认输出是蓝牙设备，无线音频会额外增加 100 ms 以上的延迟；建议接收端改用有线或 5 GHz Wi-Fi 音箱。',
     errControlPortBusy: '控制端口 46000 已被占用，请关闭占用该端口的程序后重试。',
@@ -577,11 +574,10 @@ class Strings {
     captureState: 'Capture',
     chartWindow: 'Last 5 min',
     openLogs: 'Open log folder',
-    linkQualityFmt: 'Link {q}',
-    linkQualityGood: 'good',
-    linkQualityFair: 'fair',
-    linkQualityPoor: 'poor',
-    linkQualityWaiting: 'Link —',
+    linkScoreFmt: 'Link {v}/100',
+    linkScoreWaiting: 'Link —',
+    linkScoreHint: 'Link quality score (0–100, higher is better)',
+    linkScoreLabel: 'Quality score',
     bluetoothWarning: 'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
     errControlPortBusy: 'Control port 46000 is already in use. Close the program using it and try again.',
     errAudioPortBusy: 'Audio port 46001 is already in use. Close the program using it and try again.',

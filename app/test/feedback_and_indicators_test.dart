@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
-import 'package:harmonic_bus/src/bridge/api.dart';
 import 'package:harmonic_bus/src/bridge/desktop_shell.dart';
 import 'package:harmonic_bus/src/bridge/mock_bridge.dart';
 import 'package:harmonic_bus/src/pages/receiver_page.dart';
@@ -112,7 +111,7 @@ void main() {
   });
 
   testWidgets('接收端：启动后顶部显示链路质量徽章（最差源聚合）', (tester) async {
-    final bridge = MockBridge(linkQualityOverride: LinkQuality.poor);
+    final bridge = MockBridge(linkScoreOverride: 20);
     await pumpApp(tester, bridge);
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
@@ -120,15 +119,15 @@ void main() {
 
     await tester.tap(find.text('启动接收'));
     await tester.pump();
-    expect(find.text('链路 差'), findsOneWidget);
+    expect(find.text('链路 20 分'), findsOneWidget);
 
     await tester.tap(find.text('停止接收'));
     await tester.pump();
-    expect(find.text('链路 差'), findsNothing);
+    expect(find.text('链路 20 分'), findsNothing);
   });
 
   testWidgets('窄屏（360dp）接收端头部不溢出', (tester) async {
-    final bridge = MockBridge(linkQualityOverride: LinkQuality.poor);
+    final bridge = MockBridge(linkScoreOverride: 20);
     await pumpApp(tester, bridge);
     await tester.tap(find.byKey(navReceiveKey));
     await tester.pumpAndSettle();
@@ -142,7 +141,7 @@ void main() {
     await tester.tap(find.text('启动接收'));
     await tester.pump();
     // 溢出会以 FlutterError 让本测试失败；徽章与按钮都应仍在。
-    expect(find.text('链路 差'), findsOneWidget);
+    expect(find.text('链路 20 分'), findsOneWidget);
     expect(find.text('停止接收'), findsOneWidget);
     await tester.tap(find.text('停止接收'));
     await tester.pump();

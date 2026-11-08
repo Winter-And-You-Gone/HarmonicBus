@@ -396,13 +396,11 @@ class RealBridge implements HarmonicBusBridge {
   }
 
   @override
-  LinkQuality linkQuality({
+  int linkScore({
     required double rttMs,
     required double jitterMs,
     required double lossPct,
-  }) => mapLinkQuality(
-    gen.linkQuality(rttMs: rttMs, jitterMs: jitterMs, lossPct: lossPct),
-  );
+  }) => gen.linkScore(rttMs: rttMs, jitterMs: jitterMs, lossPct: lossPct);
 
   @override
   Future<bool> defaultOutputIsBluetooth() => gen.defaultOutputIsBluetooth();
@@ -708,15 +706,6 @@ class RealBridge implements HarmonicBusBridge {
         address: receiver.address,
         stale: receiver.stale,
       );
-
-  /// Rust `LinkQuality` → UI 分档（字段语义一致，仅解耦生成代码）。
-  @visibleForTesting
-  static LinkQuality mapLinkQuality(gen.LinkQuality quality) =>
-      switch (quality) {
-        gen.LinkQuality.good => LinkQuality.good,
-        gen.LinkQuality.fair => LinkQuality.fair,
-        gen.LinkQuality.poor => LinkQuality.poor,
-      };
 
   @visibleForTesting
   static SourceSnapshot mapSourceSnapshot(gen.SourceSnapshot s) =>

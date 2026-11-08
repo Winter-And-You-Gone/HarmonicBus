@@ -7,36 +7,17 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `jitter_score`, `lerp_score`, `loss_score`, `rtt_score`
 
-/// Classify a link from its latest RTT, jitter and packet-loss measurements.
+/// 链路质量分（0–100，越高越好）：抖动 55%、丢包 30%、RTT 15%。
 ///
-/// Thresholds are derived from docs/latency-budget.md (wired ≤50 ms, 5 GHz
-/// WiFi ≤90 ms). RTT is a round trip, so `Good` requires ≤30 ms — that leaves
-/// the WiFi budget room for the 40 ms jitter buffer plus capture/playback.
-/// `Fair` covers ≤80 ms; anything worse is `Poor`. PCM v1 has no PLC, so
-/// 0.5 % loss is already audible; 2 % is the fair/poor line.
-///
-/// Non-finite inputs (sensor not ready / NaN) and values outside the valid
-/// range degrade to `Poor` rather than panicking.
-LinkQuality linkQuality({
+/// 非有限值（传感器未就绪 / NaN）返回 0 分，不 panic。
+int linkScore({
   required double rttMs,
   required double jitterMs,
   required double lossPct,
-}) => RustLib.instance.api.crateApiQualityLinkQuality(
+}) => RustLib.instance.api.crateApiQualityLinkScore(
   rttMs: rttMs,
   jitterMs: jitterMs,
   lossPct: lossPct,
 );
-
-/// Coarse link-quality bucket.
-enum LinkQuality {
-  /// 好: comfortable headroom inside the latency budget.
-  good,
-
-  /// 中: usable, but the jitter buffer may need to work harder.
-  fair,
-
-  /// 差: audible loss/latency risk; the UI should warn.
-  poor,
-}

@@ -18,7 +18,7 @@ class MockBridge implements HarmonicBusBridge {
     List<DiscoveredHost>? discoveredHosts,
     this.discoveryStartError,
     this.bluetoothOutput = false,
-    this.linkQualityOverride,
+    this.linkScoreOverride,
   }) : discoveredHosts = discoveredHosts ?? defaultDiscoveredHosts;
 
   /// 非空时 `startReceiver` 抛出该错误（模拟端口占用/设备缺失）。
@@ -36,8 +36,8 @@ class MockBridge implements HarmonicBusBridge {
   /// `defaultOutputIsBluetooth` 的返回值（模拟蓝牙默认输出）。
   final bool bluetoothOutput;
 
-  /// 非空时 `linkQuality` 恒返回该档（UI 徽章测试）。
-  final LinkQuality? linkQualityOverride;
+  /// 非空时 `linkScore` 恒返回该分数（UI 徽章测试）。
+  final int? linkScoreOverride;
 
   static const defaultDiscoveredHosts = <DiscoveredHost>[
     DiscoveredHost(
@@ -228,24 +228,40 @@ class MockBridge implements HarmonicBusBridge {
   /// 与 `crates/hb_bridge/src/api/quality.rs` 同阈值；生产走 Rust 函数，
   /// 这里只为 Mock/测试提供确定性分档。
   @override
-  LinkQuality linkQuality({
+  int linkScore({
     required double rttMs,
     required double jitterMs,
     required double lossPct,
-  }) {
-    final override = linkQualityOverride;
-    if (override != null) return override;
-    if (!rttMs.isFinite || !jitterMs.isFinite || !lossPct.isFinite) {
-      return LinkQuality.poor;
-    }
-    final rtt = rttMs < 0 ? 0.0 : rttMs;
-    final jitter = jitterMs < 0 ? 0.0 : jitterMs;
-    final loss = lossPct < 0 ? 0.0 : lossPct;
-    // 与 hb_bridge::api::quality 同门槛：抖动门槛按「缓冲能吸收多少」定，
-    // 不是网络理想值（40ms 目标水位能吸收 ~35ms 抖动）。
-    if (loss <= 0.5 && rtt <= 30 && jitter <= 35) return LinkQuality.good;
-    if (loss <= 2 && rtt <= 80 && jitter <= 80) return LinkQuality.fair;
-    return LinkQuality.poor;
+  }) => linkScoreOverride ?? _scoreFrom(rttMs, jitterMs, lossPct);
+
+  /// 与 `quality.rs` 同口径的简化实现（仅给 Mock/测试用）。
+  static int _scoreFrom(double rttMs, double jitterMs, double lossPct) {
+    if (!rttMs.isFinite || !jitterMs.isFinite || !lossPct.isFinite) return 0;
+    double jf = jitterMs <= 35
+        ? 100
+        : jitterMs <= 150
+        ? 100 + (30 - 100) * ((jitterMs - 35) / 115)
+        : 30 + (0 - 30) * ((jitterMs - 150) / 150).clamp(0.0, 1.0);
+    double lf = lossPct <= 0.1
+        ? 100
+        : lossPct <= 2
+        ? 100 + (60 - 100) * ((lossPct - 0.1) / 1.9)
+        : 60 + (0 - 60) * ((lossPct - 2) / 3).clamp(0.0, 1.0);
+    double rf = rttMs <= 30
+        ? 100
+        : rttMs <= 80
+        ? 100 + (70 - 100) * ((rttMs - 30) / 50)
+        : 70 + (0 - 70) * ((rttMs - 80) / 120).clamp(0.0, 1.0);
+    jf = jf.clamp(0.0, 100.0);
+    lf = lf.clamp(0.0, 100.0);
+    rf = rf.clamp(0.0, 100.0);
+    if (jf <= 0 || lf <= 0 || rf <= 0) return 0;
+    final v =
+        100 *
+        math.pow(jf / 100, 0.55) *
+        math.pow(lf / 100, 0.30) *
+        math.pow(rf / 100, 0.15);
+    return v.round().clamp(0, 100);
   }
 
   @override

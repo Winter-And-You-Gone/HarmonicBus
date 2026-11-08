@@ -69,12 +69,11 @@ export interface StringsTable {
   linkConnected: string;
   linkConnecting: string;
   linkIdle: string;
-  linkQualityFair: string;
-  linkQualityFmt: string;
-  linkQualityGood: string;
-  linkQualityPoor: string;
-  linkQualityWaiting: string;
   linkReconnecting: string;
+  linkScoreFmt: string;
+  linkScoreHint: string;
+  linkScoreLabel: string;
+  linkScoreWaiting: string;
   logsDesc: string;
   logsTitle: string;
   loopbackBlocked: string;
@@ -125,7 +124,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkQualityFair', 'linkQualityFmt', 'linkQualityGood', 'linkQualityPoor', 'linkQualityWaiting', 'linkReconnecting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'captureState', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceGroupDesc', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchFailed', 'deviceSwitchSaved', 'deviceUnsupported', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreHint', 'linkScoreLabel', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runningSourcesFmt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusNotRunning', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   autoSaveHint: '设置会即时保存，无需手动确认',
@@ -193,12 +192,11 @@ export const ZH: StringsTable = {
   linkConnected: '已连接',
   linkConnecting: '连接中',
   linkIdle: '未连接',
-  linkQualityFair: '中',
-  linkQualityFmt: '链路 {q}',
-  linkQualityGood: '好',
-  linkQualityPoor: '差',
-  linkQualityWaiting: '链路 —',
   linkReconnecting: '重连中',
+  linkScoreFmt: '链路 {v} 分',
+  linkScoreHint: '链路质量分（0–100，越高越好）',
+  linkScoreLabel: '质量分',
+  linkScoreWaiting: '链路 —',
   logsDesc: '打开日志文件夹（软件安装目录下，只保留最近一天）。',
   logsTitle: '日志目录',
   loopbackBlocked: '已拒绝：本机正在接收这台设备的音频，再向它发送会形成回路哮叫。这是安全限制，不能手动绕过。',
@@ -315,12 +313,11 @@ export const EN: StringsTable = {
   linkConnected: 'Connected',
   linkConnecting: 'Connecting',
   linkIdle: 'Offline',
-  linkQualityFair: 'fair',
-  linkQualityFmt: 'Link {q}',
-  linkQualityGood: 'good',
-  linkQualityPoor: 'poor',
-  linkQualityWaiting: 'Link —',
   linkReconnecting: 'Reconnecting',
+  linkScoreFmt: 'Link {v}/100',
+  linkScoreHint: 'Link quality score (0–100, higher is better)',
+  linkScoreLabel: 'Quality score',
+  linkScoreWaiting: 'Link —',
   logsDesc: 'Open the log folder (inside the app folder; keeps the last 24 hours).',
   logsTitle: 'Log folder',
   loopbackBlocked: 'Blocked: this device is already sending audio to you, so sending back would create a feedback loop. This is a safety limit and cannot be overridden.',
