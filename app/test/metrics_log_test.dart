@@ -135,6 +135,7 @@ void main() {
     expect(line, contains('lvl=-25.4'));
     expect(line, contains('gapMax=37'));
     expect(line, contains('gapAvg=8.6'));
+    expect(line, contains('ingress='));
     // 名字里的引号要转义，避免污染日志解析
     expect(line, contains('"""'));
   });

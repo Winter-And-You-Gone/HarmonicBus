@@ -251,6 +251,8 @@ impl ReceiverSession {
                         avg_arrival_gap_ms: shared.avg_arrival_gap_us.load(Ordering::Relaxed)
                             as f32
                             / 1000.0,
+                        max_ingress_ms: shared.ingress_max_us.load(Ordering::Relaxed) as f32
+                            / 1000.0,
                     };
                     if sink.add(snap).is_err() {
                         return; // Dart listener closed

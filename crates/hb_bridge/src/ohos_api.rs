@@ -118,7 +118,7 @@ pub unsafe extern "C" fn hb_receiver_snapshot(handle: *mut c_char) -> *mut c_cha
     let items: Vec<String> = sources.iter().map(source_json).collect();
     drop(sources);
     let json = format!(
-        "{{\"running\":{},\"sources\":[{}],\"maxArrivalGapMs\":{:.3},\"avgArrivalGapMs\":{:.3}}}",
+        "{{\"running\":{},\"sources\":[{}],\"maxArrivalGapMs\":{:.3},\"avgArrivalGapMs\":{:.3},\"maxIngressMs\":{:.3}}}",
         running,
         items.join(","),
         shared
@@ -127,6 +127,10 @@ pub unsafe extern "C" fn hb_receiver_snapshot(handle: *mut c_char) -> *mut c_cha
             / 1000.0,
         shared
             .avg_arrival_gap_us
+            .load(std::sync::atomic::Ordering::Relaxed) as f32
+            / 1000.0,
+        shared
+            .ingress_max_us
             .load(std::sync::atomic::Ordering::Relaxed) as f32
             / 1000.0,
     );

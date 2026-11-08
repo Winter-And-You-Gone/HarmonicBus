@@ -128,7 +128,10 @@ class MetricsRecorder {
       'drift=${s.driftPpm.toStringAsFixed(0)} '
       'lvl=${s.levelDbfs.toStringAsFixed(1)} '
       'gapMax=${snapshot.maxArrivalGapMs.toStringAsFixed(0)} '
-      'gapAvg=${snapshot.avgArrivalGapMs.toStringAsFixed(1)}';
+      'gapAvg=${snapshot.avgArrivalGapMs.toStringAsFixed(1)} '
+      // 区分「网络断档」与「我们自己的接收线程被卡住」：ping 干净而 gapMax 大
+      // 时，看这个值——大就是宿主侧出队延迟（2026-11-08 排查）。
+      'ingress=${snapshot.maxIngressMs.toStringAsFixed(1)}';
 
   /// 移动端：每秒一行写进 AppLogs（`src=` 前缀便于 grep）。
   void _recordToLog(ReceiverSnapshot snapshot) {

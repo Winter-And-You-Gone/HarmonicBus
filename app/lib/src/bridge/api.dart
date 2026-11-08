@@ -107,6 +107,7 @@ class ReceiverSnapshot {
     required this.sources,
     this.maxArrivalGapMs = 0,
     this.avgArrivalGapMs = 0,
+    this.maxIngressMs = 0,
   });
 
   /// 引擎未运行时的空快照。
@@ -127,6 +128,10 @@ class ReceiverSnapshot {
   /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：
   /// max 量化链路断档时长（现场 0.4–0.8s 的停顿会直接显形），avg 是常态。
   final double maxArrivalGapMs;
+
+  /// 宿主导入延迟（ms）：socket 收到 → 引擎取出处理的最长时间。
+  /// 与 [maxArrivalGapMs] 一起看可区分「网络断档」与「接收线程被卡住」。
+  final double maxIngressMs;
   final double avgArrivalGapMs;
 }
 

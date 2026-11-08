@@ -35,6 +35,8 @@ export interface ReceiverState {
   sources: SourceStats[];
   maxArrivalGapMs: number;
   avgArrivalGapMs: number;
+  /** 宿主导入延迟（ms）：区分「网络断档」与「接收线程被卡住」。 */
+  maxIngressMs: number;
 }
 
 export interface SenderState {

@@ -46,6 +46,7 @@ void main() {
         running: true,
         maxArrivalGapMs: 412.5,
         avgArrivalGapMs: 3.2,
+        maxIngressMs: 0.8,
         sources: [
           gen.SourceSnapshot(
             streamId: 1,

@@ -440,7 +440,8 @@ struct Index {
           `loss=${source.lossPct.toFixed(2)} muted=${source.muted} ` +
           `under=${source.underruns} over=${source.overruns} ` +
           `drift=${source.driftPpm.toFixed(0)} lvl=${source.levelDbfs.toFixed(1)} ` +
-          `gapMax=${state.maxArrivalGapMs.toFixed(0)} gapAvg=${state.avgArrivalGapMs.toFixed(1)}`,
+          `gapMax=${state.maxArrivalGapMs.toFixed(0)} gapAvg=${state.avgArrivalGapMs.toFixed(1)} ` +
+          `ingress=${state.maxIngressMs.toFixed(1)}`,
       );
     }
     // 自适应档：把引擎实际选中的目标同步到界面/图表基准线。

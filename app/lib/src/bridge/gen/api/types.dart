@@ -20,11 +20,19 @@ class ReceiverSnapshot {
   final double maxArrivalGapMs;
   final double avgArrivalGapMs;
 
+  /// 宿主导入延迟：从 socket 收到包到被引擎取出处理的最长时间（毫秒）。
+  ///
+  /// 与 `max_arrival_gap_ms` 一起看才能区分「网络断档」和「我们自己的接收
+  /// 线程被卡住」：ping 干净而 arrival gap 很大时，就是这个值在报警。
+  /// 0 = 尚无数据。
+  final double maxIngressMs;
+
   const ReceiverSnapshot({
     required this.running,
     required this.sources,
     required this.maxArrivalGapMs,
     required this.avgArrivalGapMs,
+    required this.maxIngressMs,
   });
 
   static Future<ReceiverSnapshot> default_() =>
@@ -35,7 +43,8 @@ class ReceiverSnapshot {
       running.hashCode ^
       sources.hashCode ^
       maxArrivalGapMs.hashCode ^
-      avgArrivalGapMs.hashCode;
+      avgArrivalGapMs.hashCode ^
+      maxIngressMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -45,7 +54,8 @@ class ReceiverSnapshot {
           running == other.running &&
           sources == other.sources &&
           maxArrivalGapMs == other.maxArrivalGapMs &&
-          avgArrivalGapMs == other.avgArrivalGapMs;
+          avgArrivalGapMs == other.avgArrivalGapMs &&
+          maxIngressMs == other.maxIngressMs;
 }
 
 /// 1 Hz sender snapshot: connection/session view + own engine stats.

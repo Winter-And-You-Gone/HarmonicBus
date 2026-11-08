@@ -57,6 +57,12 @@ pub struct ReceiverSnapshot {
     /// avg 反映常态抖动；单位毫秒。0 = 尚无数据。
     pub max_arrival_gap_ms: f32,
     pub avg_arrival_gap_ms: f32,
+    /// 宿主导入延迟：从 socket 收到包到被引擎取出处理的最长时间（毫秒）。
+    ///
+    /// 与 `max_arrival_gap_ms` 一起看才能区分「网络断档」和「我们自己的接收
+    /// 线程被卡住」：ping 干净而 arrival gap 很大时，就是这个值在报警。
+    /// 0 = 尚无数据。
+    pub max_ingress_ms: f32,
 }
 
 /// 1 Hz sender snapshot: connection/session view + own engine stats.
