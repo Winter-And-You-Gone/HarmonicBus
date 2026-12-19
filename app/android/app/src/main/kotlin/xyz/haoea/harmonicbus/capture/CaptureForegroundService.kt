@@ -44,7 +44,7 @@ import kotlin.concurrent.thread
  * steady state (the rare partial-read path copies), no locks, no logging.
  *
  * Teardown order (任务 4): stop reader → join → detach feed → release
- * AudioRecord/projection/WifiLock → stopForeground. The Rust session stop
+ * AudioRecord/projection/WifiLock+WakeLock → stopForeground. The Rust session stop
  * (bye) is issued by the state machine via [NativeCaptureLink.requestStopSession].
  */
 class CaptureForegroundService : Service() {
@@ -54,7 +54,7 @@ class CaptureForegroundService : Service() {
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var audioRecord: AudioRecord? = null
-    private var wifiLockPair: LockPair? = null
+    private var locks: LockPair? = null
     private var feedHolder: FeedHandleHolder? = null
     private var capturing = false
 
@@ -138,12 +138,10 @@ class CaptureForegroundService : Service() {
         audioRecord = record
         Log.i(TAG, "capture: AudioRecord up (encoding=$activeEncoding)")
 
-        // WifiLock WIFI_MODE_FULL_LOW_LATENCY（任务 3）：锁屏后维持低延迟 WiFi；
-        // LockPair 保证 acquire/release 严格配对。
-        val wifi = getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "hb-capture")
-        wifiLock.setReferenceCounted(false)
-        wifiLockPair = LockPair({ wifiLock.acquire() }, { wifiLock.release() }).also { it.acquire() }
+        // WifiLock (WIFI_MODE_FULL_LOW_LATENCY) + PARTIAL_WAKE_LOCK（任务 3）：
+        // 锁屏/Doze 下维持低延迟 WiFi 与采集 reader 线程运行；LockPair 保证
+        // acquire/release 严格配对。
+        acquireLocks()
 
         // Attach the Rust feed (non-RT moment) BEFORE the reader thread exists.
         val holder = FeedHandleHolder(CaptureBridge)
@@ -300,10 +298,48 @@ class CaptureForegroundService : Service() {
             }
         }
         projection = null
-        wifiLockPair?.release() // LockPair: release without acquire is a no-op
-        wifiLockPair = null
+        locks?.release() // LockPair: release without acquire is a no-op
+        locks = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun acquireLocks() {
+        if (locks != null) return
+        val wifi = getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, LOCK_TAG)
+        wifiLock.setReferenceCounted(false)
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, LOCK_TAG)
+        wakeLock.setReferenceCounted(false)
+        // 与 ReceiverForegroundService 同口径：逐锁独立 try/catch，单个平台锁
+        // 异常不会崩服务，也不会导致另一把锁失衡。
+        locks = LockPair(
+            onAcquire = {
+                try {
+                    wifiLock.acquire()
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "WifiLock acquire failed", t)
+                }
+                try {
+                    wakeLock.acquire()
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "WakeLock acquire failed", t)
+                }
+            },
+            onRelease = {
+                try {
+                    wakeLock.release()
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "WakeLock release failed", t)
+                }
+                try {
+                    wifiLock.release()
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "WifiLock release failed", t)
+                }
+            },
+        ).also { it.acquire() }
     }
 
     private fun fail(reason: String) {
@@ -377,6 +413,7 @@ class CaptureForegroundService : Service() {
 
     companion object {
         private const val TAG = "hb-capture"
+        private const val LOCK_TAG = "hb-capture"
         private const val CHANNEL_ID = "hb_capture"
         private const val NOTIFICATION_ID = 0x4842 // "HB"
         private const val JOIN_TIMEOUT_MS = 1_000L

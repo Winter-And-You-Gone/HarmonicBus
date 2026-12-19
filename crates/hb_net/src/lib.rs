@@ -202,7 +202,10 @@ pub const AUDIO_PORT: u16 = 46001;
 /// Idle seconds before a side sends a keepalive ping.
 pub const KEEPALIVE_SECS: u64 = 10;
 /// Seconds without any inbound message before the peer is declared dead.
-pub const TIMEOUT_SECS: u64 = 30;
+/// Tightened from 30s to 15s so half-open dead TCP connections reclaim faster
+/// while still giving a 5s margin after the 10s keepalive ping (clients ping
+/// at 1 Hz, so normal Wi-Fi jitter never approaches this limit).
+pub const TIMEOUT_SECS: u64 = 15;
 /// Seconds a departed source's slot stays reserved for its owner's reconnect.
 pub const GRACE_SECS: u64 = 5;
 /// Sender keepalive ping period (1 Hz).

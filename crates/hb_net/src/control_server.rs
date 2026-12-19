@@ -1,7 +1,7 @@
 //! TCP control server (receiver role). Behavior contract: docs/protocol.md §1.
 //!
 //! Owns: TCP accept, hello→welcome/busy session admission (source slots),
-//! server-side keepalive (idle 10s → send ping; 30s without any inbound
+//! server-side keepalive (idle 10s → send ping; 15s without any inbound
 //! message → kick), `meta_upd` push, `bye` handling, and the 5s post-disconnect
 //! grace period during which a source slot is reserved for a reconnecting
 //! client with the same display name (same `session_id` is re-granted).
@@ -224,7 +224,8 @@ pub struct ServerConfig {
     pub grace: Duration,
     /// Idle duration before the server sends a keepalive ping. Contract: 10s.
     pub keepalive_idle: Duration,
-    /// Inbound silence after which the client is kicked. Contract: 30s.
+    /// Inbound silence after which the client is kicked. Contract: 15s
+    /// (tightened from 30s for faster half-open TCP reclaim).
     pub idle_timeout: Duration,
     /// Max time a connection may spend between accept and `welcome`.
     pub handshake_timeout: Duration,
@@ -255,11 +256,18 @@ impl Default for ServerConfig {
 enum SlotState {
     Live {
         tx: Sender<OutMsg>,
+        stream: Arc<TcpStream>,
     },
     /// Slot reserved for a reconnecting client (same name resumes).
-    Grace {
-        left_ns: u64,
-    },
+    Grace { left_ns: u64 },
+}
+
+struct AdmitOutcome {
+    id: SourceId,
+    generation: u64,
+    resumed: bool,
+    /// Preempted live connection to close outside the registry mutex.
+    replaced: Option<(Sender<OutMsg>, Arc<TcpStream>)>,
 }
 
 struct Slot {
@@ -323,25 +331,35 @@ impl ServerShared {
     }
 
     /// Admission for one `hello`: resume a grace-period slot with the same
-    /// name (same session id), else take an empty slot, else report full.
-    /// Returns `(session_id, generation, resumed)`; the generation increments
-    /// on **every** admit so a connection's reader thread can only end the
-    /// session it was admitted into.
+    /// name (same session id), preempt a still-live slot with the same name
+    /// (half-open TCP / IP roam reconnect without hitting "sources full"),
+    /// else take an empty slot, else report full.
+    /// Returns an [`AdmitOutcome`]; the generation increments on **every**
+    /// admit so a connection's reader thread can only end the session it was
+    /// admitted into.
     fn admit(
         &self,
         name: &str,
         tx: Sender<OutMsg>,
+        stream: Arc<TcpStream>,
         peer: std::net::SocketAddr,
-    ) -> Result<(SourceId, u64, bool), String> {
+    ) -> Result<AdmitOutcome, String> {
         let mut reg = self.registry.lock().unwrap();
         for slot in reg.slots.iter_mut().flatten() {
-            if let SlotState::Grace { .. } = slot.state
-                && slot.name == name
-            {
+            if slot.name == name {
                 slot.generation += 1;
-                slot.state = SlotState::Live { tx };
                 slot.peer = Some(peer);
-                return Ok((slot.id, slot.generation, true));
+                let prev = std::mem::replace(&mut slot.state, SlotState::Live { tx, stream });
+                let replaced = match prev {
+                    SlotState::Live { tx, stream } => Some((tx, stream)),
+                    SlotState::Grace { .. } => None,
+                };
+                return Ok(AdmitOutcome {
+                    id: slot.id,
+                    generation: slot.generation,
+                    resumed: true,
+                    replaced,
+                });
             }
         }
         match reg.slots.iter().position(Option::is_none) {
@@ -357,9 +375,14 @@ impl ServerShared {
                     name: name.to_owned(),
                     peer: Some(peer),
                     generation: 1,
-                    state: SlotState::Live { tx },
+                    state: SlotState::Live { tx, stream },
                 });
-                Ok((id, 1, false))
+                Ok(AdmitOutcome {
+                    id,
+                    generation: 1,
+                    resumed: false,
+                    replaced: None,
+                })
             }
             None => Err("sources full".to_owned()),
         }
@@ -606,8 +629,18 @@ impl ServerShared {
                         self.emit(ServerEvent::Rejected { name, reason });
                         return;
                     }
-                    match self.admit(&name, tx.clone(), peer) {
-                        Ok((id, generation, resumed)) => {
+                    match self.admit(&name, tx.clone(), Arc::clone(&stream), peer) {
+                        Ok(outcome) => {
+                            // 抢占了同名旧 Live 连接：锁外优雅关闭旧会话（通知
+                            // 写线程退出并立即 shutdown 旧 socket，唤醒旧读线程；
+                            // 旧读线程退出时因 generation 过期不会误杀新会话）。
+                            if let Some((old_tx, old_stream)) = outcome.replaced {
+                                let _ = old_tx.send(OutMsg::CloseAfterFlush);
+                                let _ = old_stream.shutdown(std::net::Shutdown::Both);
+                            }
+                            let id = outcome.id;
+                            let generation = outcome.generation;
+                            let resumed = outcome.resumed;
                             let welcome = self.send_to(
                                 &tx,
                                 &ControlMsg::Welcome {
@@ -837,6 +870,7 @@ impl ControlServer {
                         Ok((stream, peer)) => {
                             let _ = stream.set_nodelay(true);
                             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                            enable_tcp_keepalive(&stream);
                             if shared.streams.lock().unwrap().len() >= max_conns {
                                 drop(stream);
                                 continue;
@@ -908,7 +942,7 @@ impl ControlServer {
             let reg = self.shared.registry.lock().unwrap();
             match reg.slots.iter().flatten().find(|s| s.id == session_id) {
                 Some(Slot {
-                    state: SlotState::Live { tx },
+                    state: SlotState::Live { tx, .. },
                     ..
                 }) => tx.clone(),
                 _ => return Err(ServerSendError::NoSession),
@@ -926,7 +960,7 @@ impl ControlServer {
             let reg = self.shared.registry.lock().unwrap();
             match reg.slots.iter().flatten().find(|s| s.id == session_id) {
                 Some(Slot {
-                    state: SlotState::Live { tx },
+                    state: SlotState::Live { tx, .. },
                     generation,
                     ..
                 }) => (tx.clone(), *generation),
@@ -960,7 +994,7 @@ impl ControlServer {
         // 1) 每个在会话中的写线程收到 CloseAfterFlush：把它前面排队的帧写完
         //    再全双工关闭（通道本身在槽位回收后也会 drain，这只是加速收敛）。
         for slot in self.shared.registry.lock().unwrap().slots.iter().flatten() {
-            if let SlotState::Live { tx } = &slot.state {
+            if let SlotState::Live { tx, .. } = &slot.state {
                 let _ = tx.send(OutMsg::CloseAfterFlush);
             }
         }
@@ -998,6 +1032,16 @@ impl Drop for ControlServer {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Best-effort OS TCP SO_KEEPALIVE so half-open dead sockets are also probed
+/// by the kernel stack even before the application-level keepalive fires.
+fn enable_tcp_keepalive(stream: &TcpStream) {
+    let sock = socket2::SockRef::from(stream);
+    let ka = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(crate::KEEPALIVE_SECS))
+        .with_interval(Duration::from_secs(2));
+    let _ = sock.set_tcp_keepalive(&ka);
 }
 
 #[cfg(test)]
@@ -1175,5 +1219,206 @@ mod tests {
         let reborn = ControlServer::bind(addr, 46001, ServerConfig::default())
             .expect("control port must be rebindable immediately after shutdown");
         reborn.shutdown();
+    }
+
+    /// 同名重连抢占 Live 槽位：即使 max_sources 已满，也不会误报 "sources full"，
+    /// 且复用原 session_id（resumed=true）、优雅关闭旧连接、更新 peer。
+    #[test]
+    fn same_name_reconnect_preempts_live_slot_even_when_full() {
+        let cfg = ServerConfig {
+            max_sources: 1,
+            tick: Duration::from_millis(5),
+            ..ServerConfig::default()
+        };
+        let server = ControlServer::bind(SocketAddr::from(([127, 0, 0, 1], 0)), 46001, cfg)
+            .expect("bind ephemeral control port");
+        let addr = server.local_addr();
+
+        // 第一条连接占满唯一的槽位。
+        let mut c1 = TcpStream::connect(addr).expect("connect c1");
+        let hello = frame_control_msg(&ControlMsg::Hello {
+            name: "phone-a".into(),
+            proto: PROTO_VERSION,
+            group: None,
+        })
+        .unwrap();
+        c1.write_all(&hello).unwrap();
+        let mut fr1 = FrameReader::new();
+        let id1 = match fr1.read_frame(&c1, Duration::from_secs(2)).unwrap() {
+            Some(ControlMsg::Welcome { session_id, .. }) => session_id,
+            other => panic!("expected welcome for c1, got {other:?}"),
+        };
+
+        // 异名连接仍应被 "sources full" 拒绝。
+        let mut other = TcpStream::connect(addr).expect("connect other");
+        other
+            .write_all(
+                &frame_control_msg(&ControlMsg::Hello {
+                    name: "phone-b".into(),
+                    proto: PROTO_VERSION,
+                    group: None,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let mut fr_other = FrameReader::new();
+        match fr_other.read_frame(&other, Duration::from_secs(2)).unwrap() {
+            Some(ControlMsg::Busy { reason }) => assert_eq!(reason, "sources full"),
+            msg => panic!("expected busy(sources full), got {msg:?}"),
+        }
+        drop(other);
+
+        // 同名新连接抢占旧 Live 槽位：必须复用 id1 且 resumed=true。
+        let mut c2 = TcpStream::connect(addr).expect("connect c2");
+        let c2_local = c2.local_addr().unwrap();
+        c2.write_all(&hello).unwrap();
+        let mut fr2 = FrameReader::new();
+        let id2 = match fr2.read_frame(&c2, Duration::from_secs(2)).unwrap() {
+            Some(ControlMsg::Welcome { session_id, .. }) => session_id,
+            msg => panic!("expected welcome for preempting c2, got {msg:?}"),
+        };
+        assert_eq!(id2, id1, "同名抢占必须复用原 session_id");
+
+        // 旧连接应被主动关闭（读返回 Err/EOF）。
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut c1_closed = false;
+        while Instant::now() < deadline {
+            if fr1.read_frame(&c1, Duration::from_millis(50)).is_err() {
+                c1_closed = true;
+                break;
+            }
+        }
+        assert!(c1_closed, "被抢占的旧 Live 连接必须被优雅关闭");
+
+        // 事件流中应出现 resumed=true 且带 c2 新 peer 的 SourceJoined，且不能因
+        // 旧读线程迟到退出而发出 SourceLeft 把新会话打回 Grace。
+        let mut saw_preempt_join = false;
+        let mut saw_source_left = false;
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            for ev in server.poll_events() {
+                match ev {
+                    ServerEvent::SourceJoined {
+                        session_id,
+                        name,
+                        resumed,
+                        peer,
+                    } if resumed && name == "phone-a" => {
+                        assert_eq!(session_id, id1);
+                        assert_eq!(peer, c2_local);
+                        saw_preempt_join = true;
+                    }
+                    ServerEvent::SourceLeft { .. } => saw_source_left = true,
+                    _ => {}
+                }
+            }
+            if saw_preempt_join {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_preempt_join, "必须发出 resumed=true 的 SourceJoined");
+        assert!(
+            !saw_source_left,
+            "旧连接被抢占关闭不得发出 SourceLeft 误杀新会话"
+        );
+
+        // 新会话仍处于 Live，能正常接收 meta_upd。
+        server
+            .push_meta(id2, -3.0, false)
+            .expect("new session must stay live");
+        match fr2.read_frame(&c2, Duration::from_secs(2)).unwrap() {
+            Some(ControlMsg::MetaUpd { gain_db, muted }) => {
+                assert_eq!(gain_db, -3.0);
+                assert!(!muted);
+            }
+            msg => panic!("expected MetaUpd on c2, got {msg:?}"),
+        }
+
+        drop(c2);
+        drop(c1);
+        server.shutdown();
+    }
+
+    /// 抢占后旧代读线程迟到调用 leave() 必须是空操作，不得误杀新代会话；
+    /// 只有新代自己的 leave() 才能把槽位转入 Grace。
+    #[test]
+    fn stale_generation_leave_does_not_kill_preempted_session() {
+        let server = ControlServer::bind(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            46001,
+            ServerConfig {
+                max_sources: 1,
+                tick: Duration::from_millis(5),
+                ..ServerConfig::default()
+            },
+        )
+        .expect("bind ephemeral control port");
+        let addr = server.local_addr();
+
+        let s1 = Arc::new(TcpStream::connect(addr).unwrap());
+        let s2 = Arc::new(TcpStream::connect(addr).unwrap());
+        let (tx1, _rx1) = mpsc::channel();
+        let (tx2, _rx2) = mpsc::channel();
+        let peer1 = SocketAddr::from(([192, 168, 5, 10], 50001));
+        let peer2 = SocketAddr::from(([192, 168, 5, 20], 50002));
+
+        let a1 = server
+            .shared
+            .admit("roam-dev", tx1, Arc::clone(&s1), peer1)
+            .expect("admit gen1");
+        assert!(!a1.resumed);
+        assert_eq!(a1.generation, 1);
+        assert!(a1.replaced.is_none());
+
+        let a2 = server
+            .shared
+            .admit("roam-dev", tx2, Arc::clone(&s2), peer2)
+            .expect("preempt gen2");
+        assert!(a2.resumed);
+        assert_eq!(a2.id, a1.id);
+        assert_eq!(a2.generation, 2);
+        assert!(a2.replaced.is_some(), "抢占 Live 槽位必须返回旧连接句柄");
+
+        // 模拟旧代读线程迟到退出：必须无事件且槽位仍为 Live gen=2。
+        server
+            .shared
+            .leave(a1.id, LeaveReason::Timeout, a1.generation);
+        assert!(
+            server
+                .poll_events()
+                .into_iter()
+                .all(|e| !matches!(e, ServerEvent::SourceLeft { .. })),
+            "旧代 leave 不得发出 SourceLeft"
+        );
+        {
+            let reg = server.shared.registry.lock().unwrap();
+            let slot = reg.slots[0].as_ref().expect("slot must remain occupied");
+            assert_eq!(slot.generation, 2);
+            assert_eq!(slot.peer, Some(peer2));
+            assert!(matches!(slot.state, SlotState::Live { .. }));
+        }
+
+        // 新代自己的 leave：正常转 Grace 并发出 SourceLeft。
+        server.shared.leave(a2.id, LeaveReason::Bye, a2.generation);
+        let left = server
+            .poll_events()
+            .into_iter()
+            .find(|e| matches!(e, ServerEvent::SourceLeft { .. }));
+        assert_eq!(
+            left,
+            Some(ServerEvent::SourceLeft {
+                session_id: a2.id,
+                name: "roam-dev".to_owned(),
+                reason: LeaveReason::Bye,
+            })
+        );
+        {
+            let reg = server.shared.registry.lock().unwrap();
+            let slot = reg.slots[0].as_ref().expect("slot must be in grace");
+            assert!(matches!(slot.state, SlotState::Grace { .. }));
+        }
+
+        server.shutdown();
     }
 }

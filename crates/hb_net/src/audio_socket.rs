@@ -76,6 +76,20 @@ impl StreamFilter {
         self.peers.lock().unwrap().insert(stream_id, ip);
     }
 
+    /// Replace the pinned source IP of `stream_id`, returning the previous pin
+    /// if one was present. Does not modify the allow list itself: callers must
+    /// still manage membership via [`StreamFilter::insert`] /
+    /// [`StreamFilter::remove`].
+    pub fn repin(&self, stream_id: SourceId, ip: IpAddr) -> Option<IpAddr> {
+        self.peers.lock().unwrap().insert(stream_id, ip)
+    }
+
+    /// Clear the pinned source IP of `stream_id` without removing it from the
+    /// allow list (the next join or [`StreamFilter::repin`] re-pins it).
+    pub fn reset_peer(&self, stream_id: SourceId) {
+        self.peers.lock().unwrap().remove(&stream_id);
+    }
+
     /// Pinned source IP of `stream_id`, if any.
     pub fn peer_of(&self, stream_id: SourceId) -> Option<IpAddr> {
         self.peers.lock().unwrap().get(&stream_id).copied()
@@ -319,17 +333,65 @@ mod tests {
         assert!(!filter.contains(6));
     }
 
-    /// 源 IP 钉扎的过滤表语义：note_peer 记录、peer_of 读回、remove 连钉扎
-    /// 一起清（下次 join 重新钉）。
+    /// 源 IP 钉扎的过滤表语义：note_peer 记录、peer_of 读回、repin 返回旧 IP
+    /// 并切换钉扎、reset_peer 只清钉扎保留白名单、remove 连钉扎一起清。
     #[test]
     fn stream_filter_pins_and_clears_expected_peer() {
         let f = StreamFilter::new();
         assert_eq!(f.peer_of(5), None);
-        let peer = IpAddr::from([192, 168, 5, 16]);
-        f.note_peer(5, peer);
-        assert_eq!(f.peer_of(5), Some(peer));
+        let peer_a = IpAddr::from([192, 168, 5, 16]);
+        let peer_b = IpAddr::from([192, 168, 5, 22]);
+        f.insert(5);
+        f.note_peer(5, peer_a);
+        assert_eq!(f.peer_of(5), Some(peer_a));
+        assert_eq!(f.repin(5, peer_b), Some(peer_a));
+        assert_eq!(f.peer_of(5), Some(peer_b));
+        assert!(f.contains(5), "repin 不应改变白名单成员状态");
+        f.reset_peer(5);
+        assert_eq!(f.peer_of(5), None, "reset_peer 必须清除钉扎");
+        assert!(f.contains(5), "reset_peer 不应把流移出白名单");
+        // repin 对尚未入白名单的流也不得擅自放行。
+        assert_eq!(f.repin(99, peer_a), None);
+        assert!(!f.contains(99), "repin 不得绕过白名单直接放行");
+        assert_eq!(f.peer_of(99), Some(peer_a));
         f.remove(5);
         assert_eq!(f.peer_of(5), None, "remove 必须连钉扎一起清");
+        assert!(!f.contains(5));
+    }
+
+    /// 漫游换 IP 重钉扎：repin 后新 IP 放行、旧 IP 按伪造丢弃并计数；
+    /// reset_peer 后暂时解除钉扎，两者均可进入（保留防伪造语义）。
+    #[test]
+    fn recv_follows_repin_and_reset_peer() {
+        let srv = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        let srv_addr = srv.local_addr().unwrap();
+        let cli_a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let Ok(cli_b) = UdpSocket::bind("127.0.0.2:0") else {
+            return;
+        };
+        let ip_a = cli_a.local_addr().unwrap().ip();
+        let ip_b = cli_b.local_addr().unwrap().ip();
+        let filter = StreamFilter::new();
+        filter.insert(7);
+        filter.note_peer(7, ip_a);
+        let mut buf = [0u8; 984];
+
+        // 漫游换 IP：repin 到 b 后，a 的迟到包被丢弃，b 的包放行。
+        assert_eq!(filter.repin(7, ip_b), Some(ip_a));
+        cli_a.send_to(&make_packet(7, 1, 2), srv_addr).unwrap();
+        cli_b.send_to(&make_packet(7, 2, 2), srv_addr).unwrap();
+        let got = srv.recv_filtered(&mut buf, &filter).unwrap().unwrap();
+        assert_eq!(got.header.seq, 2, "repin 后的新 IP 必须放行");
+        assert_eq!(got.addr.ip(), ip_b);
+        assert_eq!(srv.dropped_packets(), 1, "repin 前的旧 IP 包必须丢弃");
+
+        // reset_peer 清钉扎但保留白名单：a 的包恢复放行。
+        filter.reset_peer(7);
+        cli_a.send_to(&make_packet(7, 3, 2), srv_addr).unwrap();
+        let got = srv.recv_filtered(&mut buf, &filter).unwrap().unwrap();
+        assert_eq!(got.header.seq, 3);
+        assert_eq!(got.addr.ip(), ip_a);
+        assert_eq!(srv.dropped_packets(), 1);
     }
 
     /// 回归（2026-11-08 审查）：白名单里的 stream_id 换了一个源 IP 发包，
