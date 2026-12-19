@@ -9,6 +9,8 @@
     style for months. This script is the single, checkable definition.
 
     Stages:
+      0. Version   Cargo.toml / app/pubspec.yaml / harmonyos/AppScope/app.json5
+                   (三端 semver 版本号一致，忽略 pubspec +build 后缀)
       1. Rust      cargo fmt --check / clippy -D warnings / test --workspace
       2. Contract  export-ui-contract.py + gen-ui-tokens.py --check
                    (文案 zh/en 键集合对称、生成文件与 JSON 一致)
@@ -90,6 +92,45 @@ if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'Cargo.toml'))) {
 $started = Get-Date
 Push-Location $RepoRoot
 try {
+    Write-Step 'Version: Cargo.toml / app/pubspec.yaml / harmonyos/AppScope/app.json5'
+    $cargoToml = Get-Content -LiteralPath 'Cargo.toml' -Raw -Encoding UTF8
+    $cargoVersion = $null
+    if ($cargoToml -match '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"') {
+        $cargoVersion = $Matches[1].Trim()
+    } elseif ($cargoToml -match '(?ms)\[package\].*?^\s*version\s*=\s*"([^"]+)"') {
+        $cargoVersion = $Matches[1].Trim()
+    }
+    if (-not $cargoVersion) {
+        throw 'GATE FAILED: could not parse version from Cargo.toml'
+    }
+
+    $pubspecRaw = Get-Content -LiteralPath 'app\pubspec.yaml' -Raw -Encoding UTF8
+    $pubspecFull = $null
+    if ($pubspecRaw -match '(?m)^version:\s*([^\s#]+)') {
+        $pubspecFull = $Matches[1].Trim()
+    }
+    if (-not $pubspecFull) {
+        throw 'GATE FAILED: could not parse version from app/pubspec.yaml'
+    }
+    $pubspecVersion = ($pubspecFull -split '\+')[0].Trim()
+
+    $ohosAppJsonPath = 'harmonyos\AppScope\app.json5'
+    $ohosAppJsonRaw = Get-Content -LiteralPath $ohosAppJsonPath -Raw -Encoding UTF8
+    $ohosVersion = $null
+    if ($ohosAppJsonRaw -match '"versionName"\s*:\s*"([^"]+)"') {
+        $ohosVersion = $Matches[1].Trim()
+    }
+    if (-not $ohosVersion) {
+        throw "GATE FAILED: could not parse versionName from $ohosAppJsonPath"
+    }
+
+    Write-Host "  Cargo.toml               : $cargoVersion"
+    Write-Host "  app/pubspec.yaml         : $pubspecVersion (raw: $pubspecFull)"
+    Write-Host "  harmonyos/AppScope/app.json5 : $ohosVersion"
+    if (($cargoVersion -ne $pubspecVersion) -or ($cargoVersion -ne $ohosVersion)) {
+        throw ("GATE FAILED: Version mismatch across platforms — Cargo.toml=$cargoVersion, app/pubspec.yaml=$pubspecVersion ($pubspecFull), harmonyos/AppScope/app.json5=$ohosVersion")
+    }
+
     if (-not $SkipRust) {
         $Cargo = Resolve-Tool 'cargo' @('X:\cargo\bin\cargo.exe')
 

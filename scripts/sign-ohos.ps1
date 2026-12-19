@@ -15,7 +15,11 @@
     2) 没有材料，用 OHOS SDK 自带的 OpenHarmony 调试证书现生成一套
        （仅自用 / 模拟器；profile 绑定 udid，装别的设备会签名不匹配）：
 
-         scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <设备 udid>
+         scripts\sign-ohos.ps1 -SelfSigned -DeviceUdid <设备 udid> -Debug
+
+       也可以通过参数 -DebugKeystorePassword / -DebugKeyPassword 或环境变量
+       HB_OHOS_DEBUG_KEYSTORE_PWD / HB_OHOS_DEBUG_KEY_PWD 传入调试口令；
+       仅显式指定 -Debug 时才允许使用 OpenHarmony SDK 默认调试口令。
 
        取 udid：hdc shell bm get -u
 
@@ -49,6 +53,12 @@ param(
     [string[]]$DeviceUdid,
     [Parameter(ParameterSetName = 'SelfSigned')]
     [string]$BundleName = 'xyz.haoea.harmonicbus',
+    [Parameter(ParameterSetName = 'SelfSigned')]
+    [string]$DebugKeystorePassword,
+    [Parameter(ParameterSetName = 'SelfSigned')]
+    [string]$DebugKeyPassword,
+    [Parameter(ParameterSetName = 'SelfSigned')]
+    [switch]$Debug,
 
     # --- 公共 ---
     [string]$HarmonyRoot = 'F:\HarmonyOS',
@@ -99,6 +109,25 @@ if (-not $OutFile) {
 
 # --- 方式 2：现生成自签名材料 ---------------------------------------------
 if ($SelfSigned) {
+    $sdkStorePwd = if ($DebugKeystorePassword) {
+        $DebugKeystorePassword
+    } elseif ($env:HB_OHOS_DEBUG_KEYSTORE_PWD) {
+        $env:HB_OHOS_DEBUG_KEYSTORE_PWD
+    } elseif ($Debug) {
+        '123456'
+    } else {
+        throw 'SelfSigned mode requires -DebugKeystorePassword, env HB_OHOS_DEBUG_KEYSTORE_PWD, or explicit -Debug flag to use the OHOS SDK debug default.'
+    }
+    $sdkKeyPwd = if ($DebugKeyPassword) {
+        $DebugKeyPassword
+    } elseif ($env:HB_OHOS_DEBUG_KEY_PWD) {
+        $env:HB_OHOS_DEBUG_KEY_PWD
+    } elseif ($Debug) {
+        '123456'
+    } else {
+        throw 'SelfSigned mode requires -DebugKeyPassword, env HB_OHOS_DEBUG_KEY_PWD, or explicit -Debug flag to use the OHOS SDK debug default.'
+    }
+
     Write-Step 'Generating a self-signed debug profile'
 
     $work = Join-Path $RepoRoot '.zcode\sign'
@@ -139,7 +168,7 @@ if ($SelfSigned) {
         -signAlg $SignAlg -mode 'localSign' `
         -profileCertFile (Join-Path $LibDir 'OpenHarmonyProfileRelease.pem') `
         -inFile $profileJson -keystoreFile $sdkP12 `
-        -outFile $profileP7b -keyPwd '123456' -keystorePwd '123456'
+        -outFile $profileP7b -keyPwd $sdkKeyPwd -keystorePwd $sdkStorePwd
     if ($LASTEXITCODE -ne 0) { throw 'sign-profile failed' }
 
     Write-Step 'Building the app certificate chain'
@@ -148,28 +177,28 @@ if ($SelfSigned) {
     $keytool = Join-Path (Split-Path $java) 'keytool.exe'
 
     & $keytool -exportcert -alias 'openharmony application root ca' `
-        -keystore $sdkP12 -storetype PKCS12 -storepass '123456' -rfc -file $rootCer
+        -keystore $sdkP12 -storetype PKCS12 -storepass $sdkStorePwd -rfc -file $rootCer
     & $keytool -exportcert -alias 'openharmony application ca' `
-        -keystore $sdkP12 -storetype PKCS12 -storepass '123456' -rfc -file $subCer
+        -keystore $sdkP12 -storetype PKCS12 -storepass $sdkStorePwd -rfc -file $subCer
 
     # sign-app 要求 certChain（单证书会报 "Profile cert must a cert chain"），
     # 且 CA 文件必须是 .cer 后缀（.pem 会报 "Not support file"）。
     $certChain = Join-Path $work 'appchain.cer'
     & $java -jar $SignTool generate-app-cert `
-        -keyAlias 'openharmony application release' -keyPwd '123456' `
+        -keyAlias 'openharmony application release' -keyPwd $sdkKeyPwd `
         -issuer 'C=CN,O=OpenHarmony,OU=OpenHarmony Team,CN=OpenHarmony Application CA' `
-        -issuerKeyAlias 'openharmony application ca' -issuerKeyPwd '123456' `
+        -issuerKeyAlias 'openharmony application ca' -issuerKeyPwd $sdkKeyPwd `
         -subject 'C=CN,O=OpenHarmony,OU=OpenHarmony Team,CN=OpenHarmony Application Release' `
         -validity 365 -signAlg $SignAlg `
-        -keystoreFile $sdkP12 -keystorePwd '123456' `
+        -keystoreFile $sdkP12 -keystorePwd $sdkStorePwd `
         -outForm certChain -rootCaCertFile $rootCer -subCaCertFile $subCer `
         -outFile $certChain
     if ($LASTEXITCODE -ne 0) { throw 'generate-app-cert failed' }
 
     $StoreFile = $sdkP12
-    $StorePassword = '123456'
+    $StorePassword = $sdkStorePwd
     $KeyAlias = 'openharmony application release'
-    $KeyPassword = '123456'
+    $KeyPassword = $sdkKeyPwd
     $CertFile = $certChain
     $ProfileFile = $profileP7b
     Write-Host "material prepared in $work"

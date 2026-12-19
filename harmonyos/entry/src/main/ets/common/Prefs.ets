@@ -41,8 +41,10 @@ export class Prefs {
       // 尚未构造、缓存全空，等价于全量灌入；万一某个键已被显式 set（进程内
       // 已定的值），不覆盖。
       for (const key of KNOWN_KEYS) {
-        const value = Prefs.store.getSync(key, '') as string;
-        if (value !== '' && AppStorage.get<string>(`hb.${key}`) === undefined) {
+        // 用 hasSync 区分「从未写入」与「用户显式写入空字符串」，避免默认非空项
+        // 被清空后冷启动回弹回默认值。
+        if (Prefs.store.hasSync(key) && AppStorage.get<string>(`hb.${key}`) === undefined) {
+          const value = Prefs.store.getSync(key, '') as string;
           AppStorage.setOrCreate(`hb.${key}`, value);
         }
       }

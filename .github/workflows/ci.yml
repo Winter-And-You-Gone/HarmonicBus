@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version-check:
+    name: Version consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check Cargo / pubspec / OHOS versions match
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          cargo = Path("Cargo.toml").read_text(encoding="utf-8")
+          m = re.search(r'(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"', cargo)
+          if not m:
+              m = re.search(r'(?ms)\[package\].*?^\s*version\s*=\s*"([^"]+)"', cargo)
+          if not m:
+              sys.exit("Failed to parse version from Cargo.toml")
+          cargo_v = m.group(1).strip()
+
+          pubspec = Path("app/pubspec.yaml").read_text(encoding="utf-8")
+          m = re.search(r'(?m)^version:\s*([^\s#]+)', pubspec)
+          if not m:
+              sys.exit("Failed to parse version from app/pubspec.yaml")
+          pubspec_full = m.group(1).strip()
+          pubspec_v = pubspec_full.split("+", 1)[0].strip()
+
+          ohos = Path("harmonyos/AppScope/app.json5").read_text(encoding="utf-8")
+          m = re.search(r'"versionName"\s*:\s*"([^"]+)"', ohos)
+          if not m:
+              sys.exit("Failed to parse versionName from harmonyos/AppScope/app.json5")
+          ohos_v = m.group(1).strip()
+
+          print(f"Cargo.toml                  : {cargo_v}")
+          print(f"app/pubspec.yaml            : {pubspec_v} (raw: {pubspec_full})")
+          print(f"harmonyos/AppScope/app.json5: {ohos_v}")
+
+          if not (cargo_v == pubspec_v == ohos_v):
+              sys.exit(
+                  f"Version mismatch: Cargo.toml={cargo_v}, "
+                  f"app/pubspec.yaml={pubspec_v} ({pubspec_full}), "
+                  f"harmonyos/AppScope/app.json5={ohos_v}"
+              )
+          PY
+
+  rust:
+    name: Rust (fmt, clippy, test)
+    # hb_audio_win targets Windows WASAPI APIs.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+
+  contract-and-jni:
+    name: UI contract, tokens & JNI symbols
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Export UI contract and verify no drift
+        run: |
+          python3 scripts/export-ui-contract.py
+          git diff --exit-code ui-contract/strings.zh.json ui-contract/strings.en.json harmonyos/entry/src/main/ets/common/generated/Strings.ets harmonyos/entry/src/main/ets/common/generated/Theme.ets
+      - name: Check UI tokens
+        run: python3 scripts/gen-ui-tokens.py --check
+      - name: Check JNI symbols
+        run: python3 scripts/check-jni-symbols.py
+
+  flutter:
+    name: Flutter (format, analyze, test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Format check
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: Analyze
+        run: flutter analyze --no-pub
+      - name: Test
+        run: flutter test --no-pub
+
+# Note: HarmonyOS ArkTS CodeLinter (`devecocli check lint harmonyos`) requires
+# a local DevEco Studio / OHOS SDK environment and is intentionally omitted from
+# hosted CI runners. Run `scripts/gate.ps1` locally with devecocli installed.
