@@ -2252,3 +2252,164 @@ fn link_multi_survives_rt_stall_without_ring_loss() {
         assert_eq!(r.underruns, 0, "源 {n} 水位充足时不应欠载");
     }
 }
+
+// ---------- 缺口 PLC & 弱网弹性上限 ----------
+
+#[test]
+fn gap_skip_inserts_smooth_plc_without_step_jump() {
+    let (mut eng, mut rt) = ReceiverEngine::new(cfg(40.0));
+    let mut out = vec![0.0f32; SEG_FRAMES * 2];
+
+    // 先送无损连续两包：不应插入任何 PLC 帧。
+    let pos = [0.8f32; SAMPLES_PER_PKT];
+    eng.on_udp_packet_stamped(&audio_pkt(1, 0, 0, &pos), 0);
+    eng.on_udp_packet_stamped(&audio_pkt(1, 1, PKT_NS, &pos), PKT_NS);
+    rt.mix_into(&mut out); // 同步 epoch 到 RT
+    rt.drain_ring();
+    // 注意：首次 mix_into 已消费了前 2 包到 resampler/ready，清空以单独观测缺口。
+    rt.slots[0].fifo.clear();
+    rt.slots[0].ready.clear();
+
+    // 注入一次超窗缺口（seq 2..10 丢失，新包幅度翻转到 -0.8）。
+    let neg = [-0.8f32; SAMPLES_PER_PKT];
+    eng.on_udp_packet_stamped(&audio_pkt(1, 2, 2 * PKT_NS, &pos), 2 * PKT_NS);
+    eng.on_udp_packet_stamped(&audio_pkt(1, 10, 10 * PKT_NS, &neg), 10 * PKT_NS);
+    rt.drain_ring();
+
+    let fifo = &rt.slots[0].fifo;
+    let total_frames = fifo.len() / 2;
+    assert_eq!(
+        total_frames,
+        CHUNK_FRAMES + PLC_FADE_OUT_FRAMES + CHUNK_FRAMES,
+        "缺口处应恰好插入 {PLC_FADE_OUT_FRAMES} 帧 PLC，实际总帧数 {total_frames}"
+    );
+
+    // 验证跨缺口接缝无大阶跃跳变（无 PLC 时直接从 +0.8 跳到 -0.8，阶跃 1.6）。
+    let mut max_step = 0.0f32;
+    for i in 1..total_frames {
+        let prev = fifo[(i - 1) * 2];
+        let cur = fifo[i * 2];
+        max_step = max_step.max((cur - prev).abs());
+    }
+    assert!(
+        max_step < 0.08,
+        "PLC 淡出 + 淡入应消除大阶跃跳变，实际最大相邻样本差 {max_step}"
+    );
+
+    // 验证 PLC 末尾接近 0、新包首帧为 0、淡入后恢复原始幅度 -0.8。
+    let plc_end = fifo[(CHUNK_FRAMES + PLC_FADE_OUT_FRAMES - 1) * 2];
+    let post_start = fifo[(CHUNK_FRAMES + PLC_FADE_OUT_FRAMES) * 2];
+    let post_end = fifo[(total_frames - 1) * 2];
+    assert!(plc_end.abs() < 1e-4, "PLC 淡出结尾应归零，实际 {plc_end}");
+    assert_eq!(post_start, 0.0, "缺口后首帧应从 0 淡入");
+    assert!(
+        (post_end - (-0.8)).abs() < 1e-5,
+        "淡入完成后应保持原始音频幅度，实际 {post_end}"
+    );
+
+    // 验证 PLC 不污染丢包率统计（delivered=4，lost=7：seq 3..=9）。
+    assert_eq!(eng.slots[0].delivered, 4);
+    assert_eq!(eng.slots[0].lost, 7);
+    assert_eq!(eng.slots[0].late, 0);
+}
+
+#[test]
+fn adaptive_weak_net_relaxes_ceiling_and_recovers() {
+    let (mut eng, rt) = ReceiverEngine::new(cfg_auto(AUTO_MAX_MS));
+    assert!(
+        rt.slots[0].max_target_ms >= AUTO_ELASTIC_MAX_MS,
+        "RT 容量必须预分配覆盖弹性上限 {AUTO_ELASTIC_MAX_MS}ms，实际 {}ms",
+        rt.slots[0].max_target_ms
+    );
+
+    // 预热并在 60ms 起点稳态运行。
+    let mut t = 1_000_000u64;
+    for seq in 0..400u32 {
+        feed(&mut eng, seq, t, t);
+        t += STEP_NS;
+    }
+    assert_eq!(eng.slots[0].auto_ceiling_ms, AUTO_MAX_MS);
+
+    // 前 2 次欠载 boost 仍保持默认 60ms 上限（避免偶发事件拉高延迟上限）。
+    let mut next_seq = 400u32;
+    for _ in 0..2 {
+        eng.force_boost_for_test(0);
+        for _ in 0..80 {
+            feed(&mut eng, next_seq, t, t);
+            t += STEP_NS;
+            next_seq += 1;
+        }
+    }
+    assert_eq!(
+        eng.slots[0].auto_ceiling_ms, AUTO_MAX_MS,
+        "前两次偶发欠载不应放宽 60ms 上限"
+    );
+
+    // 持续欠载（达到并超过触发阈值）应放宽弹性上限至 100ms，目标水位同步突破 60ms。
+    for _ in 0..8 {
+        eng.force_boost_for_test(0);
+        for _ in 0..80 {
+            feed(&mut eng, next_seq, t, t);
+            t += STEP_NS;
+            next_seq += 1;
+        }
+    }
+    assert!(
+        (eng.slots[0].auto_ceiling_ms - AUTO_ELASTIC_MAX_MS).abs() < 0.01,
+        "持续欠载后弹性上限应放宽至 {AUTO_ELASTIC_MAX_MS}ms，实际 {}ms",
+        eng.slots[0].auto_ceiling_ms
+    );
+    assert!(
+        target_req(&eng) > AUTO_MAX_MS && target_req(&eng) <= AUTO_ELASTIC_MAX_MS,
+        "持续欠载后目标水位应突破 60ms 并受限于 100ms，实际 {}ms",
+        target_req(&eng)
+    );
+
+    // 长期健康无欠载（15s 保持 + >20s 慢降）后应完全回落至 60ms。
+    for _ in 0..16_000 {
+        feed(&mut eng, next_seq, t, t);
+        t += STEP_NS;
+        next_seq += 1;
+    }
+    assert!(
+        (eng.slots[0].auto_ceiling_ms - AUTO_MAX_MS).abs() < 0.01,
+        "长期健康后弹性上限应回落至 {AUTO_MAX_MS}ms，实际 {}ms",
+        eng.slots[0].auto_ceiling_ms
+    );
+    assert!(
+        target_req(&eng) <= AUTO_MAX_MS + 0.01,
+        "长期健康后目标水位应回到 60ms 以内，实际 {}ms",
+        target_req(&eng)
+    );
+}
+
+#[test]
+fn adaptive_sustained_high_loss_relaxes_ceiling() {
+    let (mut eng, _rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    let mut t = 1_000_000u64;
+    let mut seq = 0u32;
+
+    // 预热。
+    for _ in 0..2_500 {
+        feed(&mut eng, seq, t, t);
+        t += STEP_NS;
+        seq += 1;
+    }
+    assert_eq!(eng.slots[0].auto_ceiling_ms, AUTO_MAX_MS);
+
+    // 连续高丢包（每 20 包丢 6 包，越过乱序窗形成真实缺口，持续 >1s）。
+    for k in 0..800u32 {
+        let drop = (k % 20) >= 14;
+        if !drop {
+            feed(&mut eng, seq, t, t);
+        }
+        t += STEP_NS;
+        seq += 1;
+    }
+    assert!(
+        eng.slots[0].auto_ceiling_ms > AUTO_MAX_MS
+            && eng.slots[0].auto_ceiling_ms <= AUTO_ELASTIC_MAX_MS,
+        "持续高丢包应临时放宽上限（60..=100ms），实际 {}ms",
+        eng.slots[0].auto_ceiling_ms
+    );
+}

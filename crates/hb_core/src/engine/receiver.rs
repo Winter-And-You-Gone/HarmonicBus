@@ -12,12 +12,14 @@ use super::diagnostics::{
 };
 use super::source::{PktMsg, SlotInfo, SlotShared, SourceRt};
 use super::{
-    AUTO_BOOST_MS, AUTO_DECAY_HOLD_S, AUTO_DEFICIT_CAP_MS, AUTO_DOWN_MS_PER_S, AUTO_HEADROOM_MS,
+    AUTO_BOOST_MS, AUTO_DECAY_HOLD_S, AUTO_DEFICIT_CAP_MS, AUTO_DOWN_MS_PER_S,
+    AUTO_ELASTIC_DOWN_MS_PER_S, AUTO_ELASTIC_HOLD_S, AUTO_ELASTIC_LOSS_PCT,
+    AUTO_ELASTIC_LOSS_TICKS, AUTO_ELASTIC_MAX_MS, AUTO_ELASTIC_UNDERRUN_TRIGGER, AUTO_HEADROOM_MS,
     AUTO_K, AUTO_MAX_MS, AUTO_MIN_MS, AUTO_REBASE_MS, AUTO_RETUNE_MS, AUTO_SPAN_WINDOW,
     AUTO_TICK_S, AUTO_WARMUP_MS, BURST_MARGIN_MS, CATCHUP_MAX_MS, FF_RATE_WINDOW,
     FF_RECOMPUTE_EVERY, FF_SAMPLE_CAP_PPM, GAIN_MAX_DB, GAIN_MIN_DB, GRACE_FRAMES,
-    HIGH_WATER_MARGIN_MS, LEVEL_FLOOR_POWER, REORDER_WINDOW, RING_PKTS, SAMPLES_PER_PKT,
-    SEG_FRAMES, SR, clamp_target_ms, frames_from_ms, span_peak_to_peak_ms,
+    HIGH_WATER_MARGIN_MS, LEVEL_FLOOR_POWER, PLC_FADE_IN_FRAMES, REORDER_WINDOW, RING_PKTS,
+    SAMPLES_PER_PKT, SEG_FRAMES, SR, clamp_target_ms, frames_from_ms, span_peak_to_peak_ms,
 };
 use crate::packet::PacketHeader;
 use crate::types::{EngineConfig, EngineEvent, MAX_SOURCES, SourceId, SourceStats};
@@ -535,16 +537,51 @@ impl ReceiverEngine {
             return;
         }
 
+        // 区间丢包率：用于判定持续高丢包弱网态，决定是否临时放宽上限。
+        let d_deliv = info.delivered.saturating_sub(info.prev_tick_delivered);
+        let d_lost = info.lost.saturating_sub(info.prev_tick_lost);
+        info.prev_tick_delivered = info.delivered;
+        info.prev_tick_lost = info.lost;
+        let d_total = d_deliv + d_lost;
+        let high_loss =
+            d_total >= 4 && (d_lost as f32 * 100.0 / d_total as f32) >= AUTO_ELASTIC_LOSS_PCT;
+        if high_loss {
+            info.high_loss_ticks = info.high_loss_ticks.saturating_add(1);
+        } else {
+            info.high_loss_ticks = 0;
+        }
+
+        // 弱网弹性上限：健康有线/5GHz 保持 AUTO_MAX_MS（60ms）不变；
+        // 持续欠载或持续高丢包时临时放宽至 AUTO_ELASTIC_MAX_MS（100ms），
+        // 长期健康无欠载/高丢包后缓慢回落至 AUTO_MAX_MS。
+        if info.auto_boost {
+            info.weak_underrun_streak = info.weak_underrun_streak.saturating_add(1);
+            if info.weak_underrun_streak >= AUTO_ELASTIC_UNDERRUN_TRIGGER {
+                info.auto_ceiling_ms =
+                    (info.auto_ceiling_ms + AUTO_BOOST_MS).min(AUTO_ELASTIC_MAX_MS);
+            }
+        } else if info.high_loss_ticks >= AUTO_ELASTIC_LOSS_TICKS {
+            info.healthy_s = 0.0;
+            info.auto_ceiling_ms = (info.auto_ceiling_ms + AUTO_BOOST_MS).min(AUTO_ELASTIC_MAX_MS);
+        } else if info.healthy_s >= AUTO_ELASTIC_HOLD_S {
+            info.weak_underrun_streak = 0;
+            if info.auto_ceiling_ms > AUTO_MAX_MS {
+                info.auto_ceiling_ms =
+                    (info.auto_ceiling_ms - AUTO_ELASTIC_DOWN_MS_PER_S * dt_s).max(AUTO_MAX_MS);
+            }
+        }
+
         // 基线由峰峰值给出：它描述“这段时间缓冲最深被抽多少”，
         // 目标覆盖它 + 余量。为什么还要保留 AIMD boost：
         // 估计器只能看到「已发生」的到达，一旦真欠载（用户已听到爆音），
         // 就得立刻加上去，不能等下一个窗口。
-        let want = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS).clamp(AUTO_MIN_MS, AUTO_MAX_MS);
+        let ceiling = info.auto_ceiling_ms;
+        let want = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS).clamp(AUTO_MIN_MS, ceiling);
         let cur = info.auto_target_ms;
         let next = if info.auto_boost {
             info.auto_boost = false;
             info.healthy_s = 0.0;
-            (cur + AUTO_BOOST_MS).min(AUTO_MAX_MS)
+            (cur + AUTO_BOOST_MS).min(ceiling)
         } else {
             info.healthy_s += dt_s;
             // 快升：基线比当前高就立刻跟上，但**每 tick 最多 +AUTO_BOOST_MS**。
@@ -797,8 +834,17 @@ impl ReceiverEngine {
     }
 
     fn deliver(&mut self, slot: usize, mut msg: PktMsg) {
+        let info = &mut self.slots[slot];
+        let frames = (msg.frames as usize).min(SAMPLES_PER_PKT / 2);
+        let tail_cap = info.last_tail.len() / 2;
+        if frames > 0 {
+            let take = frames.min(tail_cap);
+            let start = (frames - take) * 2;
+            info.last_tail[..take * 2].copy_from_slice(&msg.samples[start..start + take * 2]);
+            info.last_tail_frames = take as u16;
+        }
         msg.slot = slot as u8;
-        msg.epoch = self.slots[slot].epoch;
+        msg.epoch = info.epoch;
         match self.producer.push(msg) {
             Ok(()) => self.slots[slot].delivered += 1,
             // RT 端停滞（环满）。开始播放前环满 = 播放设备还没打开，属于预缓冲
@@ -810,6 +856,45 @@ impl ReceiverEngine {
                     self.slots[slot].preroll_dropped += 1;
                 }
             }
+        }
+    }
+
+    /// 缺口跳过时推入一段零堆分配、确定性的余弦淡出 PLC 短包（反向回放上一包尾部）。
+    /// 不计入 delivered/lost/late，避免污染丢包率统计；环满时静默放弃。
+    fn push_gap_plc(&mut self, slot: usize, gap_seq: u32) {
+        let info = &self.slots[slot];
+        let n = info.last_tail_frames as usize;
+        if n == 0 {
+            return;
+        }
+        let mut plc = PktMsg {
+            slot: slot as u8,
+            epoch: info.epoch,
+            seq: gap_seq,
+            frames: n as u16,
+            samples: [0.0; SAMPLES_PER_PKT],
+        };
+        let inv_n = 1.0 / n as f32;
+        for i in 0..n {
+            let src = n - 1 - i;
+            let w = 0.5 * (1.0 + (core::f32::consts::PI * (i + 1) as f32 * inv_n).cos());
+            plc.samples[i * 2] = info.last_tail[src * 2] * w;
+            plc.samples[i * 2 + 1] = info.last_tail[src * 2 + 1] * w;
+        }
+        let _ = self.producer.push(plc);
+    }
+
+    /// 缺口后首包做极短线性淡入，与 PLC 尾部的 0 电平衔接，消除恢复瞬间的阶跃爆音。
+    fn apply_fade_in(msg: &mut PktMsg) {
+        let n = (msg.frames as usize).min(PLC_FADE_IN_FRAMES);
+        if n == 0 {
+            return;
+        }
+        let inv_n = 1.0 / n as f32;
+        for i in 0..n {
+            let w = i as f32 * inv_n;
+            msg.samples[i * 2] *= w;
+            msg.samples[i * 2 + 1] *= w;
         }
     }
 
@@ -849,7 +934,7 @@ impl ReceiverEngine {
     }
 
     /// 乱序窗结算：交付 msg（若与 next_seq 相接），按序冲刷 stash。
-    pub(super) fn admit(&mut self, slot: usize, msg: PktMsg) {
+    pub(super) fn admit(&mut self, slot: usize, mut msg: PktMsg) {
         if !self.slots[slot].have_seq {
             // 首包定基准：交付后 next 指向下一序号，不产生伪缺口。
             let seq = msg.seq;
@@ -886,6 +971,9 @@ impl ReceiverEngine {
             info.late += stranded;
             info.lost += d as u64 - stranded;
             info.next_seq = gap_end;
+            // 缺口跳过（真丢包）：插入短余弦淡出 PLC 并对新包做短淡入，消除爆音。
+            self.push_gap_plc(slot, next);
+            Self::apply_fade_in(&mut msg);
             let msg_seq = msg.seq;
             self.deliver(slot, msg);
             self.slots[slot].next_seq = msg_seq.wrapping_add(1);

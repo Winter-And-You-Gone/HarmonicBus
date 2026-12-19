@@ -8,9 +8,9 @@ use rubato::{Resampler, SincFixedIn};
 use super::diagnostics::{FILL_ITERS, RES_ERR_COUNT};
 use super::resample::{DriftCtrl, build_resampler};
 use super::{
-    AUTO_MAX_MS, AUTO_SPAN_WINDOW, AUTO_START_MS, CHUNK_FRAMES, ENV_STEP, FF_EMA, FF_MIN_SAMPLES,
-    FF_RATE_WINDOW, GAIN_SMOOTH, RATIO_MAX, RATIO_MIN, READY_CAP_FRAMES, REORDER_WINDOW,
-    SAMPLES_PER_PKT, frames_from_ms,
+    AUTO_ELASTIC_MAX_MS, AUTO_MAX_MS, AUTO_SPAN_WINDOW, AUTO_START_MS, CHUNK_FRAMES, ENV_STEP,
+    FF_EMA, FF_MIN_SAMPLES, FF_RATE_WINDOW, GAIN_SMOOTH, PLC_FADE_OUT_FRAMES, RATIO_MAX, RATIO_MIN,
+    READY_CAP_FRAMES, REORDER_WINDOW, SAMPLES_PER_PKT, frames_from_ms,
 };
 use crate::types::SourceId;
 
@@ -137,14 +137,17 @@ impl SourceRt {
         let target_frames = frames_from_ms(target_ms);
         // 缓冲容量 = 2×目标 + 60ms（钳位 [60, 250]ms），留足漂移/抖动余量。
         //
-        // 自适应时应按**上限**备容量：目标会在会话中上浮，而 RT 路径
-        // 不能扩容（VecDeque 扩容 = 分配）。
-        let sizing_ms = if auto_target {
-            target_ms.max(AUTO_MAX_MS)
+        // 自适应时按弹性上限备容量：弱网下目标可临时上浮至 AUTO_ELASTIC_MAX_MS，
+        // 而 RT 路径不能扩容（VecDeque 扩容 = 分配）。
+        let (sizing_ms, cap_max_ms) = if auto_target {
+            (
+                target_ms.max(AUTO_ELASTIC_MAX_MS),
+                (AUTO_ELASTIC_MAX_MS * 2.0 + 60.0).max(250.0),
+            )
         } else {
-            target_ms
+            (target_ms, 250.0)
         };
-        let cap_ms = (sizing_ms * 2.0 + 60.0).clamp(60.0, 250.0);
+        let cap_ms = (sizing_ms * 2.0 + 60.0).clamp(60.0, cap_max_ms);
         // 容量反推出的目标上限： cap = 2×target + 60  ⇒  target = (cap-60)/2。
         let max_target_ms = ((cap_ms - 60.0) / 2.0).max(target_ms);
         let fifo_cap_samples = frames_from_ms(cap_ms) * 2;
@@ -424,6 +427,18 @@ pub(super) struct SlotInfo {
     pub(super) auto_boost: bool,
     /// 距上次欠载以来的健康时长（s）。
     pub(super) healthy_s: f32,
+    /// 当前自适应上限（ms）：正常态为 AUTO_MAX_MS，弱网下临时放宽至 AUTO_ELASTIC_MAX_MS。
+    pub(super) auto_ceiling_ms: f32,
+    /// 弱网欠载 boost 计数（长期健康后清零）。
+    pub(super) weak_underrun_streak: u32,
+    /// 连续高丢包 tick 计数。
+    pub(super) high_loss_ticks: u32,
+    /// 上一次控制器 tick 时的 delivered/lost 快照，用于算区间丢包率。
+    pub(super) prev_tick_delivered: u64,
+    pub(super) prev_tick_lost: u64,
+    /// 上一交付包末尾短段（立体声交错），供缺口跳过时做零分配淡出 PLC。
+    pub(super) last_tail: [f32; PLC_FADE_OUT_FRAMES * 2],
+    pub(super) last_tail_frames: u16,
 }
 
 impl SlotInfo {
@@ -464,6 +479,13 @@ impl SlotInfo {
             underruns_seen: 0,
             auto_boost: false,
             healthy_s: 0.0,
+            auto_ceiling_ms: AUTO_MAX_MS,
+            weak_underrun_streak: 0,
+            high_loss_ticks: 0,
+            prev_tick_delivered: 0,
+            prev_tick_lost: 0,
+            last_tail: [0.0; PLC_FADE_OUT_FRAMES * 2],
+            last_tail_frames: 0,
         }
     }
 
@@ -499,6 +521,13 @@ impl SlotInfo {
         self.underruns_seen = 0;
         self.auto_boost = false;
         self.healthy_s = 0.0;
+        self.auto_ceiling_ms = AUTO_MAX_MS;
+        self.weak_underrun_streak = 0;
+        self.high_loss_ticks = 0;
+        self.prev_tick_delivered = 0;
+        self.prev_tick_lost = 0;
+        self.last_tail = [0.0; PLC_FADE_OUT_FRAMES * 2];
+        self.last_tail_frames = 0;
     }
 
     /// 重算漂移前馈：速率样本环取中位数，EMA 平滑后即新估计。

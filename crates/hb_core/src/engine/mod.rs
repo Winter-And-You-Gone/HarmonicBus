@@ -81,6 +81,11 @@ const ENV_STEP: f32 = 1.0 / FADE_FRAMES as f32;
 /// 乱序窗（包数）：覆盖 LAN 常见 ±1..3 交错；洞未补齐时交付最多停滞 (窗+1)×2.5ms
 /// （窗 4 → 12.5ms），更深的乱序按丢包+late 结算。窗越大单洞停滞越久，越易欠载。
 const REORDER_WINDOW: usize = 4;
+/// 缺口跳过（真丢包）时的轻量 PLC 淡出长度（帧）：1.25ms @48kHz（半包）。
+/// 远小于最小缺口 (REORDER_WINDOW+1)×2.5ms = 12.5ms，避免人为制造延迟堆积。
+const PLC_FADE_OUT_FRAMES: usize = CHUNK_FRAMES / 2;
+/// 缺口后首包淡入长度（帧）：0.67ms @48kHz，消除从 0 恢复到首样本的阶跃爆音。
+const PLC_FADE_IN_FRAMES: usize = 32;
 /// 环容量（包）。
 ///
 /// 按「最坏一次排空要收多少包」定容，不是按平均速率：
@@ -166,6 +171,19 @@ const AUTO_MIN_MS: f32 = 12.0;
 /// 音频延迟就是口型不同步。60ms 已接近可容忍上限；
 /// 85 留给“纯听、不在乎同步”的手动场景。
 const AUTO_MAX_MS: f32 = 60.0;
+/// 弱网弹性上限（ms）：持续欠载或持续高丢包时，临时从 AUTO_MAX_MS 放宽到此上限，
+/// 健康期满后缓慢回落至 AUTO_MAX_MS。正常有线/干净 5GHz 不会触发。
+const AUTO_ELASTIC_MAX_MS: f32 = 100.0;
+/// 触发上限放宽所需的连续/累计欠载 boost 次数。
+const AUTO_ELASTIC_UNDERRUN_TRIGGER: u32 = 3;
+/// 视为“高丢包”的单 tick 区间丢包率阈值（%）。
+const AUTO_ELASTIC_LOSS_PCT: f32 = 5.0;
+/// 触发上限放宽所需的连续高丢包 tick 数（0.1s/tick → 0.5s）。
+const AUTO_ELASTIC_LOSS_TICKS: u32 = 5;
+/// 弹性上限开始回落前需要保持的无欠载/无高丢包时长（s）。
+const AUTO_ELASTIC_HOLD_S: f32 = 15.0;
+/// 弹性上限缓慢回落速率（ms/s）。
+const AUTO_ELASTIC_DOWN_MS_PER_S: f32 = 2.0;
 /// 预热时长（ms）：首包后这么久内不出抖动样本。
 ///
 /// 实测：采集侧启动后头几百毫秒会有 100ms 级的抖动（WASAPI 首次供数不均），
