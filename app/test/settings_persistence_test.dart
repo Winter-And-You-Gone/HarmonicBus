@@ -239,4 +239,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(restarted.lastRole, AppRole.capture);
   });
+
+  group('SecretStore abstraction and migration', () {
+    test('reads password from injected SecretStore over legacy prefs', () async {
+      SharedPreferences.setMockInitialValues({
+        'settings.groupPassword': 'legacy-value',
+      });
+      final secret = _MemorySecretStore({'settings.groupPassword': 'vault-pw'});
+      final store = SettingsStore(secretStore: secret);
+      final data = await store.load();
+      expect(data.groupPassword, 'vault-pw');
+    });
+
+    test('migrates legacy plaintext password once and removes plaintext key',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'settings.groupPassword': 'old-plaintext',
+      });
+      final secret = _MemorySecretStore({});
+      final store = SettingsStore(secretStore: secret);
+
+      final loaded = await store.load();
+      expect(loaded.groupPassword, 'old-plaintext');
+      expect(secret.data['settings.groupPassword'], 'old-plaintext');
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('settings.groupPassword'), isFalse);
+    });
+
+    test('save writes password only to SecretStore and clears legacy key',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        'settings.groupPassword': 'old-plaintext',
+      });
+      final secret = _MemorySecretStore({});
+      final store = SettingsStore(secretStore: secret);
+
+      await store.save(const SettingsData(groupPassword: 'new-secret'));
+      expect(secret.data['settings.groupPassword'], 'new-secret');
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('settings.groupPassword'), isFalse);
+
+      await store.save(const SettingsData(groupPassword: ''));
+      expect(secret.data.containsKey('settings.groupPassword'), isFalse);
+    });
+  });
+}
+
+class _MemorySecretStore implements SecretStore {
+  _MemorySecretStore(this.data);
+
+  final Map<String, String> data;
+
+  @override
+  Future<String?> read(String key) async => data[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    data[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    data.remove(key);
+  }
 }

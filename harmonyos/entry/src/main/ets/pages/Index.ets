@@ -31,7 +31,7 @@ import {
   presenceStop,
   presenceWanted,
 } from '../common/NativeCore';
-import { AppLocale, LocaleStore, fmt, table } from '../common/I18n';
+import { AppLocale, LocaleStore, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
 import { Prefs } from '../common/Prefs';
 import { applySystemBar } from '../common/SystemBar';
@@ -47,39 +47,23 @@ import { display } from '@kit.ArkUI';
 import { audio } from '@kit.AudioKit';
 import {
   Gap,
-  HbBadge,
-  HbButton,
-  HbCard,
-  HbField,
-  HbGainSlider,
-  HbMuteButton,
-  HbNotice,
-  HbSegmented,
-  HbSelect,
-  HbSettingsGroup,
-  HbSettingsRow,
-  HbSwitch,
   LevelMeter,
   MetricHistory,
   MetricSample,
-  meterColour,
-  Tone,
-  withAlpha,
 } from '../common/Widgets';
 import { MetricsChart } from '../common/MetricsChart';
 import {
-  ChartSpec,
   Colors,
   ControlSpec,
   Dimens,
-  MeterSpec,
   NavSpec,
-  SettingsSpec,
-  TextSize,
   UiScale,
   Weights,
 } from '../common/generated/Theme';
-import { EN, ZH, StringsTable } from '../common/generated/Strings';
+import { ZH, StringsTable } from '../common/generated/Strings';
+import { ReceiverPanel } from '../components/ReceiverView';
+import { SenderPanel } from '../components/SenderView';
+import { SettingsPanel } from '../components/SettingsView';
 import libCapture from 'libhb.so';
 
 type Role = 'receiver' | 'sender' | 'settings';
@@ -957,11 +941,125 @@ struct Index {
     Column() {
       this.TitleBar();
       if (this.role === 'receiver') {
-        this.ReceiverView();
+        ReceiverPanel({
+          strings: this.S(),
+          rxRunning: this.rxRunning,
+          rxSources: this.rxSources,
+          rxMaxGap: this.rxMaxGap,
+          rxAvgGap: this.rxAvgGap,
+          rxTargetMs: this.rxTargetMs,
+          rxLevels: this.rxLevels,
+          rxLinkScore: this.rxLinkScore,
+          rxBluetoothWarn: this.rxBluetoothWarn,
+          rxSenders: this.rxSenders,
+          rxAcceptAll: this.rxAcceptAll,
+          rxSelected: this.rxSelected,
+          jitterMs: this.jitterMs,
+          groupName: this.groupName,
+          groupPassword: this.groupPassword,
+          onSetAcceptAll: (value: boolean) => this.setAcceptAll(value),
+          onToggleSender: (name: string) => this.toggleSender(name),
+          onStart: () => this.startReceiver(),
+          onStop: () => this.stopReceiver(),
+          onSelectJitter: (next: number) => {
+            this.jitterMs = next;
+            Prefs.set('jitterMs', `${next}`);
+          },
+          onGroupNameChange: (value: string) => {
+            this.groupName = value.trim();
+            Prefs.set('groupName', this.groupName);
+            if (this.role === 'sender') {
+              this.startDiscovery();
+              try {
+                presenceStop();
+              } catch (_) {
+                // 未启动过：忽略
+              }
+              presenceStart(
+                this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
+                this.groupName,
+              );
+            }
+          },
+          onGroupPasswordChange: (value: string) => {
+            this.groupPassword = value;
+            Prefs.set('groupPassword', value);
+          },
+          onSetMute: (streamId: number, muted: boolean) => this.rx?.setMute(streamId, muted),
+          onSetGain: (streamId: number, db: number) => this.rx?.setGain(streamId, db),
+          getChart: (streamId: number) => this.chartFor(streamId),
+          redrawChart: (streamId: number, chart: MetricsChart) => this.redrawChart(streamId, chart),
+          historySize: (streamId: number) => this.historySize(streamId),
+          lastSampleValue: (streamId: number, pick: (s: MetricSample) => number) =>
+            this.lastSampleValue(streamId, pick),
+          chartMaxY: (streamId: number) => this.chartMaxY(streamId),
+          peakOf: (streamId: number) => this.peakOf(streamId),
+        });
       } else if (this.role === 'sender') {
-        this.SenderView();
+        SenderPanel({
+          strings: this.S(),
+          deviceName: this.deviceName,
+          groupName: this.groupName,
+          groupPassword: this.groupPassword,
+          txRunning: this.txRunning,
+          txConnected: this.txConnected,
+          txRtt: this.txRtt,
+          txSent: this.txSent,
+          txError: this.txError,
+          txSilentTicks: this.txSilentTicks,
+          txMeterCurrent: this.txMeter.current,
+          txMeterColour: this.txMeter.colour,
+          txMeterPeak: this.txMeter.peakMark,
+          hosts: this.hosts,
+          selectedAddress: this.selectedAddress,
+          manualHost: this.manualHost,
+          discoveryError: this.discoveryError,
+          linkName: this.linkName(),
+          onStart: () => this.startSender(),
+          onStop: () => this.stopSender(),
+          onDeviceNameChange: (value: string) => {
+            this.deviceName = value.trim();
+            Prefs.set('deviceName', this.deviceName);
+          },
+          onGroupNameChange: (value: string) => {
+            this.groupName = value.trim();
+            Prefs.set('groupName', this.groupName);
+            this.startDiscovery();
+          },
+          onGroupPasswordChange: (value: string) => {
+            this.groupPassword = value;
+            Prefs.set('groupPassword', value);
+          },
+          onStartDiscovery: () => this.startDiscovery(),
+          onSelectHost: (address: string) => {
+            this.selectedAddress = address;
+            this.manualHost = '';
+          },
+          onSelectManual: () => {
+            this.selectedAddress = '';
+          },
+          onManualHostChange: (value: string) => {
+            this.manualHost = value;
+            this.selectedAddress = '';
+            Prefs.set('manualHost', value);
+          },
+        });
       } else {
-        this.SettingsView();
+        SettingsPanel({
+          strings: this.S(),
+          locale: this.locale,
+          deviceName: this.deviceName,
+          onLocaleChange: (next: AppLocale) => this.setLocale(next),
+          onThemeChange: (next: AppThemeMode) => {
+            setThemeMode(next, () => {
+              this.themeRev = this.themeRev + 1;
+            });
+          },
+          onDeviceNameChange: (value: string) => {
+            this.deviceName = value;
+            Prefs.set('deviceName', value);
+          },
+        });
       }
       this.BottomNav();
     }
@@ -1102,62 +1200,6 @@ struct Index {
     .onClick(() => this.setRole(target));
   }
 
-  /**
-   * 电平条：与 Flutter 的 LevelBar 同一几何——轨道色 track（不是 surface）、
-   * 圆角 radiusXs(2)（不是全圆）、1px 峰值保持线（前景色 45%）。
-   * 填充无 2% 下限：Flutter 是 fraction > 0.001 才画。
-   */
-  @Builder
-  LevelBarView(fraction: number, colour: string, peak: number) {
-    Stack({ alignContent: Alignment.Start }) {
-      Row()
-        .width('100%')
-        .height(MeterSpec.height)
-        .backgroundColor(Colors.track)
-        .borderRadius(Dimens.radiusXs);
-      Row()
-        .width(`${Math.max(0, Math.min(1, fraction)) * 100}%`)
-        .height(MeterSpec.height)
-        .backgroundColor(colour)
-        .borderRadius(Dimens.radiusXs);
-      // 峰值保持：随峰值位置右移的 1px 竖线，不抢主色。
-      Row() {
-        Row()
-          .width(1)
-          .height(MeterSpec.height)
-          .backgroundColor(withAlpha(Colors.foreground, 0.45));
-      }
-      .width(`${Math.max(0, Math.min(1, peak)) * 100}%`)
-      .height(MeterSpec.height)
-      .justifyContent(FlexAlign.End)
-      .borderRadius(Dimens.radiusXs);
-    }
-    .width('100%')
-    .height(MeterSpec.height);
-  }
-
-  // ---- 文案格式（与 Flutter 的 util/format.dart 同一口径）------------------
-
-  /** fmtMs：四舍五入到整数 + ` ms`。 */
-  private fmtMsVal(ms: number): string {
-    return `${Math.round(ms)} ms`;
-  }
-
-  /** fmtPct：一位小数 + 空格 + `%`（与 Flutter fmtPct 一致，不是 `0.53%`）。 */
-  private fmtPctVal(pct: number): string {
-    return `${pct.toFixed(1)} %`;
-  }
-
-  /** fmtDb：-60 显示为下限值，正数带 + 号。 */
-  private dbLabel(db: number): string {
-    const v = Math.max(-60, Math.min(12, db));
-    if (v <= -60) {
-      return '-60 dB';
-    }
-    const rounded = Math.round(v);
-    return `${rounded > 0 ? '+' : ''}${rounded} dB`;
-  }
-
   /** 历史里最近一个样本的值（图例「当前值」）。 */
   private lastSampleValue(streamId: number, pick: (s: MetricSample) => number): number {
     const history = this.rxHistory.get(streamId);
@@ -1175,26 +1217,6 @@ struct Index {
     return Math.max(60, peak * 1.15);
   }
 
-  /** 图例圆点：6×6 r1 + 4 间距 + 标签（与 Flutter 的 _LegendDot 同构图）。 */
-  @Builder
-  LegendDot(colour: string, label: string) {
-    Row({ space: 4 }) {
-      Row()
-        .width(6)
-        .height(6)
-        .backgroundColor(colour)
-        .borderRadius(1);
-      Text(label)
-        .fontSize(TextSize.bodySmall);
-    }
-    .alignItems(VerticalAlign.Center);
-  }
-
-  /**
-   * 折线图块：图例行（RTT/水位/间隔 + 当前值）+ `最近 5 分钟 · 0–X ms` +
-   * 56 高画布；样本不足 2 个时整块退化为 40 高的占位文本（与 Flutter 的
-   * MetricsChart 同一行为，含无背景圆角——Flutter 画在页面底色上）。
-   */
   /** 历史样本数（无历史 = 0）。 */
   private historySize(streamId: number): number {
     const history = this.rxHistory.get(streamId);
@@ -1206,972 +1228,4 @@ struct Index {
     const meter = this.rxMeters.get(streamId);
     return meter === undefined ? 0 : meter.peakMark;
   }
-
-  @Builder
-  ChartBlock(streamId: number, maxGapMs: number, avgGapMs: number) {
-    if (this.historySize(streamId) >= 2) {
-      Column({ space: 4 }) {
-        Row({ space: Gap.md }) {
-          this.LegendDot(Colors.chartRtt, this.S().rtt);
-          Text(`${this.lastSampleValue(streamId, (s: MetricSample) => s.rttMs).toFixed(0)} ms`)
-            .fontSize(TextSize.bodySmall);
-          this.LegendDot(Colors.chartSecond, this.S().buffer);
-          Text(`${this.lastSampleValue(streamId, (s: MetricSample) => s.bufferedMs).toFixed(0)} ms`)
-            .fontSize(TextSize.bodySmall);
-          this.LegendDot(Colors.foregroundSubtlest, this.S().gapLabel);
-          Text(`${maxGapMs.toFixed(0)}/${avgGapMs.toFixed(1)} ms`)
-            .fontSize(TextSize.bodySmall);
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center);
-
-        Text(`${this.S().chartWindow} · 0–${this.chartMaxY(streamId).toFixed(0)} ms`)
-          .fontSize(TextSize.bodySmall)
-          .fontColor(Colors.foregroundSubtlest)
-          .width('100%');
-
-        Canvas(this.chartFor(streamId).context())
-          .width('100%')
-          .height(ChartSpec.height)
-          .onAreaChange((_old: Area, now: Area) => {
-            const chart = this.chartFor(streamId);
-            chart.resize(Number(now.width), Number(now.height));
-            this.redrawChart(streamId, chart);
-          })
-          .onReady(() => {
-            this.redrawChart(streamId, this.chartFor(streamId));
-          });
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start);
-    } else {
-      Row() {
-        Text(this.S().chartWindow)
-          .fontSize(TextSize.bodySmall)
-          .fontColor(Colors.foregroundSubtlest);
-      }
-      .width('100%')
-      .height(40)
-      .justifyContent(FlexAlign.Center);
-    }
-  }
-
-  @Builder
-  ReceiverView() {
-    Column() {
-      // 蓝牙延迟横幅：全幅、钉在页面顶（Flutter 里它随内容滚走，这里固定；
-      // ArkUI 自定义组件不能挂 .margin，塞进带 padding 的滚动列无法全幅出血）。
-      // 检测失败静默隐藏，与 Flutter 一致。
-      if (this.rxBluetoothWarn) {
-        Row({ space: Gap.sm }) {
-          Image($rawfile('ic_bluetooth.svg'))
-            .width(16)
-            .height(16)
-            .fillColor(Colors.warn)
-            .objectFit(ImageFit.Contain);
-          Text(this.S().bluetoothWarning)
-            .fontSize(TextSize.bodySmall)
-            .fontColor(Colors.warn)
-            .layoutWeight(1);
-        }
-        .width('100%')
-        .padding({ left: Dimens.lg, right: Dimens.lg, top: Dimens.sm, bottom: Dimens.sm })
-        .backgroundColor(Colors.warnBg)
-        .alignItems(VerticalAlign.Top);
-      }
-
-      Scroll() {
-      Column({ space: Gap.md }) {
-        // 设备列表（2026-11-01）：接收端常开，先把「谁可以发给我」摆出来。
-        // 标题与「全部接收」开关同一行（与 Flutter 的 _DeviceListCard 一致）。
-        HbCard() {
-          Column({ space: Gap.sm }) {
-            Row({ space: Gap.sm }) {
-              Text(this.S().receiverDevicesTitle)
-                .fontSize(TextSize.titleSmall)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(Colors.foreground)
-                .layoutWeight(1);
-              Text(this.S().receiverAcceptAll)
-                .fontSize(TextSize.bodySmall);
-              HbSwitch({
-                isOn: this.rxAcceptAll,
-                isEnabled: true,
-                onSwitch: (value: boolean) => this.setAcceptAll(value),
-              });
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center);
-
-            if (this.rxSenders.length === 0) {
-              Text(this.S().receiverNoSenders)
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest);
-            } else {
-              ForEach(this.rxSenders, (sender: DiscoveredSender) => {
-                Row({ space: Gap.sm }) {
-                  Checkbox()
-                    .select(this.rxAcceptAll || this.rxSelected.indexOf(sender.name) >= 0)
-                    .selectedColor(Colors.primary)
-                    .width(16)
-                    .height(16)
-                    .enabled(!this.rxAcceptAll)
-                    .onChange(() => this.toggleSender(sender.name));
-                  Column({ space: 2 }) {
-                    Text(sender.name)
-                      .fontSize(TextSize.titleSmall)
-                      .fontColor(sender.stale ? Colors.foregroundSubtlest : Colors.foreground);
-                    Text(sender.stale ?
-                      `${sender.host} · ${this.S().deviceMaybeOffline}` : sender.host)
-                      // 与 Flutter 同字号：labelSmall - 1 = 11。
-                      .fontSize(TextSize.labelSmall - 1)
-                      .fontColor(Colors.foregroundSubtlest);
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1);
-                }
-                .width('100%')
-                .padding({ top: 2, bottom: 2 });
-              }, (sender: DiscoveredSender) => sender.name);
-            }
-          }
-          .width('100%');
-        }
-
-        // 状态卡：徽章与按钮同行，下面是只读运行事实。
-        // 版式对齐 Flutter 的 _ReceiverHeader：运行中追加链路质量分徽章
-        // （≥80 好 / ≥60 中 / 其余差，多源取最低分），事实行带图标。
-        HbCard() {
-          Column({ space: Gap.sm }) {
-            Row({ space: Gap.sm }) {
-              HbBadge({
-                label: this.rxRunning ? this.S().statusRunning : this.S().statusStopped,
-                tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
-              });
-              if (this.rxRunning) {
-                HbBadge({
-                  label: this.rxLinkScore < 0
-                    ? this.S().linkScoreWaiting
-                    : fmt(this.S().linkScoreFmt, 'v', `${this.rxLinkScore}`),
-                  // 无数据（<0）与 Flutter 的 score==null 同为 neutral 灰。
-                  tone: this.rxLinkScore < 0 ? Tone.Neutral
-                    : this.rxLinkScore >= 80 ? Tone.Ok
-                    : this.rxLinkScore >= 60 ? Tone.Warn : Tone.Bad,
-                });
-              }
-              Blank();
-              HbButton({
-                isEnabled: true,
-                label: this.rxRunning ? this.S().stopReceiver : this.S().startReceiver,
-                // Flutter 用的是 FilledButton.icon，运行中也是黑底白字的“停止”，
-                // 不是次按钮。之前这里写 primary: !running，跑起来按钮就变白了。
-                primary: true,
-                running: this.rxRunning,
-                compact: true,
-                onTap: () => {
-                  if (this.rxRunning) {
-                    this.stopReceiver();
-                  } else {
-                    this.startReceiver();
-                  }
-                },
-              });
-            }
-            .width('100%');
-
-            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
-              Row({ space: 5 }) {
-                Image($rawfile('ic_graphic_eq.svg'))
-                  .width(14)
-                  .height(14)
-                  .fillColor(Colors.foregroundSubtlest)
-                  .objectFit(ImageFit.Contain);
-                Text(fmt(this.S().bufferTargetFmt, 'ms', this.rxTargetMs.toFixed(0)))
-                  .fontSize(TextSize.bodySmall)
-                  .fontColor(Colors.foregroundSubtle)
-                  .maxLines(1);
-              }
-              .alignItems(VerticalAlign.Center)
-              .constraintSize({ maxWidth: 260 })
-              .margin({ right: Gap.md });
-              Row({ space: 5 }) {
-                Image($rawfile('ic_groups.svg'))
-                  .width(14)
-                  .height(14)
-                  .fillColor(Colors.foregroundSubtlest)
-                  .objectFit(ImageFit.Contain);
-                Text(
-                  `${this.S().group}: ${this.groupName.length > 0 ? this.groupName : this.S().defaultGroup}` +
-                    (this.groupPassword.length > 0 ? ' · 🔒' : ''),
-                )
-                  .fontSize(TextSize.bodySmall)
-                  .fontColor(Colors.foregroundSubtle)
-                  .maxLines(1);
-              }
-              .alignItems(VerticalAlign.Center)
-              .constraintSize({ maxWidth: 260 })
-              .margin({ right: Gap.md });
-            }
-            .width('100%');
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
-        }
-
-        // 运行设置：分组标题在卡片外，一项一行，右侧控件对齐。
-        // 与 Flutter 的 HbSettingsGroup + HbSettingsRow 同一份版式。
-        HbSettingsGroup({
-          title: this.S().runtimeSettings,
-          description: this.rxRunning
-            ? fmt(this.S().jitterLockedHintFmt, 'ms', this.rxTargetMs.toFixed(0))
-            : this.S().presetHint,
-        }) {
-          Column() {
-            HbSettingsRow({
-              title: this.S().jitterTier,
-              controlWidth: SettingsSpec.controlWidthWide,
-              // 三档+自动并排的分段控件需要更宽的下限：压窄会变成
-              // 「有…」「Wi-…」（与 Flutter 的 minControlWidth: 240 同因）。
-              minControlWidth: 240,
-              isFirst: true,
-            }) {
-              HbSegmented({
-                options: [
-                  // 自适应档把引擎当前选中的毫秒直接标出来；
-                  // 否则用户看不出“自动”到底选了多少。
-                  this.S().autoTier,
-                  this.S().wired,
-                  this.S().wifi,
-                  this.S().stable,
-                ],
-                // 上下两行：上行档位名、下行延迟值。四档并排时单行串放不下
-                // （窄屏会被压成「有线 ·…」），拆行后每档只要容纳最宽的一个词。
-                subLabels: [
-                  this.jitterMs < 0 ? `${this.rxTargetMs.toFixed(0)} ms` : '',
-                  '15 ms',
-                  '40 ms',
-                  '85 ms',
-                ],
-                stretch: true,
-                selected: this.jitterMs < 0 ? 0 : this.jitterMs === 15 ? 1 : this.jitterMs === 40 ? 2 : 3,
-                onSelect: (index: number) => {
-                  if (this.rxRunning) {
-                    return;
-                  }
-                  const next = index === 0 ? -1 : index === 1 ? 15 : index === 2 ? 40 : 85;
-                  this.jitterMs = next;
-                  Prefs.set('jitterMs', `${next}`);
-                },
-              });
-            }
-
-            HbSettingsRow({
-              title: this.S().groupNameLabel,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              HbField({
-                hint: this.S().groupNameHint,
-                text: this.groupName,
-                isEnabled: !this.rxRunning,
-                onText: (value: string) => {
-                  this.groupName = value.trim();
-                  Prefs.set('groupName', this.groupName);
-                  // 群组变了：存在播报（kind=4）编码的是 presenceStart 时刻的
-                  // gid，不重启的话新群组的接收端看不到本机（两端共享 quirk，
-                  // Flutter 侧 _onSettingsChanged 同步修）。
-                  if (this.role === 'sender') {
-                    this.startDiscovery();
-                    try {
-                      presenceStop();
-                    } catch (_) {
-                      // 未启动过：忽略
-                    }
-                    presenceStart(
-                      this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
-                      this.groupName,
-                    );
-                  }
-                },
-              });
-            }
-
-            HbSettingsRow({
-              title: this.S().groupPassword,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              HbField({
-                hint: this.S().groupPasswordHint,
-                text: this.groupPassword,
-                password: true,
-                isEnabled: !this.rxRunning,
-                onText: (value: string) => {
-                  this.groupPassword = value;
-                  Prefs.set('groupPassword', value);
-                },
-              });
-            }
-
-            // 播放设备行：只留标题。
-            // “由系统屏幕采集决定”那句说明用户不要了，两端都删。
-            HbSettingsRow({
-              title: this.S().outputDevice,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              Text('')
-                .fontSize(TextSize.bodySmall);
-            }
-          }
-          .width('100%');
-        }
-
-        // 空态：图标块 + 标题 + 长提示，源为空就显示（与 Flutter 的
-        // _EmptyState 同一构图，不区分运行状态——停着的时候同样在等待）。
-        if (this.rxSources.length === 0) {
-          Column({ space: Gap.md }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Row()
-                .width(40)
-                .height(40)
-                .backgroundColor(Colors.sidebar)
-                .borderRadius(Dimens.radiusMd);
-              Image($rawfile('ic_graphic_eq.svg'))
-                .width(20)
-                .height(20)
-                .fillColor(Colors.foregroundSubtlest)
-                .objectFit(ImageFit.Contain);
-            }
-            Column({ space: 4 }) {
-              Text(this.S().waitingSources)
-                .fontSize(TextSize.titleSmall)
-                .fontColor(Colors.foreground);
-              Text(this.S().waitingSourcesHint)
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest)
-                .textAlign(TextAlign.Center);
-            }
-            .alignItems(HorizontalAlign.Center);
-          }
-          .width('100%')
-          .padding({ top: 96, left: Dimens.xl, right: Dimens.xl })
-          .alignItems(HorizontalAlign.Center);
-        }
-
-        ForEach(
-          this.rxSources,
-          (source: SourceStats, index: number) => {
-            HbCard() {
-              Column({ space: Gap.sm }) {
-                // 头部：名字 + 欠载/溢出徽章（与 Flutter 的 _SourceCard 一致；
-                // 静音不是开关，移到下面的增益行）。
-                Row({ space: Gap.sm }) {
-                  Text(source.name)
-                    .fontSize(TextSize.titleSmall)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(Colors.foreground)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1);
-                  HbBadge({
-                    label: fmt(this.S().underrunsFmt, 'n', `${source.underruns}`),
-                    tone: source.underruns > 0 ? Tone.Warn : Tone.Neutral,
-                  });
-                  if (source.overruns > 0) {
-                    HbBadge({
-                      label: fmt(this.S().overrunsFmt, 'n', `${source.overruns}`),
-                      tone: Tone.Warn,
-                    });
-                  }
-                }
-                .width('100%');
-
-                // 三枚彩色徽章（延迟/丢包/水位），阈值与 Flutter 的
-                // _latencyBadge/_lossBadge/_bufferBadge 同一口径。
-                Row({ space: Gap.sm }) {
-                  HbBadge({
-                    label: `${this.S().latency} ${this.fmtMsVal(source.rttMs)}`,
-                    tone: source.rttMs <= 30 ? Tone.Ok
-                      : source.rttMs <= 80 ? Tone.Warn : Tone.Bad,
-                  });
-                  HbBadge({
-                    label: `${this.S().loss} ${this.fmtPctVal(source.lossPct)}`,
-                    tone: source.lossPct <= 0.5 ? Tone.Ok
-                      : source.lossPct <= 2 ? Tone.Warn : Tone.Bad,
-                  });
-                  HbBadge({
-                    label: `${this.S().buffer} ${this.fmtMsVal(source.bufferedMs)}`,
-                    tone: Math.abs(source.bufferedMs - this.rxTargetMs) <= this.rxTargetMs * 0.5
-                      ? Tone.Ok
-                      : Math.abs(source.bufferedMs - this.rxTargetMs) <= this.rxTargetMs
-                        ? Tone.Warn : Tone.Bad,
-                  });
-                }
-                .width('100%');
-
-                this.ChartBlock(source.streamId, this.rxMaxGap, this.rxAvgGap);
-
-                this.LevelBarView(
-                  index < this.rxLevels.length ? this.rxLevels[index] : 0,
-                  meterColour(index < this.rxLevels.length ? this.rxLevels[index] : 0),
-                  this.peakOf(source.streamId),
-                );
-
-                // 静音钮 + 增益滑条 + dB 值（与 Flutter 的 _SourceCard 底行同构）。
-                Row({ space: Gap.sm }) {
-                  HbMuteButton({
-                    muted: source.muted,
-                    onTap: () => this.rx?.setMute(source.streamId, !source.muted),
-                  });
-                  // @Builder 返回 void，不能链属性：包一层 Row 撑满余宽。
-                  Row() {
-                    HbGainSlider({
-                      value: source.gainDb,
-                      onChanged: (db: number) => this.rx?.setGain(source.streamId, db),
-                    });
-                  }
-                  .layoutWeight(1);
-                  Text(this.dbLabel(source.gainDb))
-                    .width(58)
-                    .textAlign(TextAlign.End)
-                    .fontSize(13)
-                    .fontColor(Colors.foreground)
-                    .fontFeature('tnum on');
-                }
-                .width('100%')
-                .alignItems(VerticalAlign.Center);
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Start);
-            }
-          },
-          (source: SourceStats) => `${source.streamId}`,
-        );
-      }
-      .width('100%')
-      .padding(Dimens.lg)
-      .alignItems(HorizontalAlign.Start)
-      // 内层列只有内容高时，Scroll 会把它**整体居中**；
-      // 内容越少、顶部空白越大就是这个原因。
-      // 给一个 minHeight 100% 让它至少撑满视口，
-      // 配合 justifyContent(Start) 才能真正钉在顶部。
-      .constraintSize({ minHeight: '100%' })
-      .justifyContent(FlexAlign.Start);
-    }
-      .layoutWeight(1)
-      .scrollBar(BarState.Auto);
-    }
-    .layoutWeight(1);
-  }
-
-  @Builder
-  SenderView() {
-    Scroll() {
-      Column({ space: Gap.md }) {
-        // 状态行：徽章 + 按钮，**不套卡片**。
-        // Flutter 那边就是一个裸 Row（徽章 + Spacer + FilledButton），
-        // 外层加卡片只会在上方多出一圈边框与内距。
-        Row({ space: Gap.sm }) {
-          // 四态与 Flutter 的 linkStateLabel / _linkTone 一一对应：
-          // idle→neutral、connecting→info、reconnecting→warn、connected→ok。
-          // 之前只映射三态，「重连中」会退化成「连接中」。
-          HbBadge({
-            label: this.linkName() === 'connected'
-              ? this.S().linkConnected
-              : this.linkName() === 'reconnecting'
-                ? this.S().linkReconnecting
-                : this.linkName() === 'connecting'
-                  ? this.S().linkConnecting
-                  : this.S().linkIdle,
-            tone: this.linkName() === 'connected'
-              ? Tone.Ok
-              : this.linkName() === 'reconnecting'
-                ? Tone.Warn
-                : this.linkName() === 'connecting' ? Tone.Info : Tone.Neutral,
-          });
-          Blank();
-          HbButton({
-            // 与 Flutter 的 canPress 同判据：运行中恒可按（走停止分支）；
-            // 未运行时须已选定目标（发现项或手填非空），否则禁用。
-            isEnabled: this.txRunning || this.selectedAddress.length > 0 ||
-              this.manualHost.trim().length > 0,
-            label: this.txRunning ? this.S().stopSending : this.S().startSending,
-            primary: true,
-            running: this.txRunning,
-            compact: true,
-            onTap: () => {
-              if (this.txRunning) {
-                this.stopSender();
-              } else {
-                this.startSender();
-              }
-            },
-          });
-        }
-        .width('100%');
-
-        // 与 Flutter 一致：运行中只要有错误就显示（停止后残留的旧错误不挂横幅）。
-        // 注意不能加 `!this.txConnected`——采集中断时控制通道仍连着，
-        // 那样"已连接但没声音"就永远不提示（2026-11-08 现场）。
-        // 形态是裸图标行（不是 HbNotice 底色条）：全角冒号也同 Flutter。
-        if (this.txRunning && this.txError.length > 0) {
-          Row({ space: 6 }) {
-            Image($rawfile('ic_warning.svg'))
-              .width(16)
-              .height(16)
-              .fillColor(Colors.bad)
-              .objectFit(ImageFit.Contain);
-            Text(`${this.S().connectionIssue}：${this.txError}`)
-              .fontSize(TextSize.bodySmall)
-              .fontColor(Colors.bad)
-              .layoutWeight(1);
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top);
-        }
-
-        // 采集到静音的提示条：连续 5 秒 ≤-90 dBFS 才显示（与 Flutter 同阈值，
-        // 避免用户只是暂停播放就弹警告）。
-        if (this.txRunning && this.txSilentTicks >= 5) {
-          HbNotice({
-            message: this.S().silentCaptureHint,
-            tone: Tone.Warn,
-            icon: $rawfile('ic_volume_off.svg'),
-          });
-        }
-
-        // 设备：与 Flutter 的 deviceSection 一致（之前洿蒙端缺了这个分组）。
-        HbSettingsGroup({ title: this.S().deviceSection }) {
-          Column() {
-            HbSettingsRow({
-              title: this.S().deviceName,
-              controlWidth: SettingsSpec.controlWidthWide,
-              isFirst: true,
-            }) {
-              HbField({
-                hint: this.S().deviceNameHint,
-                text: this.deviceName,
-                isEnabled: !this.txRunning,
-                onText: (value: string) => {
-                  this.deviceName = value.trim();
-                  Prefs.set('deviceName', this.deviceName);
-                },
-              });
-            }
-            // 采集设备行已移除：HarmonyOS 的系统声音采集由平台决定，没有可选项，
-            // 只留一个空标题行对用户没有信息量（2026-11-07 用户要求去掉）。
-          }
-          .width('100%');
-        }
-
-        // 群组：只有同群组的接收端可见/可入会；运行中禁用。
-        // 分组说明文案已去掉（用户要求 2026-11-07）：标题下直接是输入行。
-        HbSettingsGroup({
-          title: this.S().group,
-        }) {
-          Column() {
-            HbSettingsRow({
-              title: this.S().groupNameLabel,
-              controlWidth: SettingsSpec.controlWidthWide,
-              isFirst: true,
-            }) {
-              HbField({
-                hint: this.S().groupNameHint,
-                text: this.groupName,
-                isEnabled: !this.txRunning,
-                onText: (value: string) => {
-                  this.groupName = value.trim();
-                  Prefs.set('groupName', this.groupName);
-                  this.startDiscovery();
-                },
-              });
-            }
-            HbSettingsRow({
-              title: this.S().groupPassword,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              HbField({
-                hint: this.S().groupPasswordHint,
-                text: this.groupPassword,
-                password: true,
-                isEnabled: !this.txRunning,
-                onText: (value: string) => {
-                  this.groupPassword = value;
-                  Prefs.set('groupPassword', value);
-                },
-              });
-            }
-          }
-          .width('100%');
-        }
-
-        // 目标主机：标题在**卡片外**（与 Flutter 一致，ZCode 分组标题从不在卡内），
-        // 右上角是「重新搜索」——对应安卓端标题右侧的刷新按钮。
-        Row({ space: Gap.sm }) {
-          Text(this.S().targetHost)
-            .fontSize(TextSize.headlineMedium)
-            .fontWeight(Weights.strong)
-            .fontColor(Colors.foreground)
-            .layoutWeight(1)
-            .textAlign(TextAlign.Start);
-          Image($rawfile('ic_refresh.svg'))
-            .width(ControlSpec.iconSize)
-            .height(ControlSpec.iconSize)
-            .fillColor(this.txRunning ? Colors.foregroundSubtlest : Colors.foreground)
-            .objectFit(ImageFit.Contain)
-            .opacity(this.txRunning ? 0.5 : 1)
-            .onClick(() => {
-              if (this.txRunning) {
-                return;
-              }
-              // startDiscovery 内部会先 stopDiscovery，无需手动停。
-              this.startDiscovery();
-            });
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center);
-
-        HbCard() {
-          Column({ space: Gap.sm }) {
-            if (this.discoveryError) {
-              // 发现失败：原因 + 行内重试（与 Flutter 的 discoveryUnavailable 行）。
-              Row({ space: Gap.sm }) {
-                Text(this.S().discoveryUnavailable)
-                  .fontSize(TextSize.bodySmall)
-                  .fontColor(Colors.bad)
-                  .layoutWeight(1);
-                Text(this.S().discoveryRetry)
-                  .fontSize(14)
-                  .fontColor(Colors.foreground)
-                  .onClick(() => {
-                    if (!this.txRunning) {
-                      this.startDiscovery();
-                    }
-                  });
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center);
-            } else if (this.hosts.length === 0) {
-              // 搜索中 + 空结果提示，两行（与 Flutter 同）。
-              Row({ space: Gap.sm }) {
-                LoadingProgress()
-                  .width(14)
-                  .height(14)
-                  .color(Colors.foregroundSubtle);
-                Text(this.S().discoverySearching)
-                  .fontSize(TextSize.bodySmall)
-                  .fontColor(Colors.foregroundSubtlest)
-                  .layoutWeight(1);
-              }
-              .width('100%');
-              Text(this.S().discoveryEmpty)
-                .fontSize(TextSize.bodySmall)
-                .fontColor(Colors.foregroundSubtlest)
-                .width('100%');
-            }
-            ForEach(
-              this.hosts,
-              (host: DiscoveredReceiver) => {
-                Row({ space: Gap.sm }) {
-                  // 单选圆点：与「手动输入」那一行同一个画法（两个同心圆，
-                  // 因为 ArkUI 的 Circle 对半透明描边会裁成半月）。
-                  // Flutter 侧是 Material 的 radio 图标（14px），这里对齐同一观感。
-                  Stack() {
-                    Circle({ width: 14, height: 14 })
-                      .fill(this.selectedAddress === host.address
-                        ? Colors.foreground
-                        : Colors.foregroundSubtle);
-                    if (this.selectedAddress !== host.address) {
-                      Circle({ width: 10, height: 10 })
-                        .fill(Colors.panel);
-                    }
-                  }
-                  .width(14)
-                  .height(14);
-                  Column({ space: 2 }) {
-                    Text(host.name)
-                      // 字号与 Flutter 的 _HostTile 同源：13 / 11。
-                      .fontSize(TextSize.bodyMedium - 1)
-                      .fontColor(this.txRunning || host.stale
-                        ? Colors.foregroundSubtlest : Colors.foreground);
-                    Text(host.address)
-                      .fontSize(TextSize.labelSmall - 1)
-                      .fontColor(Colors.foregroundSubtlest);
-                    // 离线提示独立成行（Flutter 是地址行下面第三行，不是并一行）。
-                    if (host.stale) {
-                      Text(this.S().deviceMaybeOffline)
-                        .fontSize(TextSize.labelSmall - 1)
-                        .fontColor(Colors.foregroundSubtlest);
-                    }
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start);
-                }
-                .width('100%')
-                .padding({ left: Dimens.sm, right: Dimens.sm, top: 6, bottom: 6 })
-                .backgroundColor(
-                  // 选中底色与 Flutter 同源：灰 selected，不是 accent 浅蓝。
-                  this.selectedAddress === host.address ? Colors.selected : Color.Transparent,
-                )
-                .borderRadius(Dimens.radiusMd)
-                .onClick(() => {
-                  this.selectedAddress = host.address;
-                  this.manualHost = '';
-                });
-              },
-              (host: DiscoveredReceiver) => host.instance,
-            );
-            // 「手动输入」选项 + IP 输入框同行（用户要求）。
-            //
-            // 原来是一个带 label 的 HbField：label 会把文字嵌进输入框
-            // 上沿的描边缺口里，且占一整行。现在不传 label，
-            // 左侧另放一个单选样式的文案，两者并排。
-            Row({ space: Gap.sm }) {
-              Row({ space: Gap.sm }) {
-                // 单选圆点：选中时实心，未选时空心描边。
-                //
-                // 不能用 Circle + border：ArkUI 的 Circle 对半透明 fill
-                // 的描边渲染会裁成半个黑圈（实测就是一个切掉一半的黑块）。
-                // 用两个同心圆叠加代替：外圈填描边色，内圈填背景色。
-                Stack() {
-                  Circle({ width: 14, height: 14 })
-                    .fill(this.selectedAddress.length === 0
-                      ? Colors.foreground
-                      : Colors.foregroundSubtle);
-                  if (this.selectedAddress.length !== 0) {
-                    Circle({ width: 10, height: 10 })
-                      .fill(Colors.panel);
-                  }
-                }
-                .width(14)
-                .height(14);
-                Text(this.S().hostManual)
-                  .fontSize(TextSize.bodyMedium - 1)
-                  .fontColor(this.txRunning ? Colors.foregroundSubtlest : Colors.foreground);
-              }
-              .onClick(() => {
-                if (this.txRunning) {
-                  return;
-                }
-                this.selectedAddress = '';
-              });
-
-              HbField({
-                hint: this.S().hostManualHint,
-                text: this.manualHost,
-                isEnabled: !this.txRunning,
-                onText: (value: string) => {
-                  this.manualHost = value;
-                  this.selectedAddress = '';
-                  Prefs.set('manualHost', value);
-                },
-              })
-                .layoutWeight(1);
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center);
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
-        }
-
-        // 指标卡常显（与 Flutter 端一致）：未发送时用「—」占位，避免用户
-        // 以为鸿蒙端没有 RTT / 已发包 / 电平这几项（之前整块卡被
-        // `if (txRunning)` 包住，空闲时完全看不到）。
-        //
-        // 三列各 layoutWeight(1) 等分整行 —— 对应 Flutter 的 `_StatTile` 用
-        // Expanded 三列均分。之前前两列按内容宽度、只有第三列伸展，宽屏上
-        // 三列挤在左侧、间距明显偏小。
-        HbCard() {
-          Column({ space: Gap.sm }) {
-            Row() {
-              Column({ space: 2 }) {
-                Text(this.S().rtt)
-                  .fontSize(TextSize.labelSmall)
-                  .fontColor(Colors.foregroundSubtlest);
-                Text(this.txRunning && this.txConnected ? `${this.txRtt.toFixed(0)} ms` : '—')
-                  .fontSize(TextSize.displaySmall)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(Colors.foreground);
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start);
-              Column({ space: 2 }) {
-                Text(this.S().packetsSent)
-                  .fontSize(TextSize.labelSmall)
-                  .fontColor(Colors.foregroundSubtlest);
-                Text(this.txRunning ? `${this.txSent}` : '—')
-                  .fontSize(TextSize.displaySmall)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(Colors.foreground);
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start);
-              // 第三列是电平：标签 + 进度条（与 Flutter 的 _StatTile +
-              // LevelBar 同构）。之前条是单独一行通栏画的，看起来像
-              // "三个字段下面只有一根条"，也没有标签。
-              Column({ space: 2 }) {
-                Text(this.S().level)
-                  .fontSize(TextSize.labelSmall)
-                  .fontColor(Colors.foregroundSubtlest);
-                Row() {
-                  this.LevelBarView(this.txRunning ? this.txMeter.current : 0,
-                    this.txMeter.colour, this.txMeter.peakMark);
-                }
-                .width('100%')
-                .padding({ top: 6 });
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start);
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Top);
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start);
-        }
-
-        // 指标口径说明（与 Flutter 的 senderFootnote 同一句、同一位置）。
-        Text(this.S().senderFootnote)
-          .fontSize(TextSize.bodySmall)
-          .fontColor(Colors.foregroundSubtle)
-          .width('100%');
-      }
-      .width('100%')
-      .padding(Dimens.lg)
-      .alignItems(HorizontalAlign.Start)
-      // 内层列只有内容高时，Scroll 会把它**整体居中**；
-      // 内容越少、顶部空白越大就是这个原因。
-      // 给一个 minHeight 100% 让它至少撑满视口，
-      // 配合 justifyContent(Start) 才能真正钉在顶部。
-      .constraintSize({ minHeight: '100%' })
-      .justifyContent(FlexAlign.Start);
-    }
-    .layoutWeight(1)
-    .scrollBar(BarState.Auto);
-
-  }
-
-
-  @Builder
-  SettingsView() {
-    Scroll() {
-      Column({ space: Gap.md }) {
-        // 界面设置：分组标题在卡片外，一项一行。
-        // 之前是一个卡片只放一个全宽输入框，
-        // 与 Flutter 的 HbSettingsGroup + HbSettingsRow 完全不一样。
-        HbSettingsGroup({
-          title: this.S().interfaceGroup,
-          description: this.S().interfaceGroupDesc,
-        }) {
-          Column() {
-            HbSettingsRow({
-              title: this.S().language,
-              description: this.S().languageDesc,
-              controlWidth: SettingsSpec.controlWidthWide,
-              isFirst: true,
-            }) {
-              // 与 Flutter 同控件类型：下拉框（不是分段）——设置页的选项
-              // 控件两端必须同形，否则「语言」一行一眼就能看出是两个产品。
-              HbSelect({
-                options: [LocaleStore.label(AppLocale.Zh), LocaleStore.label(AppLocale.En)],
-                selected: this.locale === AppLocale.Zh ? 0 : 1,
-                panelWidth: SettingsSpec.controlWidthWide,
-                onSelect: (index: number) => {
-                  this.setLocale(index === 0 ? AppLocale.Zh : AppLocale.En);
-                },
-              });
-            }
-            // 外观：跟随系统 / 浅色 / 深色。与 Flutter 的 AppThemeMode 三档一致。
-            HbSettingsRow({
-              title: this.S().theme,
-              description: this.S().themeDesc,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              HbSelect({
-                options: [
-                  this.S().themeSystem,
-                  this.S().themeLight,
-                  this.S().themeDark,
-                ],
-                selected: themeMode() === AppThemeMode.System
-                  ? 0
-                  : themeMode() === AppThemeMode.Light
-                    ? 1
-                    : 2,
-                panelWidth: SettingsSpec.controlWidthWide,
-                onSelect: (index: number) => {
-                  const next = index === 0
-                    ? AppThemeMode.System
-                    : index === 1
-                      ? AppThemeMode.Light
-                      : AppThemeMode.Dark;
-                  setThemeMode(next, () => {
-                    this.themeRev = this.themeRev + 1;
-                  });
-                },
-              });
-            }
-          }
-          .width('100%');
-        }
-
-        // 通用：设备名 + 开机自启。
-        HbSettingsGroup({
-          title: this.S().generalGroup,
-          description: this.S().generalGroupDesc,
-        }) {
-          Column() {
-            HbSettingsRow({
-              title: this.S().deviceName,
-              description: this.S().deviceNameDesc,
-              controlWidth: SettingsSpec.controlWidthWide,
-              isFirst: true,
-            }) {
-              HbField({
-                hint: this.S().deviceNameHint,
-                text: this.deviceName,
-                onText: (value: string) => {
-                  this.deviceName = value;
-                  Prefs.set('deviceName', value);
-                },
-              });
-            }
-            HbSettingsRow({
-              title: this.S().autoStart,
-              description: this.S().autoStartHint,
-              controlWidth: SettingsSpec.controlWidthWide,
-            }) {
-              // 尚未实现：与 Flutter 一致显示为禁用开关（令牌几何的 HbSwitch）。
-              HbSwitch({ isOn: false, isEnabled: false });
-            }
-          }
-          .width('100%');
-        }
-
-        // 两行居中（与 Flutter 的设置页底部一致）。
-        Text(this.S().autoSaveHint)
-          .fontSize(TextSize.labelSmall)
-          .fontColor(Colors.foregroundSubtlest)
-          .width('100%')
-          .textAlign(TextAlign.Center);
-        Text(this.S().versionFooter)
-          .fontSize(TextSize.labelSmall)
-          .fontColor(Colors.foregroundSubtlest)
-          .width('100%')
-          .textAlign(TextAlign.Center);
-      }
-      .width('100%')
-      .padding(Dimens.lg)
-      .alignItems(HorizontalAlign.Start)
-      // 内层列只有内容高时，Scroll 会把它**整体居中**；
-      // 内容越少、顶部空白越大就是这个原因。
-      // 给一个 minHeight 100% 让它至少撑满视口，
-      // 配合 justifyContent(Start) 才能真正钉在顶部。
-      .constraintSize({ minHeight: '100%' })
-      .justifyContent(FlexAlign.Start);
-    }
-    .layoutWeight(1)
-    .scrollBar(BarState.Auto);
-
-  }
 }
-

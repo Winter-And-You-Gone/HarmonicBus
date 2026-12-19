@@ -49,6 +49,18 @@ class SettingsData {
   final AppThemeMode? themeMode;
 }
 
+/// Abstraction for persisting sensitive settings (currently `groupPassword`).
+///
+/// The default path continues to use `shared_preferences` so existing installs
+/// and tests work unchanged without adding unverified native plugins. A future
+/// `flutter_secure_storage` adapter can implement this interface and be passed
+/// to [SettingsStore], triggering one-shot migration out of plaintext prefs.
+abstract class SecretStore {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+  Future<void> delete(String key);
+}
+
 /// Settings persistence boundary.
 ///
 /// `shared_preferences` is used instead of a hand-rolled JSON file: it is the
@@ -58,7 +70,11 @@ class SettingsData {
 /// without touching disk. All failures degrade to defaults — settings must
 /// never prevent the app from starting.
 class SettingsStore {
-  const SettingsStore();
+  const SettingsStore({this.secretStore});
+
+  /// Optional dedicated store for secrets (`groupPassword`). When omitted,
+  /// `groupPassword` stays in `shared_preferences` under [_kGroupPassword].
+  final SecretStore? secretStore;
 
   static const _kDeviceName = 'settings.deviceName';
   static const _kJitterTier = 'settings.jitterTier';
@@ -73,13 +89,14 @@ class SettingsStore {
   Future<SettingsData> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final groupPassword = await _loadGroupPassword(prefs);
       return SettingsData(
         deviceName: prefs.getString(_kDeviceName),
         jitterTier: _parseJitterTier(prefs.getString(_kJitterTier)),
         locale: _parseLocale(prefs.getString(_kLocale)),
         lastRole: _parseRole(prefs.getString(_kLastRole)),
         groupName: prefs.getString(_kGroupName),
-        groupPassword: prefs.getString(_kGroupPassword),
+        groupPassword: groupPassword,
         captureDevice: prefs.getString(_kCaptureDevice),
         outputDevice: prefs.getString(_kOutputDevice),
         themeMode: _parseThemeMode(prefs.getString(_kThemeMode)),
@@ -88,6 +105,25 @@ class SettingsStore {
       debugPrint('SettingsStore: load failed: $error');
       return const SettingsData();
     }
+  }
+
+  Future<String?> _loadGroupPassword(SharedPreferences prefs) async {
+    final store = secretStore;
+    if (store == null) {
+      return prefs.getString(_kGroupPassword);
+    }
+    final secret = await store.read(_kGroupPassword);
+    if (secret != null) {
+      return secret;
+    }
+    // One-shot migration: move legacy plaintext password into secretStore.
+    final legacy = prefs.getString(_kGroupPassword);
+    if (legacy != null && legacy.isNotEmpty) {
+      await store.write(_kGroupPassword, legacy);
+      await prefs.remove(_kGroupPassword);
+      return legacy;
+    }
+    return null;
   }
 
   Future<void> save(SettingsData data) async {
@@ -124,7 +160,16 @@ class SettingsStore {
         await prefs.setString(_kGroupName, groupName);
       }
       final groupPassword = data.groupPassword;
-      if (groupPassword == null) {
+      final store = secretStore;
+      if (store != null) {
+        if (groupPassword == null || groupPassword.isEmpty) {
+          await store.delete(_kGroupPassword);
+        } else {
+          await store.write(_kGroupPassword, groupPassword);
+        }
+        // Always clear legacy plaintext copy once a dedicated secret store is active.
+        await prefs.remove(_kGroupPassword);
+      } else if (groupPassword == null) {
         await prefs.remove(_kGroupPassword);
       } else {
         await prefs.setString(_kGroupPassword, groupPassword);
