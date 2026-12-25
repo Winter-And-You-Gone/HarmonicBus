@@ -89,6 +89,18 @@ if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'Cargo.toml'))) {
     throw "Repository root not found at $RepoRoot (Cargo.toml missing)."
 }
 
+function Get-NormalizedHash([string]$Path) {
+    $raw = [System.IO.File]::ReadAllText($Path, $Utf8)
+    $normalized = $raw.Replace("`r`n", "`n")
+    $bytes = $Utf8.GetBytes($normalized)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 $started = Get-Date
 Push-Location $RepoRoot
 try {
@@ -162,14 +174,14 @@ try {
     $before = @{}
     foreach ($p in $ContractPaths) {
         if (Test-Path -LiteralPath $p) {
-            $before[$p] = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+            $before[$p] = Get-NormalizedHash (Join-Path $RepoRoot $p)
         }
     }
     Invoke-Step 'export-ui-contract.py' { & $python scripts\export-ui-contract.py }
     Invoke-Step 'gen-ui-tokens.py --check' { & $python scripts\gen-ui-tokens.py --check }
     foreach ($p in $ContractPaths) {
         if ((Test-Path -LiteralPath $p) -and $before.ContainsKey($p)) {
-            $after = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+            $after = Get-NormalizedHash (Join-Path $RepoRoot $p)
             if ($after -ne $before[$p]) {
                 throw "GATE FAILED: $p 与 strings.dart 不同步（export 改写了它）。运行 scripts/export-ui-contract.py 并把生成物一并提交。"
             }

@@ -78,9 +78,15 @@ def main() -> int:
     os.makedirs(OUT_DIR, exist_ok=True)
     for locale, table in (("zh", zh), ("en", en)):
         path = os.path.join(OUT_DIR, f"strings.{locale}.json")
+        rendered = json.dumps(table, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        if os.path.exists(path):
+            with open(path, encoding="utf-8", newline="") as fh:
+                existing = fh.read().replace("\r\n", "\n")
+            if existing == rendered:
+                print(f"up to date: {path} ({len(table)} keys)")
+                continue
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(table, fh, ensure_ascii=False, indent=2, sort_keys=True)
-            fh.write("\n")
+            fh.write(rendered)
         print(f"wrote {path} ({len(table)} keys)")
 
     print(f"ok: {len(zh)} keys, zh/en symmetric")
