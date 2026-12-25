@@ -219,7 +219,7 @@ fn proto_mismatch_is_refused() {
 }
 
 // ---------------------------------------------------------------------------
-// 保活：10s 空闲发 ping、30s 无响应断开（FakeClock，不靠真实睡眠计时）
+// 保活：10s 空闲发 ping、15s 无响应断开（FakeClock，不靠真实睡眠计时）
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -255,8 +255,8 @@ fn keepalive_idle_ping_then_timeout_kick() {
     };
     assert_eq!(t1_ns, 10_000_000_000, "服务端 ping 带其假时钟时刻");
 
-    // 不回应，推进到 30s：连接应被踢除。
-    clock.advance_ns(20_000_000_000);
+    // 不回应，推进到 15s（TIMEOUT_SECS）：连接应被踢除。
+    clock.advance_ns(5_000_000_000);
     wait_until(2000, "connection closed", || match recv_frame(&c, TICK) {
         Err(_) => true, // shutdown(Both) 后读到 EOF/错误都算关闭
         Ok(None) => false,
@@ -315,7 +315,7 @@ fn responding_to_server_ping_prevents_kick() {
         // 等服务端把 pong 处理掉（reader tick 10ms；100ms 是同步余量，不承担计时）。
         std::thread::sleep(Duration::from_millis(100));
     }
-    // 累计 30s 全程有来有往：连接仍活着（未到 60s 超时点）。
+    // 累计 30s 全程有来有往：连接仍活着（最近一次 pong 在 30s，距 45s 超时尚早）。
     clock.advance_ns(10_000_000_000);
     std::thread::sleep(Duration::from_millis(100));
     assert!(recv_frame(&c, TICK).is_ok(), "回应过 pong 的连接不应被踢");
