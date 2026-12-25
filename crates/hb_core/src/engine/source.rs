@@ -9,8 +9,9 @@ use super::diagnostics::{FILL_ITERS, RES_ERR_COUNT};
 use super::resample::{DriftCtrl, build_resampler};
 use super::{
     AUTO_ELASTIC_MAX_MS, AUTO_MAX_MS, AUTO_SPAN_WINDOW, AUTO_START_MS, CHUNK_FRAMES, ENV_STEP,
-    FF_EMA, FF_MIN_SAMPLES, FF_RATE_WINDOW, GAIN_SMOOTH, PLC_FADE_OUT_FRAMES, RATIO_MAX, RATIO_MIN,
-    READY_CAP_FRAMES, REORDER_WINDOW, SAMPLES_PER_PKT, frames_from_ms,
+    FF_BUCKET_MIN_PKTS, FF_BUCKET_NS, FF_BUCKET_STRIDE, FF_BUCKET_WINDOW, FF_EMA, FF_MAX_VALID_PPM,
+    FF_MIN_BUCKETS, FF_MIN_VALID_PAIRS, FF_SAMPLE_CAP_PPM, GAIN_SMOOTH, PLC_FADE_OUT_FRAMES,
+    RATIO_MAX, RATIO_MIN, READY_CAP_FRAMES, REORDER_WINDOW, SAMPLES_PER_PKT, frames_from_ms,
 };
 use crate::types::SourceId;
 
@@ -406,14 +407,20 @@ pub(super) struct SlotInfo {
     pub(super) rel_warmup_ts: u64,
     /// 预热已完成（累积已归零，可开始出样本）。
     pub(super) rel_ready: bool,
-    /// 漂移前馈：每包瞬时速率样本环（ppm），[`FF_RATE_WINDOW`] 容量。
-    pub(super) ff_rate_ring: std::collections::VecDeque<f64>,
-    /// 中位数排序暂存（预分配，避免每 80ms 分配）。
+    /// 漂移前馈：预热后锚点（capture_ts_ns / arrival_ns）。
+    pub(super) ff_anchor_cap_ns: Option<u64>,
+    pub(super) ff_anchor_arr_ns: u64,
+    /// 当前 0.5s 桶的起始采集偏移、最小相对延迟点及其包数。
+    pub(super) ff_bucket_start_dc: i64,
+    pub(super) ff_bucket_min_dc: i64,
+    pub(super) ff_bucket_min_r: i64,
+    pub(super) ff_bucket_pkts: u32,
+    /// 已封口的下包络桶环（(min_dc_ns, min_r_ns)），容量 [`FF_BUCKET_WINDOW`]。
+    pub(super) ff_buckets: std::collections::VecDeque<(i64, i64)>,
+    /// 中位数排序暂存（预分配）。
     pub(super) ff_scratch: Vec<f64>,
     /// 当前平滑后的前馈估计（ppm）。
     pub(super) ff_ppm: f32,
-    /// 重算周期计数。
-    pub(super) ff_pkt_count: u32,
     /// 控制器当前选定的目标水位（ms）。
     pub(super) auto_target_ms: f32,
     /// 控制器起点（ms）：本引擎配置的目标。换源/重连后回到它，
@@ -469,10 +476,15 @@ impl SlotInfo {
             rel_warmup: 0,
             rel_warmup_ts: 0,
             rel_ready: false,
-            ff_rate_ring: std::collections::VecDeque::with_capacity(FF_RATE_WINDOW),
-            ff_scratch: Vec::with_capacity(FF_RATE_WINDOW),
+            ff_anchor_cap_ns: None,
+            ff_anchor_arr_ns: 0,
+            ff_bucket_start_dc: 0,
+            ff_bucket_min_dc: 0,
+            ff_bucket_min_r: 0,
+            ff_bucket_pkts: 0,
+            ff_buckets: std::collections::VecDeque::with_capacity(FF_BUCKET_WINDOW),
+            ff_scratch: Vec::with_capacity(FF_BUCKET_WINDOW),
             ff_ppm: 0.0,
-            ff_pkt_count: 0,
             auto_target_ms: AUTO_START_MS,
             start_ms: AUTO_START_MS,
             last_ctrl_ns: 0,
@@ -513,9 +525,8 @@ impl SlotInfo {
         self.rel_warmup = 0;
         self.rel_warmup_ts = 0;
         self.rel_ready = false;
-        self.ff_rate_ring.clear();
+        self.reset_ff_buckets();
         self.ff_ppm = 0.0;
-        self.ff_pkt_count = 0;
         self.auto_target_ms = self.start_ms;
         self.last_ctrl_ns = 0;
         self.underruns_seen = 0;
@@ -530,17 +541,94 @@ impl SlotInfo {
         self.last_tail_frames = 0;
     }
 
-    /// 重算漂移前馈：速率样本环取中位数，EMA 平滑后即新估计。
-    /// 调用方（[`ReceiverEngine::observe_network_at`]）负责发布到共享原子。
-    pub(super) fn refresh_drift_ff(&mut self) {
-        if self.ff_rate_ring.len() < FF_MIN_SAMPLES {
-            return;
+    /// 清空前馈分桶与锚点（预热结束或发送端时钟重置时调用）。
+    pub(super) fn reset_ff_buckets(&mut self) {
+        self.ff_anchor_cap_ns = None;
+        self.ff_anchor_arr_ns = 0;
+        self.ff_bucket_start_dc = 0;
+        self.ff_bucket_min_dc = 0;
+        self.ff_bucket_min_r = 0;
+        self.ff_bucket_pkts = 0;
+        self.ff_buckets.clear();
+    }
+
+    /// 喂入一个预热后包的 (arrival_ns, capture_ts_ns)，按采集时间分 0.5s 桶
+    /// 取最小相对延迟点（下包络）。封口并成功更新 `ff_ppm` 时返回 true。
+    pub(super) fn observe_ff_sample(&mut self, arr_ns: u64, cap_ns: u64) -> bool {
+        let Some(anchor_cap) = self.ff_anchor_cap_ns else {
+            self.ff_anchor_cap_ns = Some(cap_ns);
+            self.ff_anchor_arr_ns = arr_ns;
+            self.ff_bucket_start_dc = 0;
+            self.ff_bucket_min_dc = 0;
+            self.ff_bucket_min_r = 0;
+            self.ff_bucket_pkts = 1;
+            return false;
+        };
+        if cap_ns < anchor_cap {
+            self.reset_ff_buckets();
+            self.ff_anchor_cap_ns = Some(cap_ns);
+            self.ff_anchor_arr_ns = arr_ns;
+            self.ff_bucket_pkts = 1;
+            return false;
+        }
+        let dc = (cap_ns - anchor_cap) as i64;
+        let da = arr_ns as i128 - self.ff_anchor_arr_ns as i128;
+        let r = (da - dc as i128).clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        if dc < self.ff_bucket_start_dc {
+            return false;
+        }
+        if dc - self.ff_bucket_start_dc >= FF_BUCKET_NS as i64 {
+            let mut updated = false;
+            if self.ff_bucket_pkts >= FF_BUCKET_MIN_PKTS {
+                self.ff_buckets
+                    .push_back((self.ff_bucket_min_dc, self.ff_bucket_min_r));
+                if self.ff_buckets.len() > FF_BUCKET_WINDOW {
+                    self.ff_buckets.pop_front();
+                }
+                updated = self.refresh_drift_ff();
+            }
+            self.ff_bucket_start_dc = dc;
+            self.ff_bucket_min_dc = dc;
+            self.ff_bucket_min_r = r;
+            self.ff_bucket_pkts = 1;
+            return updated;
+        }
+        if self.ff_bucket_pkts == 0 || r < self.ff_bucket_min_r {
+            self.ff_bucket_min_dc = dc;
+            self.ff_bucket_min_r = r;
+        }
+        self.ff_bucket_pkts = self.ff_bucket_pkts.saturating_add(1);
+        false
+    }
+
+    /// 重算漂移前馈：对下包络桶按跨步 FF_BUCKET_STRIDE 求斜率，剔除超界离群后
+    /// 取中位数并 EMA 平滑。调用方负责把 `ff_ppm` 发布到共享原子。
+    pub(super) fn refresh_drift_ff(&mut self) -> bool {
+        if self.ff_buckets.len() < FF_MIN_BUCKETS {
+            return false;
         }
         self.ff_scratch.clear();
-        self.ff_scratch.extend(self.ff_rate_ring.iter().copied());
+        let min_dt = (FF_BUCKET_NS / 2) as i64;
+        for i in 0..self.ff_buckets.len().saturating_sub(FF_BUCKET_STRIDE) {
+            let (dc0, r0) = self.ff_buckets[i];
+            let (dc1, r1) = self.ff_buckets[i + FF_BUCKET_STRIDE];
+            let dt = dc1 - dc0;
+            if dt < min_dt {
+                continue;
+            }
+            let rate_ppm = ((r1 - r0) as f64 / dt as f64) * 1.0e6;
+            if rate_ppm.abs() <= FF_MAX_VALID_PPM {
+                self.ff_scratch
+                    .push(rate_ppm.clamp(-FF_SAMPLE_CAP_PPM, FF_SAMPLE_CAP_PPM));
+            }
+        }
+        if self.ff_scratch.len() < FF_MIN_VALID_PAIRS {
+            return false;
+        }
         self.ff_scratch
             .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let median = self.ff_scratch[self.ff_scratch.len() / 2] as f32;
         self.ff_ppm += FF_EMA * (median - self.ff_ppm);
+        true
     }
 }

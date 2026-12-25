@@ -313,6 +313,89 @@ fn drift_ff_rejects_compressed_arrival_intervals() {
 }
 
 #[test]
+fn drift_ff_immune_to_wasapi_10ms_bursts() {
+    // 真实 Windows WASAPI 10ms loopback 攒包：每 10ms 连发 4 个 2.5ms 包
+    // （批内间隔 50µs，批间间隔 9.85ms）。旧逐包中位数会因 [0.1,20]×d_cap
+    // 剔除全部批内包、只留批间 +3,000,000ppm 样本，把前馈永久钉死在 +10000ppm。
+    for (skew_ppm, tol) in [(0.0f64, 30.0f32), (200.0f64, 40.0f32), (-500.0f64, 50.0f32)] {
+        let (mut e, _rt) = ReceiverEngine::new(cfg_auto(20.0));
+        let mut seq = 0u32;
+        let base = 1_000_000u64;
+        // 25s = 2500 个 10ms 批次（含 5s 预热）
+        for burst in 0..2500u64 {
+            let burst_cap = base + burst * 4 * STEP_NS;
+            let burst_arr = base
+                + ((burst as f64 * 4.0 * STEP_NS as f64) * (1.0 + skew_ppm * 1e-6)).round() as u64;
+            for j in 0..4u64 {
+                let cap = burst_cap + j * STEP_NS;
+                let arr = burst_arr + j * 50_000; // 批内 50µs 连续到达
+                feed(&mut e, seq, arr, cap);
+                seq += 1;
+            }
+        }
+        let ff = drift_ff(&e);
+        assert!(
+            (ff - skew_ppm as f32).abs() <= tol,
+            "10ms 攒包下前馈应跟踪真实频偏 {skew_ppm}ppm (±{tol}), 实际 {ff}ppm"
+        );
+    }
+}
+
+#[test]
+fn drift_ff_immune_to_wifi_burst_jitter_and_no_false_overruns() {
+    // 模拟真机 5GHz Wi-Fi：每 20ms 攒 8 包 + 0..12ms 伪随机抖动（固定种子），
+    // 两端 0ppm 时钟差。跑满 25s 端到端（含 ReceiverRt 播放回调）：
+    // 前馈不得被攒包顶到 +10000ppm，也不得每秒触发 +960 帧高水位硬回拉。
+    let (mut e, mut rt) = ReceiverEngine::new(cfg_auto(20.0));
+    let mut out = vec![0.0f32; 240 * 2]; // 5ms Oboe 回调粒度
+    let mut rng: u64 = 0x5EED_2026_1226;
+    let mut next_u64 = || {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+        rng
+    };
+    let mut seq = 0u32;
+    let base = 10_000_000u64;
+    let total_ms = 25_000u64;
+    let mut next_burst_ms = 0u64;
+    let mut cur_jitter_ns = 0u64;
+    for t_ms in (0..total_ms).step_by(5) {
+        while next_burst_ms * 1_000_000 + cur_jitter_ns <= t_ms * 1_000_000 {
+            let burst_cap = base + next_burst_ms * 1_000_000;
+            let burst_arr = base + next_burst_ms * 1_000_000 + cur_jitter_ns;
+            for j in 0..8u64 {
+                let pkt = audio_pkt(1, seq, burst_cap + j * STEP_NS, &[0.1f32; SAMPLES_PER_PKT]);
+                e.on_udp_packet_stamped(&pkt, burst_arr + j * 40_000);
+                seq += 1;
+            }
+            next_burst_ms += 20;
+            cur_jitter_ns = (next_u64() % 12) * 1_000_000; // 0..11ms 抖动
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if t_ms % 1000 == 0 {
+            let _ = e.events();
+        }
+    }
+    let ff = drift_ff(&e);
+    let st = e.stats();
+    assert_eq!(st.len(), 1);
+    assert!(
+        ff.abs() < 500.0,
+        "Wi-Fi 20ms 攒包+抖动下前馈不得偏置，实际 {ff}ppm"
+    );
+    assert!(
+        st[0].drift_ppm.abs() < 4000.0,
+        "稳态 drift 不得顶死 ±10000ppm，实际 {}ppm",
+        st[0].drift_ppm
+    );
+    assert_eq!(
+        st[0].overruns, 0,
+        "0ppm 时钟差下不得持续触发高水位硬回拉，实际 overruns={}",
+        st[0].overruns
+    );
+}
+
+#[test]
 fn underrun_reseeds_ratio_from_feedforward() {
     // 欠载重播种：比率回 1+前馈而不是 1.0——时钟差是流属性，重缓冲
     // 不该丢掉这个知识，否则恢复后 PI 从零追漂移，水位一路下滑容易

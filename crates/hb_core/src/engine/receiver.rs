@@ -16,10 +16,10 @@ use super::{
     AUTO_ELASTIC_DOWN_MS_PER_S, AUTO_ELASTIC_HOLD_S, AUTO_ELASTIC_LOSS_PCT,
     AUTO_ELASTIC_LOSS_TICKS, AUTO_ELASTIC_MAX_MS, AUTO_ELASTIC_UNDERRUN_TRIGGER, AUTO_HEADROOM_MS,
     AUTO_K, AUTO_MAX_MS, AUTO_MIN_MS, AUTO_REBASE_MS, AUTO_RETUNE_MS, AUTO_SPAN_WINDOW,
-    AUTO_TICK_S, AUTO_WARMUP_MS, BURST_MARGIN_MS, CATCHUP_MAX_MS, FF_RATE_WINDOW,
-    FF_RECOMPUTE_EVERY, FF_SAMPLE_CAP_PPM, GAIN_MAX_DB, GAIN_MIN_DB, GRACE_FRAMES,
-    HIGH_WATER_MARGIN_MS, LEVEL_FLOOR_POWER, PLC_FADE_IN_FRAMES, REORDER_WINDOW, RING_PKTS,
-    SAMPLES_PER_PKT, SEG_FRAMES, SR, clamp_target_ms, frames_from_ms, span_peak_to_peak_ms,
+    AUTO_TICK_S, AUTO_WARMUP_MS, BURST_MARGIN_MS, CATCHUP_MAX_MS, GAIN_MAX_DB, GAIN_MIN_DB,
+    GRACE_FRAMES, HIGH_WATER_MARGIN_MS, LEVEL_FLOOR_POWER, PLC_FADE_IN_FRAMES, REORDER_WINDOW,
+    RING_PKTS, SAMPLES_PER_PKT, SEG_FRAMES, SR, clamp_target_ms, frames_from_ms,
+    span_peak_to_peak_ms,
 };
 use crate::packet::PacketHeader;
 use crate::types::{EngineConfig, EngineEvent, MAX_SOURCES, SourceId, SourceStats};
@@ -447,6 +447,7 @@ impl ReceiverEngine {
                 info.rel_delay_frames = 0.0;
                 info.span_pos = 0;
                 info.span_len = 0;
+                info.reset_ff_buckets();
                 info.rel_ready = true;
             }
             if info.rel_ready {
@@ -458,30 +459,10 @@ impl ReceiverEngine {
                 if info.span_len < AUTO_SPAN_WINDOW {
                     info.span_len += 1;
                 }
-                // 漂移前馈采样：每包瞬时速率（见 FF_RATE_WINDOW 契约）。
-                // 不回归累积量——重基准与停顿台阶会污染斜率；逐包速率的
-                // 中位数对两者都稳健。d_cap ≥ 1ns（capture 严格前进才进本分支）。
-                //
-                // 到达间隔合理性包络 [0.1, 20]×d_cap：过密（收即喂宿主的批量
-                // 排空把间隔压成微秒、攒包批内压缩）与过疏（链路停顿）的样本
-                // 都不反映时钟速率，剔除。未打戳宿主的样本会全部落在包络外
-                // → 前馈自动保持 0，退化为纯 PI，与旧行为完全兼容；打戳宿主
-                // 的批内压缩样本同样被剔除，批间正常样本照常入环。
-                let lo = d_cap * 0.1;
-                let hi = d_cap * 20.0;
-                if d_arr >= lo && d_arr <= hi {
-                    let rate_ppm = ((d_arr - d_cap) / d_cap) * 1.0e6;
-                    info.ff_rate_ring
-                        .push_back(rate_ppm.clamp(-FF_SAMPLE_CAP_PPM, FF_SAMPLE_CAP_PPM));
-                    if info.ff_rate_ring.len() > FF_RATE_WINDOW {
-                        info.ff_rate_ring.pop_front();
-                    }
-                    info.ff_pkt_count += 1;
-                    if info.ff_pkt_count >= FF_RECOMPUTE_EVERY {
-                        info.ff_pkt_count = 0;
-                        info.refresh_drift_ff();
-                        ff_fresh = true;
-                    }
+                // 漂移前馈采样：按采集时间分 0.5s 桶取下包络（最小相对延迟）求斜率，
+                // 避免 WASAPI 10ms / Wi-Fi A-MPDU 攒包使逐包间隔偏置到 +10000ppm。
+                if info.observe_ff_sample(now_ns, h.capture_ts_ns) {
+                    ff_fresh = true;
                 }
             }
             fresh = true;
@@ -497,6 +478,7 @@ impl ReceiverEngine {
             // 重取基准，避免此后所有包都因“时间戳未前进”被永久跳过。
             info.prev_arrival_ns = Some(now_ns);
             info.prev_capture_ns = h.capture_ts_ns;
+            info.reset_ff_buckets();
         }
         // 其余情况 = 乱序或重复包：既不产生样本，也**不回拨基准**。
         //
