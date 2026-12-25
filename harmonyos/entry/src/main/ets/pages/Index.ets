@@ -35,6 +35,7 @@ import { AppLocale, LocaleStore, table } from '../common/I18n';
 import { DiagnosticsLog } from '../common/DiagnosticsLog';
 import { Prefs } from '../common/Prefs';
 import { applySystemBar } from '../common/SystemBar';
+import { keepAlive, KeepAliveMode } from '../common/BackgroundTask';
 import {
   AppThemeMode,
   initThemeMode,
@@ -159,6 +160,9 @@ struct Index {
   @State captureDenied: boolean = false;
   /** 采集是否已启动（防止 pollSender 重复调 hbCaptureStart）。 */
   private captureStarted: boolean = false;
+  /** 本页是否为该会话申请了长时任务（停止时按配对释放，防止重复计数）。 */
+  private txKeepAlive: boolean = false;
+  private rxKeepAlive: boolean = false;
   /** 诊断：pollSender 跑了多少次、其中多少次 running=true。 */
   /** hbCaptureStart 最后一次的返回/异常文本。 */
   @State captureError: number = 0;
@@ -385,6 +389,11 @@ struct Index {
       // 自适应档传 -1；当前水位由引擎回报的 targetMs 决定。
     this.rxTargetMs = this.jitterMs < 0 ? 20 : this.jitterMs;
       this.rxRunning = true;
+      // 接收端长时任务（AUDIO_PLAYBACK：后台播放）。
+      if (!this.rxKeepAlive) {
+        this.keepAliveStart('audioPlayback');
+        this.rxKeepAlive = true;
+      }
       this.rxMeters.clear();
       this.rxHistory.clear();
       this.rxCharts.clear();
@@ -567,6 +576,10 @@ struct Index {
       this.rx.stop();
       this.rx = null;
     }
+    if (this.rxKeepAlive) {
+      this.keepAliveStop();
+      this.rxKeepAlive = false;
+    }
     this.rxRunning = false;
     this.rxSources = [];
     this.rxLevels = [];
@@ -625,6 +638,25 @@ struct Index {
     }
   }
 
+  /** 申请长时任务，让会话在切后台后继续跑（失败仅记日志，不影响会话）。 */
+  private keepAliveStart(mode: KeepAliveMode): void {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      keepAlive.start(ctx, mode);
+    } catch (error) {
+      DiagnosticsLog.add(`keep-alive context unavailable: ${error}`);
+    }
+  }
+
+  private keepAliveStop(): void {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      keepAlive.stop(ctx);
+    } catch (error) {
+      DiagnosticsLog.add(`keep-alive stop context unavailable: ${error}`);
+    }
+  }
+
   private startSender(): void {
     const peer = this.selectedAddress.length > 0 ? this.selectedAddress : this.manualHost;
     this.startSenderTo(peer);
@@ -653,6 +685,11 @@ struct Index {
       );
       this.txRunning = true;
       this.txError = '';
+      // 采集端长时任务（AUDIO_RECORDING 覆盖后台录屏/系统声采集）。
+      if (!this.txKeepAlive) {
+        this.keepAliveStart('audioRecording');
+        this.txKeepAlive = true;
+      }
       // 节奏定时器由进页的 ensureTxTimer 维护，这里只补挂不重建：
       // 之前在这里直接 setInterval 覆盖句柄，离开页面的清理路径对不上。
       this.ensureTxTimer();
@@ -828,6 +865,10 @@ struct Index {
       this.tx.stop();
       this.tx = null;
       DiagnosticsLog.add('sender stop');
+    }
+    if (this.txKeepAlive) {
+      this.keepAliveStop();
+      this.txKeepAlive = false;
     }
     this.stopDiscovery();
     this.txRunning = false;

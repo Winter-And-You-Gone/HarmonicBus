@@ -44,8 +44,15 @@ use hb_net::{
     probe_with_unicast,
 };
 
-/// How often the sender re-probes while browsing.
-const BCAST_PROBE_INTERVAL: Duration = Duration::from_secs(1);
+/// Poller round period while browsing. With probing confined to the
+/// background poller (v1.22.0) this *is* the probe cadence: a receiver that
+/// answers broadcast shows up within one round, so the period is the
+/// lower bound on "new device appears".
+const BCAST_PROBE_INTERVAL: Duration = Duration::from_millis(500);
+/// Minimum gap between full sweeps (254 unicast datagrams per /24, plus the
+/// broadcast). The sweep is the empty-list fallback; pacing it slower than the
+/// normal round keeps an idle sender from blasting half a subnet twice a second.
+const SWEEP_MIN_INTERVAL: Duration = Duration::from_secs(1);
 /// Reply-collection window of one probe.
 const BCAST_PROBE_WINDOW: Duration = Duration::from_millis(300);
 
@@ -148,8 +155,11 @@ pub(crate) struct DiscoveryCore {
     /// Discovery results keyed by source IP. Each entry carries the last time
     /// it answered; see the module docs for the stale/expiry windows.
     bcast: Mutex<BTreeMap<IpAddr, (BroadcastEndpoint, Instant)>>,
-    /// Last probe wall-clock (poll runs on a single pusher thread).
+    /// Last probe wall-clock (feeds the diagnostics panel only; pacing lives
+    /// in the poller loop).
     last_probe: Mutex<Option<Instant>>,
+    /// Last full sweep wall-clock (pacing gate for the 254-packet scan).
+    last_sweep: Mutex<Option<Instant>>,
 }
 
 impl DiscoveryCore {
@@ -170,32 +180,35 @@ impl DiscoveryCore {
             gid,
             bcast: Mutex::new(BTreeMap::new()),
             last_probe: Mutex::new(None),
+            last_sweep: Mutex::new(None),
         });
         Self::spawn_poller(&core);
         Ok(core)
     }
 
-    /// 启动后台轮询线程。
+    /// 启动后台轮询线程：每 [`BCAST_PROBE_INTERVAL`] 一轮 `poll()`。
     ///
-    /// 探测一轮要等满 [`BCAST_PROBE_WINDOW`]（300 ms）——因为
-    /// `probe_with_unicast` 收到应答后仍会继续收到截止时间。
-    /// 之前这个等待是在 **UI 线程**上发生的（每
-    /// 500 ms 一次 `hb_discovery_snapshot` 里调 `poll()`），所以界面每秒
-    /// 都会卡 300 ms，切页更是直接卡上几秒。
+    /// 探测一轮要等满 [`BCAST_PROBE_WINDOW`]（300 ms）——`probe_with_unicast`
+    /// 收到应答后仍会继续等到截止时间。这个等待曾在 **UI 线程**上发生
+    /// （v1.22.0 之前每次 `hb_discovery_snapshot` 都调 `poll()`），界面每秒
+    /// 卡 300 ms，切页更是直接卡上几秒。
     ///
-    /// 现在探测在后台跑，`snapshot()` 只读缓存，一直是 O(n)。
+    /// 现在探测在后台跑，`snapshot()` 只读缓存，一直是 O(n)。探测节奏只由
+    /// 本循环控制，`poll()` 内部不再限速：旧实现里 1 s 限速器与循环睡眠
+    /// 叠加，把实际探测周期拉长到 ~1.3 s（300 ms 窗 + 500 ms 睡 + 限速罚等）。
     fn spawn_poller(core: &Arc<Self>) {
         let weak = Arc::downgrade(core);
         std::thread::Builder::new()
             .name("hb-discovery".to_owned())
             .spawn(move || {
+                let ticks = (BCAST_PROBE_INTERVAL.as_millis() / POLL_TICK.as_millis()) as u32;
                 while let Some(core) = weak.upgrade() {
                     if core.is_stopped() {
                         break;
                     }
                     core.poll();
                     // 分段睡：停止时能尽快退出，不用等整个间隔。
-                    for _ in 0..10 {
+                    for _ in 0..ticks {
                         if core.is_stopped() {
                             return;
                         }
@@ -214,7 +227,8 @@ impl DiscoveryCore {
         changed
     }
 
-    /// One probe, rate-limited to [`BCAST_PROBE_INTERVAL`].
+    /// One probe round. Pacing lives in the poller loop (one round per
+    /// [`BCAST_PROBE_INTERVAL`]); the only internal gate is the full-sweep one.
     ///
     /// Known receivers get a directed unicast in addition to the broadcast:
     /// that path is unaffected by the filtering that drops inbound broadcast
@@ -222,13 +236,13 @@ impl DiscoveryCore {
     /// every broadcast round is lost. A socket failure keeps the previous
     /// results (transient network hiccups must not blank the list).
     fn poll_broadcast(&self) -> bool {
-        {
-            let mut last = self.last_probe.lock().unwrap();
-            if last.is_some_and(|t| t.elapsed() < BCAST_PROBE_INTERVAL) {
-                return false;
-            }
-            *last = Some(Instant::now());
+        let have_any = !self.bcast.lock().unwrap().is_empty();
+        // 空列表才全扫（docs/protocol.md §0.1），且限速到 [`SWEEP_MIN_INTERVAL`]：
+        // 254 包/轮，不跟随 500 ms 的常规节奏。
+        if !have_any && !self.sweep_gate_open() {
+            return false;
         }
+        *self.last_probe.lock().unwrap() = Some(Instant::now());
         let target = SocketAddr::from(([255, 255, 255, 255], BROADCAST_PORT));
         let known: Vec<SocketAddr> = self
             .bcast
@@ -237,7 +251,6 @@ impl DiscoveryCore {
             .keys()
             .map(|ip| SocketAddr::new(*ip, BROADCAST_PORT))
             .collect();
-        let have_any = !self.bcast.lock().unwrap().is_empty();
         let probed = if have_any {
             probe_with_unicast(target, BCAST_PROBE_WINDOW, self.gid, &known)
         } else {
@@ -279,6 +292,17 @@ impl DiscoveryCore {
                 false
             }
         }
+    }
+
+    /// Sweep pacing gate: at most one full sweep per [`SWEEP_MIN_INTERVAL`].
+    /// Returns whether the caller may sweep now (recording the timestamp).
+    fn sweep_gate_open(&self) -> bool {
+        let mut last = self.last_sweep.lock().unwrap();
+        if !sweep_due(*last, Instant::now()) {
+            return false;
+        }
+        *last = Some(Instant::now());
+        true
     }
 
     /// Publish listed/stale counts for the diagnostics panel.
@@ -338,6 +362,13 @@ impl Drop for DiscoveryCore {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Pure decision behind [`DiscoveryCore::sweep_gate_open`] (no clock reads, so
+/// the pacing rule is unit-testable): a sweep is due on the first round and
+/// then at most once per [`SWEEP_MIN_INTERVAL`].
+fn sweep_due(last_sweep: Option<Instant>, now: Instant) -> bool {
+    last_sweep.is_none_or(|t| now.duration_since(t) >= SWEEP_MIN_INTERVAL)
 }
 
 /// Pure merge (unit tested): one entry per control address, still-expired
@@ -472,8 +503,25 @@ mod tests {
     fn stale_threshold_is_shorter_than_expiry() {
         // 这两个窗口的关系是设计约束：先灰显、后移除。
         assert!(STALE_AFTER < BCAST_TTL);
-        // 灰显窗口至少要覆盖几轮探测，避免健康设备被误判。
+        // 灰显窗口至少要覆盖几轮探测（按最慢的轮次——全扫——计算），避免
+        // 健康设备被误判。
         assert!(STALE_AFTER >= BCAST_PROBE_INTERVAL * 3);
+        assert!(STALE_AFTER >= SWEEP_MIN_INTERVAL * 3);
+        // 应答窗必须装进一轮周期，否则轮次被拉长、节奏失去意义。
+        assert!(BCAST_PROBE_INTERVAL >= BCAST_PROBE_WINDOW);
+    }
+
+    /// 全扫限速（无时钟读数的纯逻辑）：第一轮立即扫，之后每个
+    /// [`SWEEP_MIN_INTERVAL`] 至多一轮。
+    #[test]
+    fn sweep_is_paced_but_immediate_on_the_first_round() {
+        let t0 = Instant::now();
+        assert!(sweep_due(None, t0), "空列表的第一轮必须立即全扫");
+        assert!(
+            !sweep_due(Some(t0), t0 + SWEEP_MIN_INTERVAL - Duration::from_millis(1)),
+            "间隔内的第二轮必须被限速挡住"
+        );
+        assert!(sweep_due(Some(t0), t0 + SWEEP_MIN_INTERVAL), "到期后放行");
     }
 
     /// 群组隔离（docs/protocol.md §0「群组」）：探测本身就按 gid 过滤，快照再

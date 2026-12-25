@@ -17,8 +17,8 @@ use anyhow::Result;
 use crate::frb_generated::{RustAutoOpaque, StreamSink};
 use crate::session;
 
-/// Poll cadence of the pusher thread. Probes run at most once a second (see
-/// `DiscoveryCore`); 500 ms keeps the UI responsive without busy-looping.
+/// Poll cadence of the pusher thread. The probe loop ticks at the same 500 ms
+/// (see `DiscoveryCore`); this side only reads the cache, never probes.
 const POLL_PERIOD: Duration = Duration::from_millis(500);
 
 /// One receiver found by discovery, shaped for the UI.

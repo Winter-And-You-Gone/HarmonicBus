@@ -829,12 +829,36 @@ pub struct ControlServer {
     joiners: Mutex<Vec<JoinHandle<()>>>,
 }
 
+/// Bind a TCP listener with `SO_REUSEADDR` on Unix targets. 安卓上划掉应用
+/// 杀死进程后，本端口上已建立的连接会在内核里停留 TIME_WAIT（约 60s），
+/// 裸 rebind 报 `AddrInUse`——"没进程占用却端口被占用"的来源。Windows 保持
+/// 裸 bind：其 `SO_REUSEADDR` 语义是允许静默共绑（端口劫持），不值得为
+/// TIME_WAIT 开启。
+pub fn bind_tcp_listener(addr: SocketAddr) -> io::Result<TcpListener> {
+    #[cfg(unix)]
+    {
+        let sock = socket2::Socket::new(
+            socket2::Domain::for_address(addr),
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::TCP),
+        )?;
+        sock.set_reuse_address(true)?;
+        sock.bind(&addr.into())?;
+        sock.listen(128)?;
+        Ok(sock.into())
+    }
+    #[cfg(not(unix))]
+    {
+        TcpListener::bind(addr)
+    }
+}
+
 impl ControlServer {
     /// Bind the control listener and start serving. `audio_port` is echoed to
     /// clients in `welcome` so they know where to stream UDP audio; the host
     /// is responsible for having an [`crate::AudioSocket`] bound to it.
     pub fn bind(addr: SocketAddr, audio_port: u16, cfg: ServerConfig) -> io::Result<Self> {
-        let listener = TcpListener::bind(addr)?;
+        let listener = bind_tcp_listener(addr)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
         let listener = Arc::new(listener);
@@ -1419,6 +1443,49 @@ mod tests {
             assert!(matches!(slot.state, SlotState::Grace { .. }));
         }
 
+        server.shutdown();
+    }
+
+    /// 回归（安卓真机报告）：划掉应用杀死进程后，已建立连接在监听端口上进
+    /// 入 TIME_WAIT（Linux ~60s），裸 rebind 报 AddrInUse，UI 显示"端口被占
+    /// 用"却查无进程。用回环连接让服务端先关制造同样的 TIME_WAIT，证明裸
+    /// bind 确实被挡（Linux 语义），再断言 [`bind_tcp_listener`] 立即成功。
+    #[test]
+    fn rebind_over_time_wait() {
+        use std::io::Read;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (server_conn, _) = listener.accept().unwrap();
+        // 服务端先关（FIN #1），客户端读到 EOF 再关（FIN #2）——
+        // 主动关闭方是服务端，TIME_WAIT 落在监听端口上。
+        drop(server_conn);
+        drop(listener);
+        let mut buf = [0u8; 64];
+        while matches!(client.read(&mut buf), Ok(n) if n > 0) {}
+        drop(client);
+
+        // 等 TIME_WAIT 真正挂上：Linux 上裸 bind 失败即为信号。本机实测
+        // Windows 不拦 TIME_WAIT 上的裸 bind（探针恒成功），故探针仅限
+        // Linux；Windows 走到这里的正题断言只验证不回归。
+        #[cfg(target_os = "linux")]
+        {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match std::net::TcpListener::bind(addr) {
+                    Err(_) => break,
+                    Ok(probe) => {
+                        drop(probe);
+                        assert!(Instant::now() < deadline, "TIME_WAIT never materialized");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        }
+
+        let server = ControlServer::bind(addr, 46001, ServerConfig::default())
+            .expect("SO_REUSEADDR listener must rebind immediately over TIME_WAIT");
         server.shutdown();
     }
 }

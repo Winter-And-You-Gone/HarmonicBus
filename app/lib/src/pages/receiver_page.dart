@@ -53,9 +53,12 @@ bool get isFlutterTestRun =>
     WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
 /// 设备列表的轮询间隔。测试里设为 null 关闭轮询：Timer.periodic 会让
-/// pumpAndSettle 永远等不到静止（每 2 秒一次 setState）。
+/// pumpAndSettle 永远等不到静止（每 500 ms 一次 setState）。
+///
+/// 500 ms：发送端存在播报每 2 s 一轮（协议 §0.1），列表出现的延迟上限
+/// ≈ 播报间隔 + 本轮询间隔，轮询太快对总延迟贡献有限但 setState 更频。
 Duration? get receiverDevicePollInterval =>
-    isFlutterTestRun ? null : const Duration(seconds: 2);
+    isFlutterTestRun ? null : const Duration(milliseconds: 500);
 
 /// 接收端混音台：每源电平/增益/静音与延迟·丢包·水位·欠载徽章。
 ///

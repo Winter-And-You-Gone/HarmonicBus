@@ -263,11 +263,12 @@ impl ReceiverCore {
             name: (!opts.group.is_empty()).then(|| opts.group.clone()),
             password: (!opts.password.is_empty()).then(|| opts.password.clone()),
         };
-        // 控制端口用同一个策略：指定地址绑不上就用通配地址。
+        // 控制端口用同一个策略：指定地址绑不上就用通配地址。探测也走
+        // bind_tcp_listener，TIME_WAIT 残留不该把绑定踢回通配地址。
         let ctrl_bind = if opts.ctrl_bind.ip().is_unspecified() {
             opts.ctrl_bind
         } else {
-            match std::net::TcpListener::bind(opts.ctrl_bind) {
+            match hb_net::bind_tcp_listener(opts.ctrl_bind) {
                 Ok(probe) => {
                     drop(probe);
                     opts.ctrl_bind

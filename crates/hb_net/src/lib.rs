@@ -124,7 +124,7 @@ pub use control_client::{
 };
 pub use control_server::{
     AdmissionPolicy, ControlServer, GroupConfig, LeaveReason, NOT_SELECTED_REASON, ServerConfig,
-    ServerEvent, ServerSendError,
+    ServerEvent, ServerSendError, bind_tcp_listener,
 };
 pub use discovery_broadcast::{
     BEACON_INTERVAL, BROADCAST_PORT, BroadcastEndpoint, BroadcastResponder, DiscoveryPacket,
