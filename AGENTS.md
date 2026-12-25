@@ -44,3 +44,9 @@ cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && carg
 ## 实测边界
 
 凡是需要真机、真音箱、人耳的验证项，**不要**尝试自动化，把步骤追加到 `docs/manual-test-checklist.md`（此文件子 Agent 可追加、不可删改已有条目），由总指挥汇总后交用户实测。
+
+## Git 提交流程
+
+- HarmonicBus 项目以后默认直接提交（commit）、合回 `main`（merge）和推送（push）到 `origin/main`。
+- 仅在遇到真实合并冲突、门禁/测试失败或破坏性变更时停下汇报。
+- 禁止 `force push`。
