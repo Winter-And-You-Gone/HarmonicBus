@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../bridge/api.dart';
 import '../diagnostics/app_logs.dart';
 import '../l10n/strings.dart';
 import '../settings/settings_controller.dart';
@@ -12,16 +14,36 @@ import '../theme/palette.dart';
 import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
 import '../widgets/hb_settings_row.dart';
+import '../widgets/hb_switch.dart';
 
-/// 设置页：设备名、界面语言、外观、开机自启（占位）、日志、诊断。
+/// 设置页：界面设置、通用（设备名/自动接收/开机自启）、诊断与日志。
 ///
-/// 版式照 ZCode 设置页：**一张卡片里一行一项**，左侧标题 + 描述、右侧控件
-/// （ZCode `SettingsRow`，右列固定 192px）。只放软件级设置；群组/缓冲档位等
-/// 运行参数在接收端/采集端页面就地编辑。
+/// 统一采用 ZCode 卡片 + 行式布局 + 紧凑 HbSwitch / HbDropdown / OutlinedButton，
+/// 右侧控件宽度对齐，兼容浅色/暗色双主题。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
 
   static const routeName = '/settings';
+
+  Future<void> _copyDiagnostics(BuildContext context, Strings s) async {
+    final bridge = context.read<HarmonicBusBridge>();
+    try {
+      final report = await bridge.diagnostics();
+      await Clipboard.setData(ClipboardData(text: report));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(s.diagnosticsCopied),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
+    } on Object catch (error) {
+      debugPrint('SettingsPage: copy diagnostics failed: $error');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,10 +56,9 @@ class SettingsPage extends StatelessWidget {
         Dimens.lg,
         Dimens.lg,
         Dimens.lg,
-        Dimens.lg,
+        Dimens.xl,
       ),
       children: [
-        // 分组标题/描述在卡片外（ZCode 观感）：界面设置 = 语言 + 外观。
         HbSettingsGroup(
           title: s.interfaceGroup,
           description: s.interfaceGroupDesc,
@@ -55,7 +76,7 @@ class SettingsPage extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: Dimens.xxl),
+        const SizedBox(height: Dimens.xl),
         HbSettingsGroup(
           title: s.generalGroup,
           description: s.generalGroupDesc,
@@ -67,26 +88,59 @@ class SettingsPage extends StatelessWidget {
               control: const _DeviceNameField(),
             ),
             HbSettingsRow(
+              title: s.autoReceiveOnLaunch,
+              description: s.autoReceiveOnLaunchDesc,
+              control: HbSwitch(
+                key: const Key('settings.autoReceiveOnLaunch'),
+                value: settings.autoReceiveOnLaunch,
+                semanticLabel: s.autoReceiveOnLaunch,
+                onChanged: (v) => settings.autoReceiveOnLaunch = v,
+              ),
+            ),
+            HbSettingsRow(
               title: s.autoStart,
               description: s.autoStartHint,
-              control: Switch(value: false, onChanged: null),
+              control: HbSwitch(
+                key: const Key('settings.autoStart'),
+                value: false,
+                semanticLabel: s.autoStart,
+                onChanged: null,
+              ),
             ),
+          ],
+        ),
+        const SizedBox(height: Dimens.xl),
+        HbSettingsGroup(
+          title: s.diagnosticsTitle,
+          description: s.diagnosticsDesc,
+          children: [
             if (Platform.isWindows)
               HbSettingsRow(
+                isFirst: true,
                 title: s.logsTitle,
                 description: s.logsDesc,
-                control: TextButton(
+                control: OutlinedButton.icon(
                   onPressed: () async {
-                    // 日志统一写在软件安装目录的 logs\（AppLogs 负责，
-                    // 装到不可写目录时才退到 LOCALAPPDATA）。
                     final dir = AppLogs.directory();
                     if (dir == null) return;
                     await dir.create(recursive: true);
                     await Process.run('explorer', [dir.path]);
                   },
-                  child: Text(s.openLogs),
+                  icon: const Icon(Icons.folder_open_outlined, size: 15),
+                  label: Text(s.openLogs),
                 ),
               ),
+            HbSettingsRow(
+              isFirst: !Platform.isWindows,
+              title: s.copyDiagnostics,
+              description: s.diagnosticsDesc,
+              control: OutlinedButton.icon(
+                key: const Key('settings.copyDiagnostics'),
+                onPressed: () => _copyDiagnostics(context, s),
+                icon: const Icon(Icons.content_copy_outlined, size: 15),
+                label: Text(s.copyDiagnostics),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: Dimens.xl),
@@ -108,10 +162,8 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-/// 语言选择：ZCode 设置行里的下拉框（不是分段按钮）。
-///
-/// 选项文字用**各自语言**显示（中文 / English）——这是唯一不受「界面语言」
-/// 影响的文案，否则用户切到看不懂的语言就再也找不回来。
+/// 语言选择：ZCode 设置行里的下拉框。
+/// 选项文字用各自语言显示（中文 / English），不受界面语言影响。
 class _LanguageDropdown extends StatelessWidget {
   const _LanguageDropdown();
 
@@ -154,9 +206,7 @@ class _ThemeDropdown extends StatelessWidget {
   }
 }
 
-/// 设备名（软件级设置）。用 controller 而不是 `initialValue`：采集端页也有
-/// 同一个值的输入框，Controller 通知过来时要能把文字换掉；`initialValue`
-/// 只在首次构建生效，会留下陈旧文字。
+/// 设备名（软件级设置，与采集端页双向同步）。
 class _DeviceNameField extends StatefulWidget {
   const _DeviceNameField();
 
@@ -191,7 +241,6 @@ class _DeviceNameFieldState extends State<_DeviceNameField> {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsController>().strings;
-    // 行式布局里标签由左侧标题承担，输入框本身不再带 label。
     return HbTextField(
       controller: _ctrl,
       hint: s.deviceNameHint,

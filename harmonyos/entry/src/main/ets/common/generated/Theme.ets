@@ -243,7 +243,7 @@ export class BadgeSpec {
   static get padY(): number { return UiScale.of(3); }
   static get font(): number { return UiScale.of(12); }
   static get gap(): number { return UiScale.of(4); }
-  static readonly borderAlpha: number = 0.0;
+  static readonly borderAlpha: number = 0.22;
 }
 
 /** NoticeSpec: inline notice strip. */
@@ -259,7 +259,7 @@ export class NoticeSpec {
 export class CardSpec {
   static get pad(): number { return UiScale.of(16); }
   static get padCompact(): number { return UiScale.of(12); }
-  static get radius(): number { return UiScale.of(12); }
+  static get radius(): number { return UiScale.of(14); }
   static get borderWidth(): number { return UiScale.of(1); }
   static get titleFont(): number { return UiScale.of(14); }
 }
@@ -267,24 +267,24 @@ export class CardSpec {
 /** TabsSpec: tabs / segmented control. */
 export class TabsSpec {
   static get height(): number { return UiScale.of(32); }
-  static get radius(): number { return UiScale.of(8); }
+  static get radius(): number { return UiScale.of(10); }
   static get pad(): number { return UiScale.of(3); }
-  static get itemRadius(): number { return UiScale.of(6); }
+  static get itemRadius(): number { return UiScale.of(7); }
 }
 
 /** SwitchSpec: switch. */
 export class SwitchSpec {
-  static get width(): number { return UiScale.of(32); }
-  static get height(): number { return UiScale.of(18); }
-  static get thumbSize(): number { return UiScale.of(16); }
+  static get width(): number { return UiScale.of(36); }
+  static get height(): number { return UiScale.of(20); }
+  static get thumbSize(): number { return UiScale.of(14); }
   static readonly trackOffAlpha: number = 0.3;
   static readonly disabledOpacity: number = 0.5;
 }
 
 /** CheckboxSpec: checkbox. */
 export class CheckboxSpec {
-  static get size(): number { return UiScale.of(16); }
-  static get radius(): number { return UiScale.of(4); }
+  static get size(): number { return UiScale.of(18); }
+  static get radius(): number { return UiScale.of(5); }
 }
 
 /** TooltipSpec: tooltip. */

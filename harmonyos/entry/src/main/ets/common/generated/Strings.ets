@@ -4,16 +4,26 @@
 
 /** One locale's user-facing copy. Keys mirror the Flutter `Strings` class. */
 export interface StringsTable {
+  applyAndReconnect: string;
+  autoModeLabel: string;
+  autoReceiveOnLaunch: string;
+  autoReceiveOnLaunchDesc: string;
   autoSaveHint: string;
   autoStart: string;
   autoStartHint: string;
   autoTier: string;
+  batteryExemptAction: string;
+  batteryExemptHint: string;
   bluetoothWarning: string;
   buffer: string;
+  bufferLatencyFmt: string;
   bufferTargetFmt: string;
+  captureRunningHint: string;
   chartWindow: string;
   close: string;
+  collapseSettings: string;
   connectionIssue: string;
+  copyDiagnostics: string;
   defaultDevice: string;
   defaultGroup: string;
   deviceMaybeOffline: string;
@@ -24,10 +34,15 @@ export interface StringsTable {
   deviceSwitchDone: string;
   deviceSwitchSaved: string;
   deviceUnsupported: string;
+  diagnosticsCopied: string;
+  diagnosticsDesc: string;
+  diagnosticsTitle: string;
   discoveryEmpty: string;
   discoveryRetry: string;
   discoverySearching: string;
   discoveryUnavailable: string;
+  dtxKeepaliveHint: string;
+  dtxSilentBadge: string;
   errAudioFormat: string;
   errAudioPortBusy: string;
   errCapture: string;
@@ -39,6 +54,8 @@ export interface StringsTable {
   errUnsupported: string;
   errorDetails: string;
   errorDetailsTitle: string;
+  expandSettings: string;
+  fixedModeLabel: string;
   gapLabel: string;
   generalGroup: string;
   generalGroupDesc: string;
@@ -76,7 +93,9 @@ export interface StringsTable {
   mixerTitle: string;
   mute: string;
   openLogs: string;
+  outputBluetoothFmt: string;
   outputDevice: string;
+  outputSystemDefault: string;
   overrunsFmt: string;
   packetsSent: string;
   presetHint: string;
@@ -88,8 +107,10 @@ export interface StringsTable {
   roleCapture: string;
   roleReceive: string;
   rtt: string;
+  runtimeLockedHint: string;
   runtimeSettings: string;
   senderFootnote: string;
+  senderStandby: string;
   senderTitle: string;
   settings: string;
   silentCaptureHint: string;
@@ -100,6 +121,7 @@ export interface StringsTable {
   statusStopped: string;
   stopReceiver: string;
   stopSending: string;
+  stutterCountFmt: string;
   targetHost: string;
   theme: string;
   themeDark: string;
@@ -117,19 +139,29 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'bluetoothWarning', 'buffer', 'bufferTargetFmt', 'chartWindow', 'close', 'connectionIssue', 'defaultDevice', 'defaultGroup', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchSaved', 'deviceUnsupported', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputDevice', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runtimeSettings', 'senderFootnote', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['applyAndReconnect', 'autoModeLabel', 'autoReceiveOnLaunch', 'autoReceiveOnLaunchDesc', 'autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'batteryExemptAction', 'batteryExemptHint', 'bluetoothWarning', 'buffer', 'bufferLatencyFmt', 'bufferTargetFmt', 'captureRunningHint', 'chartWindow', 'close', 'collapseSettings', 'connectionIssue', 'copyDiagnostics', 'defaultDevice', 'defaultGroup', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchSaved', 'deviceUnsupported', 'diagnosticsCopied', 'diagnosticsDesc', 'diagnosticsTitle', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'dtxKeepaliveHint', 'dtxSilentBadge', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'expandSettings', 'fixedModeLabel', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputBluetoothFmt', 'outputDevice', 'outputSystemDefault', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runtimeLockedHint', 'runtimeSettings', 'senderFootnote', 'senderStandby', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'stutterCountFmt', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
+  applyAndReconnect: '应用并重连',
+  autoModeLabel: '自动 {ms} ms',
+  autoReceiveOnLaunch: '启动时自动接收',
+  autoReceiveOnLaunchDesc: '打开应用后自动开始接收监听。',
   autoSaveHint: '设置会即时保存，无需手动确认',
   autoStart: '开机自启',
   autoStartHint: '暂未支持，后续版本开放',
   autoTier: '自动',
+  batteryExemptAction: '去豁免',
+  batteryExemptHint: '未加入电池优化白名单，息屏后可能断流或卡顿',
   bluetoothWarning: '当前默认输出是蓝牙设备，无线音频会额外增加 100 ms 以上的延迟；建议接收端改用有线或 5 GHz Wi-Fi 音箱。',
   buffer: '水位',
+  bufferLatencyFmt: '缓冲延迟 {ms} ms',
   bufferTargetFmt: '目标水位 {ms} ms',
+  captureRunningHint: '系统音频采集由平台自动管理',
   chartWindow: '最近 5 分钟',
   close: '关闭',
+  collapseSettings: '收起',
   connectionIssue: '连接问题',
+  copyDiagnostics: '复制诊断',
   defaultDevice: '默认设备',
   defaultGroup: '默认群组',
   deviceMaybeOffline: '可能已离线',
@@ -140,10 +172,15 @@ export const ZH: StringsTable = {
   deviceSwitchDone: '已切换设备',
   deviceSwitchSaved: '已保存，下次开始{role}时生效',
   deviceUnsupported: '由系统屏幕采集决定，无法选择设备',
+  diagnosticsCopied: '已复制诊断信息到剪贴板',
+  diagnosticsDesc: '复制本机网络与会话状态，便于排障。',
+  diagnosticsTitle: '运行诊断',
   discoveryEmpty: '未发现接收端，请确认接收端已启动并处于同一局域网',
   discoveryRetry: '重新搜索',
   discoverySearching: '正在搜索接收端…',
   discoveryUnavailable: '自动发现不可用，请手动输入接收端 IP',
+  dtxKeepaliveHint: '1 Hz 保活',
+  dtxSilentBadge: '静音省电中',
   errAudioFormat: '当前音频输出格式不受支持（需要 48 kHz 立体声 f32，或可转换的 s16 格式），请更换输出设备或系统输出格式。',
   errAudioPortBusy: '音频端口 46001 已被占用，请关闭占用该端口的程序后重试。',
   errCapture: '无法采集系统声音，请检查默认播放设备是否可用。',
@@ -155,6 +192,8 @@ export const ZH: StringsTable = {
   errUnsupported: '当前平台不支持该操作。',
   errorDetails: '详情',
   errorDetailsTitle: '错误详情',
+  expandSettings: '展开',
+  fixedModeLabel: '{tier} {ms} ms',
   gapLabel: '间隔',
   generalGroup: '通用',
   generalGroupDesc: '设备名、启动行为与日志。',
@@ -192,10 +231,12 @@ export const ZH: StringsTable = {
   mixerTitle: '接收端 · 混音台',
   mute: '静音',
   openLogs: '打开日志目录',
+  outputBluetoothFmt: '蓝牙 · {name}',
   outputDevice: '播放设备',
+  outputSystemDefault: '系统默认',
   overrunsFmt: '溢出 {n}',
   packetsSent: '已发包',
-  presetHint: '自动按实测抖动在 12–60 ms 内选目标；有线 15 / Wi-Fi 40 / 稳定 85 为固定档，运行中不可改',
+  presetHint: '自动按实测抖动在 12–150 ms 内弹性调节；有线 15 / Wi-Fi 40 / 稳定 85 为固定档，运行中不可改',
   receiverAcceptAll: '全部接收',
   receiverDevicesTitle: '设备列表',
   receiverNoSenders: '暂未发现可发送的设备',
@@ -204,8 +245,10 @@ export const ZH: StringsTable = {
   roleCapture: '采集端',
   roleReceive: '接收端',
   rtt: 'RTT',
+  runtimeLockedHint: '运行中调整档位或群组需重连生效',
   runtimeSettings: '运行设置',
   senderFootnote: '水位 / 丢包以接收端视角统计为准（发送端无逐包 ACK，不可观测）',
+  senderStandby: '待机',
   senderTitle: '采集端 · 发送',
   settings: '设置',
   silentCaptureHint: '当前采集到的是静音（-120 dBFS）：本机没有声音输出到所选采集设备。若选的是虚拟声卡（FxSound / AudioRelay 等），需要先把系统声音路由进去；否则请在「采集设备」里改选正在出声的播放设备。',
@@ -216,6 +259,7 @@ export const ZH: StringsTable = {
   statusStopped: '已停止',
   stopReceiver: '停止接收',
   stopSending: '停止发送',
+  stutterCountFmt: '卡顿 {n} 次',
   targetHost: '目标主机',
   theme: '外观',
   themeDark: '深色',
@@ -234,16 +278,26 @@ export const ZH: StringsTable = {
 };
 
 export const EN: StringsTable = {
+  applyAndReconnect: 'Apply & reconnect',
+  autoModeLabel: 'Auto {ms} ms',
+  autoReceiveOnLaunch: 'Auto-receive on launch',
+  autoReceiveOnLaunchDesc: 'Start listening automatically when the app opens.',
   autoSaveHint: 'Settings are saved as soon as you change them',
   autoStart: 'Launch at startup',
   autoStartHint: 'Not available yet; coming in a later release',
   autoTier: 'Auto',
+  batteryExemptAction: 'Allow',
+  batteryExemptHint: 'Battery optimization is active; background audio may stutter',
   bluetoothWarning: 'The default output is a Bluetooth device; wireless audio adds 100 ms or more of latency. Prefer wired or 5 GHz Wi-Fi speakers on the receiver.',
   buffer: 'Buffer',
+  bufferLatencyFmt: 'Buffer latency {ms} ms',
   bufferTargetFmt: 'Target buffer {ms} ms',
+  captureRunningHint: 'System audio capture is managed by the platform',
   chartWindow: 'Last 5 min',
   close: 'Close',
+  collapseSettings: 'Collapse',
   connectionIssue: 'Connection problem',
+  copyDiagnostics: 'Copy diagnostics',
   defaultDevice: 'Default device',
   defaultGroup: 'Default group',
   deviceMaybeOffline: 'Maybe offline',
@@ -254,10 +308,15 @@ export const EN: StringsTable = {
   deviceSwitchDone: 'Device switched',
   deviceSwitchSaved: 'Saved; applies the next time you start {role}',
   deviceUnsupported: 'The system screen capture decides the source; no device selection',
+  diagnosticsCopied: 'Diagnostics copied to clipboard',
+  diagnosticsDesc: 'Copy local network and session state for troubleshooting.',
+  diagnosticsTitle: 'Diagnostics',
   discoveryEmpty: 'No receivers found. Make sure a receiver is running on the same network.',
   discoveryRetry: 'Search again',
   discoverySearching: 'Searching for receivers…',
   discoveryUnavailable: 'Auto-discovery unavailable. Enter the receiver IP manually.',
+  dtxKeepaliveHint: '1 Hz keepalive',
+  dtxSilentBadge: 'Silent power-save',
   errAudioFormat: 'The current audio output format is not supported (48 kHz stereo f32, or a convertible s16 format is required). Change the output device or the system output format.',
   errAudioPortBusy: 'Audio port 46001 is already in use. Close the program using it and try again.',
   errCapture: 'Could not capture system audio. Check that the default playback device is available.',
@@ -269,6 +328,8 @@ export const EN: StringsTable = {
   errUnsupported: 'This operation is not supported on the current platform.',
   errorDetails: 'Details',
   errorDetailsTitle: 'Error details',
+  expandSettings: 'Expand',
+  fixedModeLabel: '{tier} {ms} ms',
   gapLabel: 'Gap',
   generalGroup: 'General',
   generalGroupDesc: 'Device name, startup behaviour and logs.',
@@ -306,10 +367,12 @@ export const EN: StringsTable = {
   mixerTitle: 'Receive · Mixer',
   mute: 'Mute',
   openLogs: 'Open log folder',
+  outputBluetoothFmt: 'Bluetooth · {name}',
   outputDevice: 'Output device',
+  outputSystemDefault: 'System default',
   overrunsFmt: 'Overruns {n}',
   packetsSent: 'Packets sent',
-  presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
+  presetHint: 'Auto adapts elastically within 12–150 ms; Wired 15 / Wi-Fi 40 / Stable 85 are fixed tiers, locked while running',
   receiverAcceptAll: 'Accept all',
   receiverDevicesTitle: 'Devices',
   receiverNoSenders: 'No sendable devices found',
@@ -318,8 +381,10 @@ export const EN: StringsTable = {
   roleCapture: 'Capture',
   roleReceive: 'Receive',
   rtt: 'RTT',
+  runtimeLockedHint: 'Reconnect to apply tier or group changes',
   runtimeSettings: 'Runtime settings',
   senderFootnote: 'Buffer and loss stats reflect the receiver side (no per-packet ACK on the sender)',
+  senderStandby: 'Standby',
   senderTitle: 'Capture · Send',
   settings: 'Settings',
   silentCaptureHint: 'Capturing digital silence (-120 dBFS): nothing on this PC is playing into the selected capture device. Virtual endpoints (FxSound / AudioRelay) need system audio routed into them first; otherwise pick the playback device that is actually producing sound.',
@@ -330,6 +395,7 @@ export const EN: StringsTable = {
   statusStopped: 'Stopped',
   stopReceiver: 'Stop receiving',
   stopSending: 'Stop sending',
+  stutterCountFmt: 'Stutters {n}',
   targetHost: 'Target host',
   theme: 'Appearance',
   themeDark: 'Dark',

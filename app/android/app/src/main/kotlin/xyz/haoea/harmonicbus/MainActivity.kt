@@ -2,15 +2,23 @@ package xyz.haoea.harmonicbus
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import xyz.haoea.harmonicbus.capture.ActivityCaptureEffects
+import xyz.haoea.harmonicbus.capture.BatteryOptimization
 import xyz.haoea.harmonicbus.capture.CaptureAuthStateMachine
 import xyz.haoea.harmonicbus.capture.CaptureBridge
 import xyz.haoea.harmonicbus.capture.CaptureForegroundService
@@ -134,10 +142,77 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(null)
                         }
                     }
+                    "isIgnoringBatteryOptimizations" -> {
+                        val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {
+                            pm.isIgnoringBatteryOptimizations(packageName)
+                        } else {
+                            true
+                        }
+                        result.success(ignoring)
+                    }
+                    "openBatteryOptimizationSettings" -> {
+                        try {
+                            val intent = Intent(BatteryOptimization.SETTINGS_ACTION).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        } catch (_: Throwable) {
+                            try {
+                                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", packageName, null)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(fallback)
+                            } catch (t: Throwable) {
+                                android.util.Log.w("hb-host", "openBatteryOptimizationSettings failed", t)
+                            }
+                        }
+                        result.success(null)
+                    }
+                    "outputAudioDevice" -> {
+                        result.success(queryOutputAudioDevice())
+                    }
                     else -> result.notImplemented()
                 }
             }
         }
+    }
+
+    /**
+     * Queries the active external/Bluetooth output audio endpoint on Android
+     * so the receiver UI can show e.g. "Bluetooth · HUAWEI FreeClip" instead
+     * of a blank output-device row.
+     */
+    private fun queryOutputAudioDevice(): Map<String, Any> {
+        val am = applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return mapOf("isBluetooth" to false, "name" to "")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return mapOf("isBluetooth" to false, "name" to "")
+        }
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val btTypes = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            if (Build.VERSION.SDK_INT >= 31) AudioDeviceInfo.TYPE_BLE_HEADSET else -1,
+            if (Build.VERSION.SDK_INT >= 31) AudioDeviceInfo.TYPE_BLE_SPEAKER else -1,
+        )
+        val bt = outputs.firstOrNull { it.type in btTypes }
+        if (bt != null) {
+            val label = bt.productName?.toString()?.trim().orEmpty()
+            return mapOf("isBluetooth" to true, "name" to label)
+        }
+        val wired = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+        }
+        if (wired != null) {
+            val label = wired.productName?.toString()?.trim().orEmpty()
+            return mapOf("isBluetooth" to false, "name" to label)
+        }
+        return mapOf("isBluetooth" to false, "name" to "")
     }
 
     /**

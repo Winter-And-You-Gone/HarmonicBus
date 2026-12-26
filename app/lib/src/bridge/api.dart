@@ -19,7 +19,7 @@ const double autoJitterStartMs = 20.0;
 /// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms / stable 85ms
 /// 目标水位）。stable 供 Wi-Fi 链路有周期性停顿（扫描/省电）时使用。
 enum JitterTier {
-  /// 连续自适应：由引擎按实测网络抖动在 12–60ms 内自动选目标水位。
+  /// 连续自适应：由引擎按实测网络抖动在 12–150ms 内弹性选目标水位。
   ///
   /// 负值是与 Rust 约定的“自适应”哨兵：`hb_receiver_start` / FRB `start`
   /// 看到负数就开自适应，起烋 20ms。用符号而不新增参数，
@@ -54,6 +54,7 @@ class SourceSnapshot {
     required this.overruns,
     required this.driftPpm,
     this.host = '',
+    this.dtxSilent = false,
   });
 
   /// SourceStats.stream_id（= welcome.session_id）
@@ -98,6 +99,9 @@ class SourceSnapshot {
   /// 该源的 TCP 对端 IP（空串 = 未知）。回环判定用：本机若正要向同一 IP
   /// 推流，就是 A↔B 互推，会啸叫，必须拒绝。
   final String host;
+
+  /// 是否处于发送端 DTX 静音省电态（1 Hz 保活）。
+  final bool dtxSilent;
 }
 
 /// 接收端快照。

@@ -236,24 +236,32 @@ class AppTheme {
         padding: EdgeInsets.symmetric(horizontal: 8),
       ),
       switchTheme: SwitchThemeData(
-        // ZCode switch：32×18 胶囊，开=primary、关=primary@30%，滑块 primary-foreground。
-        thumbColor: WidgetStatePropertyAll(c.onBrand),
+        // Soft green translucent on-track + muted off-track (matches HbSwitch).
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? c.ok
+              : (c.isDark ? c.textSecondary : c.panel),
+        ),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? c.primary
-              : c.primary.withValues(alpha: 0.3),
+              ? c.okBg
+              : (c.isDark ? c.surfaceHover : c.border),
         ),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? c.ok.withValues(alpha: 0.45)
+              : c.border,
+        ),
       ),
       checkboxTheme: CheckboxThemeData(
-        // ZCode checkbox：16×16、radius 4、选中黑底白勾。
-        side: BorderSide(color: c.border),
+        // 18x18 rounded 5px, soft green checked state (matches HbCheckbox).
+        side: BorderSide(color: c.borderHover, width: 1.2),
         fillColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? c.primary
+              ? c.okBg
               : Colors.transparent,
         ),
-        checkColor: WidgetStatePropertyAll(c.onBrand),
+        checkColor: WidgetStatePropertyAll(c.ok),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(TokCheckbox.radius),
         ),

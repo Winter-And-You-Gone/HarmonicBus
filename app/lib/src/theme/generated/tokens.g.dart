@@ -242,7 +242,7 @@ class TokBadge {
   static const double padY = 3.0;
   static const double font = 12.0;
   static const double gap = 4.0;
-  static const double borderAlpha = 0.0;
+  static const double borderAlpha = 0.22;
 }
 
 /// TokNotice: inline notice strip.
@@ -262,7 +262,7 @@ class TokCard {
 
   static const double pad = 16.0;
   static const double padCompact = 12.0;
-  static const double radius = 12.0;
+  static const double radius = 14.0;
   static const double borderWidth = 1.0;
   static const double titleFont = 14.0;
 }
@@ -272,18 +272,18 @@ class TokTabs {
   TokTabs._();
 
   static const double height = 32.0;
-  static const double radius = 8.0;
+  static const double radius = 10.0;
   static const double pad = 3.0;
-  static const double itemRadius = 6.0;
+  static const double itemRadius = 7.0;
 }
 
 /// TokSwitch: switch.
 class TokSwitch {
   TokSwitch._();
 
-  static const double width = 32.0;
-  static const double height = 18.0;
-  static const double thumbSize = 16.0;
+  static const double width = 36.0;
+  static const double height = 20.0;
+  static const double thumbSize = 14.0;
   static const double trackOffAlpha = 0.3;
   static const double disabledOpacity = 0.5;
 }
@@ -292,8 +292,8 @@ class TokSwitch {
 class TokCheckbox {
   TokCheckbox._();
 
-  static const double size = 16.0;
-  static const double radius = 4.0;
+  static const double size = 18.0;
+  static const double radius = 5.0;
 }
 
 /// TokTooltip: tooltip.

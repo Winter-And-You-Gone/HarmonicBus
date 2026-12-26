@@ -44,6 +44,7 @@ class SettingsController extends ChangeNotifier {
   String? _captureDevice;
   String? _outputDevice;
   AppThemeMode _themeMode = AppThemeMode.system;
+  bool _autoReceiveOnLaunch = false;
   bool _loaded = false;
 
   /// Serializes writes so the last edit always wins even if the platform
@@ -80,6 +81,9 @@ class SettingsController extends ChangeNotifier {
   /// 主题模式（默认跟随系统）。
   AppThemeMode get themeMode => _themeMode;
 
+  /// 启动 App 时自动启动接收端（默认关闭，不破坏既有测试与预期）。
+  bool get autoReceiveOnLaunch => _autoReceiveOnLaunch;
+
   Strings get strings => Strings.of(_locale);
 
   /// Loads persisted settings (idempotent). Failures/timeouts keep defaults;
@@ -108,6 +112,9 @@ class SettingsController extends ChangeNotifier {
     _outputDevice = _normalizeDevice(data.outputDevice);
     _lastRole = data.lastRole;
     if (data.themeMode != null) _themeMode = data.themeMode!;
+    if (data.autoReceiveOnLaunch != null) {
+      _autoReceiveOnLaunch = data.autoReceiveOnLaunch!;
+    }
     _applyJitterTarget();
     notifyListeners();
   }
@@ -137,6 +144,13 @@ class SettingsController extends ChangeNotifier {
   set themeMode(AppThemeMode value) {
     if (value == _themeMode) return;
     _themeMode = value;
+    notifyListeners();
+    _scheduleSave();
+  }
+
+  set autoReceiveOnLaunch(bool value) {
+    if (value == _autoReceiveOnLaunch) return;
+    _autoReceiveOnLaunch = value;
     notifyListeners();
     _scheduleSave();
   }
@@ -232,6 +246,7 @@ class SettingsController extends ChangeNotifier {
       captureDevice: _captureDevice,
       outputDevice: _outputDevice,
       themeMode: _themeMode,
+      autoReceiveOnLaunch: _autoReceiveOnLaunch,
     );
     _saveChain = _saveChain.then((_) => _store.save(data)).catchError((
       Object error,

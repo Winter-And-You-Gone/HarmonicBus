@@ -116,6 +116,28 @@ class Strings {
     required this.close,
     required this.trayShow,
     required this.trayQuit,
+    required this.bufferLatencyFmt,
+    required this.stutterCountFmt,
+    required this.dtxSilentBadge,
+    required this.dtxKeepaliveHint,
+    required this.autoReceiveOnLaunch,
+    required this.autoReceiveOnLaunchDesc,
+    required this.applyAndReconnect,
+    required this.runtimeLockedHint,
+    required this.batteryExemptHint,
+    required this.batteryExemptAction,
+    required this.outputSystemDefault,
+    required this.outputBluetoothFmt,
+    required this.senderStandby,
+    required this.copyDiagnostics,
+    required this.diagnosticsCopied,
+    required this.diagnosticsTitle,
+    required this.diagnosticsDesc,
+    required this.captureRunningHint,
+    required this.collapseSettings,
+    required this.expandSettings,
+    required this.autoModeLabel,
+    required this.fixedModeLabel,
   });
 
   final String roleCapture;
@@ -330,6 +352,50 @@ class Strings {
   final String trayShow;
   final String trayQuit;
 
+  /// 直白延迟摘要：'缓冲延迟 {ms} ms'。
+  final String bufferLatencyFmt;
+
+  /// 直白卡顿计数徽章：'卡顿 {n} 次'。
+  final String stutterCountFmt;
+
+  /// DTX 静音省电徽章与 1 Hz 保活副标题。
+  final String dtxSilentBadge;
+  final String dtxKeepaliveHint;
+
+  /// 启动 App 时自动接收开关。
+  final String autoReceiveOnLaunch;
+  final String autoReceiveOnLaunchDesc;
+
+  /// 运行态修改设置后一键应用并重连。
+  final String applyAndReconnect;
+  final String runtimeLockedHint;
+
+  /// Android 电池优化豁免轻提示条。
+  final String batteryExemptHint;
+  final String batteryExemptAction;
+
+  /// 平台真实输出设备展示文案。
+  final String outputSystemDefault;
+  final String outputBluetoothFmt;
+
+  /// 已发现但尚未推流的发送端状态标签。
+  final String senderStandby;
+
+  /// 设置页复制诊断信息。
+  final String copyDiagnostics;
+  final String diagnosticsCopied;
+  final String diagnosticsTitle;
+  final String diagnosticsDesc;
+
+  /// 非 Windows 采集设备说明。
+  final String captureRunningHint;
+
+  /// 折叠式运行设置语义提示。
+  final String collapseSettings;
+  final String expandSettings;
+  final String autoModeLabel;
+  final String fixedModeLabel;
+
   static const Strings zh = Strings(
     roleCapture: '采集端',
     roleReceive: '接收端',
@@ -393,7 +459,7 @@ class Strings {
     stable: '稳定',
     autoTier: '自动',
     gapLabel: '间隔',
-    presetHint: '自动按实测抖动在 12–60 ms 内选目标；有线 15 / Wi-Fi 40 / 稳定 85 为固定档，运行中不可改',
+    presetHint: '自动按实测抖动在 12–150 ms 内弹性调节；有线 15 / Wi-Fi 40 / 稳定 85 为固定档，运行中不可改',
     runtimeSettings: '运行设置',
     jitterTier: '抖动档位',
     jitterLockedHintFmt: '下次启动生效；当前会话 {ms} ms',
@@ -445,6 +511,28 @@ class Strings {
     close: '关闭',
     trayShow: '显示主窗口',
     trayQuit: '退出',
+    bufferLatencyFmt: '缓冲延迟 {ms} ms',
+    stutterCountFmt: '卡顿 {n} 次',
+    dtxSilentBadge: '静音省电中',
+    dtxKeepaliveHint: '1 Hz 保活',
+    autoReceiveOnLaunch: '启动时自动接收',
+    autoReceiveOnLaunchDesc: '打开应用后自动开始接收监听。',
+    applyAndReconnect: '应用并重连',
+    runtimeLockedHint: '运行中调整档位或群组需重连生效',
+    batteryExemptHint: '未加入电池优化白名单，息屏后可能断流或卡顿',
+    batteryExemptAction: '去豁免',
+    outputSystemDefault: '系统默认',
+    outputBluetoothFmt: '蓝牙 · {name}',
+    senderStandby: '待机',
+    copyDiagnostics: '复制诊断',
+    diagnosticsCopied: '已复制诊断信息到剪贴板',
+    diagnosticsTitle: '运行诊断',
+    diagnosticsDesc: '复制本机网络与会话状态，便于排障。',
+    captureRunningHint: '系统音频采集由平台自动管理',
+    collapseSettings: '收起',
+    expandSettings: '展开',
+    autoModeLabel: '自动 {ms} ms',
+    fixedModeLabel: '{tier} {ms} ms',
   );
 
   static const Strings en = Strings(
@@ -511,7 +599,7 @@ class Strings {
     stable: 'Stable',
     autoTier: 'Auto',
     gapLabel: 'Gap',
-    presetHint: 'Wired targets 15 ms, Wi-Fi 40 ms, stable 85 ms; a running session keeps its starting watermark',
+    presetHint: 'Auto adapts elastically within 12–150 ms; Wired 15 / Wi-Fi 40 / Stable 85 are fixed tiers, locked while running',
     runtimeSettings: 'Runtime settings',
     jitterTier: 'Jitter tier',
     jitterLockedHintFmt: 'Applies on next start; current session {ms} ms',
@@ -562,6 +650,31 @@ class Strings {
     close: 'Close',
     trayShow: 'Show main window',
     trayQuit: 'Quit',
+    bufferLatencyFmt: 'Buffer latency {ms} ms',
+    stutterCountFmt: 'Stutters {n}',
+    dtxSilentBadge: 'Silent power-save',
+    dtxKeepaliveHint: '1 Hz keepalive',
+    autoReceiveOnLaunch: 'Auto-receive on launch',
+    autoReceiveOnLaunchDesc:
+        'Start listening automatically when the app opens.',
+    applyAndReconnect: 'Apply & reconnect',
+    runtimeLockedHint: 'Reconnect to apply tier or group changes',
+    batteryExemptHint:
+        'Battery optimization is active; background audio may stutter',
+    batteryExemptAction: 'Allow',
+    outputSystemDefault: 'System default',
+    outputBluetoothFmt: 'Bluetooth · {name}',
+    senderStandby: 'Standby',
+    copyDiagnostics: 'Copy diagnostics',
+    diagnosticsCopied: 'Diagnostics copied to clipboard',
+    diagnosticsTitle: 'Diagnostics',
+    diagnosticsDesc:
+        'Copy local network and session state for troubleshooting.',
+    captureRunningHint: 'System audio capture is managed by the platform',
+    collapseSettings: 'Collapse',
+    expandSettings: 'Expand',
+    autoModeLabel: 'Auto {ms} ms',
+    fixedModeLabel: '{tier} {ms} ms',
   );
 
   static Strings of(AppLocale locale) => locale == AppLocale.zh ? zh : en;

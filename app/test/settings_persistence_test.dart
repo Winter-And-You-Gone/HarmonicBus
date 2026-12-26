@@ -156,11 +156,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('有线'));
     await tester.pump();
-    // 未启动时顶部目标水位也应跟随设置档位（不必等下一次启动）。
-    expect(find.text('目标水位 15 ms'), findsOneWidget);
+    // 未启动时顶部缓冲延迟也应跟随设置档位（不必等下一次启动）。
+    expect(find.text('缓冲延迟 15 ms'), findsOneWidget);
     await tester.tap(find.text('启动接收'));
     await tester.pump();
-    expect(find.text('目标水位 15 ms'), findsOneWidget);
+    expect(find.text('缓冲延迟 15 ms'), findsOneWidget);
     await tester.tap(find.text('停止接收'));
     await tester.pump();
   });
@@ -181,7 +181,7 @@ void main() {
     // 自适应档运行中展示的是**引擎回报的实时目标**（mock 模拟网络抖动），
     // 不再是起烋值 20——这正是自适应该有的行为。
     expect(
-      find.textContaining('目标水位 '),
+      find.textContaining('缓冲延迟 '),
       findsOneWidget,
       reason: '运行中应显示引擎实时目标',
     );
@@ -190,12 +190,12 @@ void main() {
     // 这里绕过 UI 直接改控制器，验证引擎语义兜底不受禁用影响）。
     settings.jitterTier = JitterTier.wired;
     await tester.pump();
-    expect(find.text('目标水位 15 ms'), findsNothing);
+    expect(find.text('缓冲延迟 15 ms'), findsNothing);
 
     // 停止后回到「下一次启动将采用」的档位，而不是陈旧的 40 ms。
     await tester.tap(find.text('停止接收'));
     await tester.pump();
-    expect(find.text('目标水位 15 ms'), findsOneWidget);
+    expect(find.text('缓冲延迟 15 ms'), findsOneWidget);
   });
 
   testWidgets('上次角色持久化：重启落在接收端；无返回箭头，切页写回角色', (tester) async {

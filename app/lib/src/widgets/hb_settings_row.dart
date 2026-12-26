@@ -47,7 +47,7 @@ class HbSettingsGroup extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(Dimens.radiusXl),
+        borderRadius: BorderRadius.circular(TokCard.radius),
         border: Border.all(color: c.border),
       ),
       child: Column(

@@ -13,6 +13,7 @@ import '../theme/palette.dart';
 import '../util/format.dart';
 import '../util/start_error.dart';
 import '../widgets/hb_card.dart';
+import '../widgets/hb_collapsible.dart';
 import '../widgets/hb_dropdown.dart';
 import '../widgets/hb_field.dart';
 import '../widgets/hb_settings_row.dart';
@@ -37,7 +38,14 @@ const captureDeviceFieldKey = Key('sender.captureDevice');
 /// 「当前采集到的是静音」提示条（选错采集设备时的可见反馈）。
 const silentCaptureHintKey = Key('sender.silentCaptureHint');
 
-/// 采集端发送页：本机设备/采集设备、群组、目标主机、连接状态、RTT / 已发包 / 电平。
+/// 采集端运行设置折叠头。
+const senderRuntimeFoldKey = Key('sender.runtimeFold');
+
+/// 采集端一键「应用并重连」按钮。
+const senderApplyReconnectKey = Key('sender.applyReconnect');
+
+/// 采集端发送页：与接收端对称的层次结构——
+/// 顶部状态卡 → 首屏采集电平与目标主机列表 → 底部折叠式运行设置。
 class SenderPage extends StatefulWidget {
   const SenderPage({super.key});
 
@@ -52,54 +60,108 @@ class _SenderPageState extends State<SenderPage> {
   late final SettingsController _settings;
   StreamSubscription<List<DiscoveredHost>>? _discoverySub;
 
-  /// 已经因为邀请自动连过一次的目标，避免重复触发。
   String? _autoConnectedTo;
-
-  /// 本页发起的发送是否在跑：邀请轮询据此避开"正在发送"的情形。
   bool _sending = false;
 
   final _manualCtrl = TextEditingController();
-
-  /// 群组名（空 = 默认群组）。与设置共享同一个持久化值。
   final _groupCtrl = TextEditingController();
-
-  /// 手动输入的口令（群组口令；空 = 无）。与设置页共享同一个持久化值，
-  /// 这里只是页面内联编辑入口。
   final _passwordCtrl = TextEditingController();
-
-  /// 本机设备名（与设置页同一个持久化值，双入口双向同步）。
   final _deviceNameCtrl = TextEditingController();
 
-  /// 可选的采集源设备（Windows WASAPI 渲染端点）；枚举失败/非 Windows 为空。
   List<String> _audioDevices = const [];
   bool _audioDevicesLoaded = false;
 
-  /// 最近一帧发送快照是否处于运行态（切换设备只在运行中有意义）。
   bool _senderRunning = false;
+  bool _lastRunning = false;
+  bool _settingsExpanded = true;
 
-  /// 运行中连续读到数字静音的秒数（快照 1 Hz）。达到阈值才提示，避免
-  /// 用户只是暂停播放就弹警告；在 builder 里累加（同 [_senderRunning]，
-  /// 那里不能 setState）。
   int _silentTicks = 0;
-
-  /// 连续静音多少秒开始提示。
   static const int _silentTicksToHint = 5;
-
-  /// 判定为"数字静音"的电平阈值（dBFS）：低于它基本可确定采集到的是零样本。
   static const double _silentDbfs = -90;
 
-  /// 正在重开采集设备：切换期间禁用下拉框，防止连点重复重开。
   bool _switchingDevice = false;
 
-  /// 采集设备变更：先落持久化，运行中再让会话热切换（发送链路不重建）。
-  /// 失败时回滚选择并提示，避免"选了但没生效"。
+  List<DiscoveredHost> _hosts = const [];
+  String? _selectedInstance;
+  bool _manualSelected = false;
+  DateTime? _selectionMissingSince;
+  static const _selectionLossGrace = Duration(seconds: 8);
+
+  bool _discoveryError = false;
+  bool _discoveryBusy = false;
+  bool _restartingDiscovery = false;
+  bool _busy = false;
+  String _browsedGroup = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _bridge = context.read<HarmonicBusBridge>();
+    _settings = context.read<SettingsController>();
+    _groupCtrl.text = _settings.groupName;
+    _passwordCtrl.text = _settings.groupPassword;
+    _deviceNameCtrl.text = _settings.deviceName;
+    _settings.addListener(_onSettingsChanged);
+    _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
+    _browsedGroup = _settings.effectiveGroupName;
+    unawaited(_startDiscovery());
+    unawaited(_startPresence());
+    if (Platform.isWindows) unawaited(_loadAudioDevices());
+  }
+
+  @override
+  void dispose() {
+    _settings.removeListener(_onSettingsChanged);
+    _discoverySub?.cancel();
+    unawaited(_bridge.stopPresence());
+    _discoverySub = null;
+    unawaited(_bridge.stopDiscovery());
+    _manualCtrl.dispose();
+    _groupCtrl.dispose();
+    _passwordCtrl.dispose();
+    _deviceNameCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    if (_groupCtrl.text != _settings.groupName) {
+      _groupCtrl.text = _settings.groupName;
+    }
+    if (_passwordCtrl.text != _settings.groupPassword) {
+      _passwordCtrl.text = _settings.groupPassword;
+    }
+    if (_deviceNameCtrl.text != _settings.deviceName) {
+      _deviceNameCtrl.text = _settings.deviceName;
+    }
+    final group = _settings.effectiveGroupName;
+    if (group == _browsedGroup) return;
+    _browsedGroup = group;
+    unawaited(_restartDiscovery());
+    unawaited(_startPresence());
+  }
+
+  Future<void> _loadAudioDevices() async {
+    try {
+      final devices = await _bridge.listAudioDevices();
+      if (!mounted) return;
+      setState(() {
+        _audioDevices = List<String>.unmodifiable(devices);
+        _audioDevicesLoaded = true;
+      });
+      _settings.reconcileCaptureDevice(_audioDevices);
+    } on Object catch (error) {
+      debugPrint('SenderPage: listAudioDevices failed: $error');
+      if (!mounted) return;
+      setState(() => _audioDevicesLoaded = true);
+    }
+  }
+
   Future<void> _onCaptureDeviceChanged(String? device) async {
     final bridge = context.read<HarmonicBusBridge>();
     final s = _settings.strings;
     final previous = _settings.captureDevice;
     _settings.setCaptureDevice(device);
-    // 未运行：只落盘，下次开始发送才生效。**必须给出明确反馈**——否则用户
-    // 选完既听不出变化、界面也只是标签换了个字，会以为"点了没生效"。
     if (!_senderRunning) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -137,115 +199,6 @@ class _SenderPageState extends State<SenderPage> {
     }
   }
 
-  /// 当前发现列表（全量快照）。
-  List<DiscoveredHost> _hosts = const [];
-
-  /// 选中的 mDNS instance；null = 手动输入。
-  String? _selectedInstance;
-
-  /// 用户显式点了「手动输入」：抑制后续发现快照的首次自动选中，
-  /// 否则 RealBridge 每 500 ms 的快照会把手动选择抢回去。
-  bool _manualSelected = false;
-
-  /// 选中项从列表中消失的起始时刻（去抖用）。见 [_selectionLossGrace]。
-  DateTime? _selectionMissingSince;
-
-  /// 选中项持续缺失多久才回退手动。群组模式下发现只有广播通道，单轮探测
-  /// 漏应答属常态；比 Rust 侧 5s TTL 再宽一点，避免两层边界互相放大。
-  static const _selectionLossGrace = Duration(seconds: 8);
-
-  bool _discoveryError = false;
-  bool _discoveryBusy = false;
-
-  /// 刷新过程中 stopDiscovery 会推一次空列表；此时不要把它当成“选中项
-  /// 下线”而回退手动，否则刷新后还得重新点一次目标。
-  bool _restartingDiscovery = false;
-  bool _busy = false;
-
-  /// 最近一次启动浏览时用的群组；设置页改了群组时据此重新浏览。
-  String _browsedGroup = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _bridge = context.read<HarmonicBusBridge>();
-    _settings = context.read<SettingsController>();
-    _groupCtrl.text = _settings.groupName;
-    _passwordCtrl.text = _settings.groupPassword;
-    _deviceNameCtrl.text = _settings.deviceName;
-    // 群组变化（接收端页编辑/持久化恢复）需要重新浏览：不同群组的接收端互不可见。
-    _settings.addListener(_onSettingsChanged);
-    // 先订阅再启动：MockBridge/RealBridge 都会立即推一次当前列表。
-    _discoverySub = _bridge.discoveredHostsStream.listen(_onHosts);
-    _browsedGroup = _settings.effectiveGroupName;
-    unawaited(_startDiscovery());
-    // 存在播报（2026-11-01）：让接收端的设备列表能看见本机，并接收它的邀请。
-    unawaited(_startPresence());
-    // 邀请轮询挂在已有的发现流节奏上（见 _onHosts），不另开定时器：
-    // 额外 Timer 会在 widget 测试结束时留下 pending 定时器而报错。
-    // 设备枚举只在 Windows 有意义：安卓采集源由系统屏幕采集决定。
-    if (Platform.isWindows) unawaited(_loadAudioDevices());
-    // Android 采集授权/帧数状态不再在页面上显示（用户要求去掉）；
-    // 需要排查时看 logcat 的 hb-capture / hb-host 即可。
-  }
-
-  @override
-  void dispose() {
-    _settings.removeListener(_onSettingsChanged);
-    _discoverySub?.cancel();
-    unawaited(_bridge.stopPresence());
-    _discoverySub = null;
-    // 页面离开即停止浏览；异步清理不阻塞 widget 销毁。
-    unawaited(_bridge.stopDiscovery());
-    _manualCtrl.dispose();
-    _groupCtrl.dispose();
-    _passwordCtrl.dispose();
-    _deviceNameCtrl.dispose();
-    super.dispose();
-  }
-
-  /// 群组/口令/设备名被外部改动（另一页面或持久化恢复）：回填输入框；群组
-  /// 变了还要重新浏览——已发现的列表属于旧群组。
-  void _onSettingsChanged() {
-    if (!mounted) return;
-    if (_groupCtrl.text != _settings.groupName) {
-      _groupCtrl.text = _settings.groupName;
-    }
-    if (_passwordCtrl.text != _settings.groupPassword) {
-      _passwordCtrl.text = _settings.groupPassword;
-    }
-    if (_deviceNameCtrl.text != _settings.deviceName) {
-      _deviceNameCtrl.text = _settings.deviceName;
-    }
-    final group = _settings.effectiveGroupName;
-    if (group == _browsedGroup) return;
-    _browsedGroup = group;
-    unawaited(_restartDiscovery());
-    // 存在播报（kind=4）编码的是 startPresence 时刻的 gid：不重启的话新群组
-    // 的接收端看不到本机（鸿蒙端 onText 同步重启 presence）。
-    unawaited(_startPresence());
-  }
-
-  /// 枚举可选音频设备；失败降级为「只有默认设备」，不影响采集。
-  Future<void> _loadAudioDevices() async {
-    try {
-      final devices = await _bridge.listAudioDevices();
-      if (!mounted) return;
-      setState(() {
-        _audioDevices = List<String>.unmodifiable(devices);
-        _audioDevicesLoaded = true;
-      });
-      _settings.reconcileCaptureDevice(_audioDevices);
-    } on Object catch (error) {
-      debugPrint('SenderPage: listAudioDevices failed: $error');
-      if (!mounted) return;
-      setState(() => _audioDevicesLoaded = true);
-    }
-  }
-
-  /// 开始存在播报（接收端的设备列表靠它看见本机）。
-  ///
-  /// 失败只记日志：发现不到接收端时用户仍可手填地址发送，不该弹窗打断。
   Future<void> _startPresence() async {
     try {
       await _bridge.startPresence(
@@ -257,14 +210,10 @@ class _SenderPageState extends State<SenderPage> {
     }
   }
 
-  /// 轮询"接收端点了本机"的邀请，空闲时自动连上去。
-  ///
-  /// 只在**没有在发送**且**用户没手动选中别的目标**时自动连——否则会和用户
-  /// 的选择打架。已经为某个地址自动连过就不再重复（`_autoConnectedTo`）。
   Future<void> _pollWanted() async {
     if (!mounted) return;
     if (_sending || _busy) return;
-    if (_manualSelected) return; // 用户明确在手填，尊重它
+    if (_manualSelected) return;
     List<WantedReceiver> wanted;
     try {
       wanted = await _bridge.presenceWanted();
@@ -274,24 +223,13 @@ class _SenderPageState extends State<SenderPage> {
     if (!mounted || wanted.isEmpty) return;
     final target = wanted.last.address;
     if (_autoConnectedTo == target) return;
-    // 回环拦截在 _startSendingTo 里统一做（自动/手动同一条路），这里不重复。
     _autoConnectedTo = target;
     await _startSendingTo(target);
   }
 
-  /// 回环强制拦截：目标 IP 是否正在向本机推流。
-  ///
-  /// A 收 B、同时 B 也收 A 时，A 的「系统声音采集」采的是扬声器回环（不是
-  /// 麦克风、没有回声消除），会把 B 的声音连同自己的再采回来发出去，形成
-  /// 正反馈啸叫。所以只要本机正在收某个 IP 的音频，就**禁止**向该 IP 推流
-  /// ——手动选择也不放行（安全约束，不是提示）。
-  ///
-  /// 源 IP 来自 `SourceSnapshot.host`（2026-11-01 为此新增的 FFI 字段）。
   Future<bool> _loopbackBlocked(String address) async {
     final peerHost = address.split(':').first;
     if (peerHost.isEmpty) return false;
-    // 主动向 Rust 要当前值：不能靠页面订阅缓存 —— 页面是懒构建的，
-    // 用户直接进采集端页时守卫也必须准确。
     List<String> hosts;
     try {
       hosts = await _bridge.receiverSourceHosts();
@@ -305,7 +243,6 @@ class _SenderPageState extends State<SenderPage> {
     return hosts.contains(peerHost);
   }
 
-  /// 告诉用户为什么被拦下：这不是网络故障，继续试也没用。
   void _showLoopbackBlocked([String address = '']) {
     if (!mounted) return;
     final s = _settings.strings;
@@ -323,11 +260,8 @@ class _SenderPageState extends State<SenderPage> {
     );
   }
 
-  /// 用邀请给的地址直接开始发送（不经过选设备）。
   Future<void> _startSendingTo(String address) async {
     final s = _settings.strings;
-    // _busy 先置位再 await：回环拦截也是一次异步往返，期间按钮必须保持
-    // 禁用（与 _toggle 的忙态模式一致），finally 保证任何分支都复位。
     setState(() => _busy = true);
     try {
       if (await _loopbackBlocked(address)) {
@@ -344,7 +278,6 @@ class _SenderPageState extends State<SenderPage> {
       );
     } on Object catch (error) {
       if (!mounted) return;
-      // 被接收端拒收（not-selected）时 showBridgeError 会给出可操作的原因。
       _autoConnectedTo = null;
       showBridgeError(context, s, error, receiver: false, stopping: false);
     } finally {
@@ -362,7 +295,6 @@ class _SenderPageState extends State<SenderPage> {
     }
   }
 
-  /// 重试/刷新：stop + start 重新浏览。
   Future<void> _restartDiscovery() async {
     if (_discoveryBusy) return;
     setState(() {
@@ -378,7 +310,6 @@ class _SenderPageState extends State<SenderPage> {
       if (mounted) {
         setState(() {
           _discoveryError = true;
-          // 刷新失败且没有可用列表：回到手动输入，避免出现“无选中项”死态。
           if (_hosts.isEmpty) {
             _selectedInstance = null;
             _manualSelected = true;
@@ -397,12 +328,7 @@ class _SenderPageState extends State<SenderPage> {
 
   void _onHosts(List<DiscoveredHost> hosts) {
     if (!mounted) return;
-    // 顺带看一眼有没有接收端在邀请本机（复用发现流的 500ms 节奏，
-    // 不额外开定时器）。
     unawaited(_pollWanted());
-    // 只在"空↔非空"翻转时记一行：这正是"设备列表闪烁"的现场证据，
-    // 平时不刷屏（日志只保留一天）。发现通道只剩 UDP 广播/单播一种
-    // （mDNS 已于 2026-11-01 移除），无需再按 instance 前缀区分来源。
     if (hosts.isEmpty != _hosts.isEmpty) {
       AppLogs.add(
         'discovery ${hosts.isEmpty ? 'LIST EMPTY' : 'LIST OK'} '
@@ -411,29 +337,21 @@ class _SenderPageState extends State<SenderPage> {
     }
     setState(() {
       _hosts = hosts;
-      // 刷新时 stop 推的空列表不是“接收端下线”，保留当前选择等新列表。
       if (_restartingDiscovery && hosts.isEmpty) return;
       final selected = _selectedInstance;
       if (selected != null) {
         if (hosts.any((h) => h.instance == selected)) {
-          _selectionMissingSince = null; // 又出现了：撤销倒计时
+          _selectionMissingSince = null;
         } else {
-          // 群组模式下 mDNS 常被 AP 过滤、只剩广播通道，单轮探测漏一个应答
-          // 就会让列表短暂缺项。旧实现在缺失的瞬间就回退手动，于是选中态
-          // 每秒被清空、按钮永远点不了。这里去抖：持续缺失超过宽限才回退。
           final since = _selectionMissingSince ??= DateTime.now();
           if (DateTime.now().difference(since) >= _selectionLossGrace &&
               hosts.isNotEmpty) {
-            // a) 接收端确实下线：回退手动，且不自动改选其他接收端
-            //    （避免声音被悄悄发到另一台机器）。
             _selectedInstance = null;
             _manualSelected = true;
             _selectionMissingSince = null;
           }
         }
       }
-      // b) 首次发现结果自动选第一项，提升首次使用体验；用户已手动选择或
-      //    已输入文本时不打扰。
       if (_selectedInstance == null &&
           !_manualSelected &&
           _manualCtrl.text.trim().isEmpty &&
@@ -452,7 +370,6 @@ class _SenderPageState extends State<SenderPage> {
   }
 
   void _selectManual() {
-    // c) 手动输入：null = 手动。
     setState(() {
       _selectedInstance = null;
       _manualSelected = true;
@@ -477,13 +394,9 @@ class _SenderPageState extends State<SenderPage> {
     final s = settings.strings;
     final host = _chosenHost;
     if (!running && host == null) return;
-    // _busy 先置位再 await（对齐 receiver_page 的模式）：回环拦截是一次
-    // 异步往返，期间不置忙态的话按钮可被连点，两个 start 会交错进行。
     setState(() => _busy = true);
     try {
       if (!running) {
-        // 回环强制拦截：本机正在收这个 IP 的音频时，不允许向它推流（会啸叫）。
-        // 手动选择同样拦截——这是安全约束，不是可选项。
         if (await _loopbackBlocked(host!)) {
           _showLoopbackBlocked(host);
           return;
@@ -496,7 +409,6 @@ class _SenderPageState extends State<SenderPage> {
           captureDevice: settings.captureDevice,
         );
         _sending = true;
-        // 手动选了目标：清掉"因邀请自动连"的记忆，换目标时才允许再自动连。
         _autoConnectedTo = null;
       } else {
         await _bridge.stopSender();
@@ -505,8 +417,6 @@ class _SenderPageState extends State<SenderPage> {
     } on Object catch (error) {
       if (!mounted) return;
       showBridgeError(context, s, error, receiver: false, stopping: running);
-      // 连不上且这台设备本来就被标成"可能已离线"：直接把它从列表剔除，
-      // 免得灰显的行一直挂着、用户反复点同一个已离线的设备。
       if (!running) {
         final instance = _selectedInstance;
         if (instance != null &&
@@ -522,177 +432,242 @@ class _SenderPageState extends State<SenderPage> {
     }
   }
 
+  Future<void> _applyAndReconnect() async {
+    if (_busy) return;
+    final host = _chosenHost;
+    final s = _settings.strings;
+    setState(() => _busy = true);
+    try {
+      await _bridge.stopSender();
+      _sending = false;
+      if (host != null && !(await _loopbackBlocked(host))) {
+        await _bridge.startSender(
+          host: host,
+          deviceName: _settings.effectiveDeviceName,
+          group: _settings.effectiveGroupName,
+          password: _passwordCtrl.text,
+          captureDevice: _settings.captureDevice,
+        );
+        _sending = true;
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      showBridgeError(context, s, error, receiver: false, stopping: false);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.palette;
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
-    // 外壳（ShellPage）提供 Scaffold 与页面标题，这里只渲染内容。
+
     return StreamBuilder<SenderSnapshot>(
       stream: _bridge.senderSnapshotStream,
       initialData: SenderSnapshot.idle,
       builder: (context, snap) {
         final ss = snap.data!;
         final running = ss.running;
-        // 供设备切换判断运行态（builder 里不能直接 setState）。
         _senderRunning = running;
-        // 连续静音计数：采集设备选错（虚拟声卡没声音进来）时链路一切正常，
-        // 只有电平恒为 -120 dBFS——不给提示用户只能看到"连接着但没声音"。
+
+        if (running != _lastRunning) {
+          _lastRunning = running;
+          _settingsExpanded = !running;
+        }
+
+        final isDtxSilent =
+            running &&
+            ss.link == SenderLinkState.connected &&
+            ss.levelDbfs <= _silentDbfs;
         _silentTicks = running && ss.levelDbfs <= _silentDbfs
             ? _silentTicks + 1
             : 0;
         final showSilentHint = _silentTicks >= _silentTicksToHint;
-        // 运行中永远可按（走停止分支）；未运行时须已选定目标主机。
         final canPress = !_busy && (running || _chosenHost != null);
+        final groupLabel = settings.effectiveGroupName.isEmpty
+            ? s.defaultGroup
+            : settings.effectiveGroupName;
+
         return ListView(
           padding: const EdgeInsets.fromLTRB(
             Dimens.lg,
             Dimens.lg,
             Dimens.lg,
-            Dimens.lg,
+            Dimens.xl,
           ),
           children: [
-            Row(
-              children: [
-                StatusBadge(
-                  label: linkStateLabel(s, ss.link),
-                  tone: _linkTone(ss.link),
-                ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: canPress ? () => _toggle(running: running) : null,
-                  icon: _busy
-                      ? SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: c.onBrand,
-                          ),
-                        )
-                      : Icon(
-                          running
-                              ? Icons.stop_outlined
-                              : Icons.play_arrow_outlined,
-                          size: 16,
+            // 1. 顶部状态卡（与接收端完全对称）
+            HbCard(
+              padding: const EdgeInsets.all(Dimens.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: Dimens.sm,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            StatusBadge(
+                              label: linkStateLabel(s, ss.link),
+                              tone: _linkTone(ss.link),
+                            ),
+                            if (isDtxSilent)
+                              StatusBadge(
+                                label: s.dtxSilentBadge,
+                                tone: BadgeTone.info,
+                              ),
+                          ],
                         ),
-                  label: Text(running ? s.stopSending : s.startSending),
-                ),
-              ],
-            ),
-            // 采集中断时 link 仍是 connected（控制通道活着），所以这里不能
-            // 只在"未连接"时提示，否则"已连接但没声音"永远不显示原因。
-            if (running && ss.lastError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: Dimens.sm),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      size: 16,
-                      color: c.destructive,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '${s.connectionIssue}：${ss.lastError}',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: c.destructive),
+                      ),
+                      const SizedBox(width: Dimens.sm),
+                      FilledButton.icon(
+                        onPressed: canPress
+                            ? () => _toggle(running: running)
+                            : null,
+                        icon: _busy
+                            ? SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: c.onBrand,
+                                ),
+                              )
+                            : Icon(
+                                running
+                                    ? Icons.stop_outlined
+                                    : Icons.play_arrow_outlined,
+                                size: 16,
+                              ),
+                        label: Text(running ? s.stopSending : s.startSending),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Dimens.md),
+                  Wrap(
+                    spacing: Dimens.lg,
+                    runSpacing: 6,
+                    children: [
+                      _InlineMetric(
+                        label: s.rtt,
+                        value: running && ss.link == SenderLinkState.connected
+                            ? fmtMs(ss.rttMs)
+                            : '—',
+                      ),
+                      _InlineMetric(
+                        label: s.packetsSent,
+                        value: running ? '${ss.sentPackets}' : '—',
+                      ),
+                      if (isDtxSilent)
+                        _InlineMetric(
+                          label: s.dtxKeepaliveHint,
+                          value: 'DTX',
+                          accent: c.info,
+                        ),
+                    ],
+                  ),
+                  if (running && ss.lastError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Dimens.sm),
+                      child: HbNotice(
+                        tone: c.destructive,
+                        icon: Icons.warning_amber_rounded,
+                        message: '${s.connectionIssue}: ${ss.lastError}',
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
-            if (showSilentHint)
-              Padding(
-                key: silentCaptureHintKey,
-                padding: const EdgeInsets.only(top: Dimens.sm),
-                child: HbNotice(
-                  tone: c.warn,
-                  icon: Icons.volume_off_outlined,
-                  message: s.silentCaptureHint,
-                ),
-              ),
-            // 「采集状态：AWAITING_CONSENT frames=… bridge=… active=…」这行是
-            // 调试期用的平台内部状态，用户看不懂也不该看到（2026-11-07 用户要求去掉）。
-            // 真正的采集反馈由上面的静音提示条与页面状态徽章承担。
+            ),
             const SizedBox(height: Dimens.md),
-            // 本机：设备名（接收端混音台展示名）+ 采集源设备。运行中禁用
-            // ——名字随会话握手已发出，采集设备在会话构造期固定。
-            //
-            // 版式与设置页一致（ZCode SettingsRow）：标题在左、控件在右，
-            // 一项一行。设备名较长，用 wide 变体 280（ZCode 的 192 会截断）。
-            HbSettingsGroup(
-              title: s.deviceSection,
-              children: [
-                HbSettingsRow(
-                  isFirst: true,
-                  title: s.deviceName,
-                  controlWidth: TokSettings.controlWidthWide,
-                  control: HbTextField(
-                    fieldKey: deviceNameFieldKey,
-                    controller: _deviceNameCtrl,
-                    enabled: !running,
-                    hint: s.deviceNameHint,
-                    onChanged: (v) => settings.deviceName = v,
+            // 2. 首屏核心区：实时采集电平 + 采集设备一键切换 + 静音提示
+            HbCard(
+              padding: const EdgeInsets.all(Dimens.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.level,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                      Text(
+                        isDtxSilent
+                            ? s.dtxKeepaliveHint
+                            : (running
+                                  ? '${ss.levelDbfs.toStringAsFixed(0)} dBFS'
+                                  : '—'),
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: isDtxSilent ? c.info : c.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                // 采集设备只在 Windows 有枚举入口（WASAPI loopback）；
-                // Android/HarmonyOS 的系统声音采集由平台决定，没有可选项，
-                // 不显示这一行。
-                if (Platform.isWindows)
-                  HbSettingsRow(
-                    title: s.inputDevice,
-                    controlWidth: TokSettings.controlWidthWide,
-                    control: AudioDeviceDropdown(
-                      fieldKey: captureDeviceFieldKey,
-                      defaultLabel: s.defaultDevice,
-                      devices: _audioDevices,
-                      value: settings.captureDevice,
-                      // 运行中也可切换：只重开采集 worker，发送
-                      // 线程与网络会话继续跑。
-                      enabled: _audioDevicesLoaded && !_switchingDevice,
-                      onChanged: _onCaptureDeviceChanged,
+                  const SizedBox(height: Dimens.sm),
+                  LevelBar(dbfs: ss.levelDbfs),
+                  const SizedBox(height: Dimens.md),
+                  if (Platform.isWindows)
+                    Row(
+                      children: [
+                        Text(
+                          s.inputDevice,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: c.textSecondary),
+                        ),
+                        const SizedBox(width: Dimens.md),
+                        Expanded(
+                          child: AudioDeviceDropdown(
+                            fieldKey: captureDeviceFieldKey,
+                            defaultLabel: s.defaultDevice,
+                            devices: _audioDevices,
+                            value: settings.captureDevice,
+                            enabled: _audioDevicesLoaded && !_switchingDevice,
+                            onChanged: _onCaptureDeviceChanged,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.graphic_eq_outlined,
+                          size: 14,
+                          color: c.textTertiary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            s.captureRunningHint,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: c.textTertiary),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-              ],
+                  if (showSilentHint)
+                    Padding(
+                      key: silentCaptureHintKey,
+                      padding: const EdgeInsets.only(top: Dimens.sm),
+                      child: HbNotice(
+                        tone: c.warn,
+                        icon: Icons.volume_off_outlined,
+                        message: s.silentCaptureHint,
+                      ),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: Dimens.md),
-            // 群组：只有同群组的接收端可见/可入会；运行中禁用（已建立的
-            // 会话不会因改名迁移到别的群组）。版式同「本机」。
-            // 分组说明文案已去掉（用户要求 2026-11-07）：标题下直接是输入行。
-            HbSettingsGroup(
-              title: s.group,
-              children: [
-                HbSettingsRow(
-                  isFirst: true,
-                  title: s.groupNameLabel,
-                  controlWidth: TokSettings.controlWidthWide,
-                  control: HbTextField(
-                    fieldKey: groupNameFieldKey,
-                    controller: _groupCtrl,
-                    enabled: !running,
-                    hint: s.groupNameHint,
-                    onChanged: (v) => settings.groupName = v,
-                  ),
-                ),
-                HbSettingsRow(
-                  title: s.groupPassword,
-                  controlWidth: TokSettings.controlWidthWide,
-                  control: HbTextField(
-                    fieldKey: groupPasswordFieldKey,
-                    controller: _passwordCtrl,
-                    enabled: !running,
-                    obscureText: true,
-                    hint: s.groupPasswordHint,
-                    onChanged: settings.setGroupPassword,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: Dimens.md),
-            // 分组标题/描述在卡片外（ZCode 观感）。刷新按钮跟着标题走。
+            // 3. 首屏核心区：目标主机发现 / 选择列表
             Row(
               children: [
                 Expanded(
@@ -700,6 +675,9 @@ class _SenderPageState extends State<SenderPage> {
                     s.targetHost,
                     style: TextStyle(
                       fontSize: TokText.headlineMedium,
+                      letterSpacing: AppTheme.trackingFor(
+                        TokText.headlineMedium,
+                      ),
                       fontWeight: AppTheme.weightStrong,
                       fontFamily: AppTheme.fontFamilyStrong,
                       color: c.foreground,
@@ -716,7 +694,7 @@ class _SenderPageState extends State<SenderPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: Dimens.sm),
             HbCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -776,8 +754,6 @@ class _SenderPageState extends State<SenderPage> {
                       _HostTile(
                         title: host.name,
                         subtitle: host.address,
-                        // 丢了几轮应答：灰显提示，但不从列表移除——
-                        // 直接移除会让列表跳（现场报告的核心问题）。
                         stale: host.stale,
                         staleLabel: s.deviceMaybeOffline,
                         selected: _selectedInstance == host.instance,
@@ -789,8 +765,6 @@ class _SenderPageState extends State<SenderPage> {
                     selected: _selectedInstance == null,
                     enabled: !running,
                     onTap: _selectManual,
-                    // 输入框和「手动输入」同行（用户要求），
-                    // 且不给 label——避免标题嵌进描边缺口里。
                     trailing: _selectedInstance == null
                         ? HbTextField(
                             fieldKey: manualHostFieldKey,
@@ -806,36 +780,61 @@ class _SenderPageState extends State<SenderPage> {
               ),
             ),
             const SizedBox(height: Dimens.md),
-            HbCard(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _StatTile(
-                    label: s.rtt,
-                    value: running && ss.link == SenderLinkState.connected
-                        ? fmtMs(ss.rttMs)
-                        : '—',
+            // 4. 折叠式运行设置（与接收端对称：运行态默认收起）
+            HbCollapsibleSection(
+              headerKey: senderRuntimeFoldKey,
+              title: s.runtimeSettings,
+              summary:
+                  '${settings.effectiveDeviceName} · $groupLabel'
+                  '${settings.groupPassword.isEmpty ? '' : ' · 🔒'}',
+              description: running ? s.runtimeLockedHint : null,
+              expanded: _settingsExpanded,
+              onToggle: () =>
+                  setState(() => _settingsExpanded = !_settingsExpanded),
+              trailingAction: running
+                  ? TextButton(
+                      key: senderApplyReconnectKey,
+                      onPressed: _busy ? null : _applyAndReconnect,
+                      child: Text(s.applyAndReconnect),
+                    )
+                  : null,
+              children: [
+                HbSettingsRow(
+                  isFirst: true,
+                  title: s.deviceName,
+                  controlWidth: TokSettings.controlWidthWide,
+                  control: HbTextField(
+                    fieldKey: deviceNameFieldKey,
+                    controller: _deviceNameCtrl,
+                    enabled: !running,
+                    hint: s.deviceNameHint,
+                    onChanged: (v) => settings.deviceName = v,
                   ),
-                  _StatTile(
-                    label: s.packetsSent,
-                    value: running ? '${ss.sentPackets}' : '—',
+                ),
+                HbSettingsRow(
+                  title: s.groupNameLabel,
+                  controlWidth: TokSettings.controlWidthWide,
+                  control: HbTextField(
+                    fieldKey: groupNameFieldKey,
+                    controller: _groupCtrl,
+                    enabled: !running,
+                    hint: s.groupNameHint,
+                    onChanged: (v) => settings.groupName = v,
                   ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          s.level,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: c.textTertiary),
-                        ),
-                        const SizedBox(height: 8),
-                        LevelBar(dbfs: ss.levelDbfs),
-                      ],
-                    ),
+                ),
+                HbSettingsRow(
+                  title: s.groupPassword,
+                  controlWidth: TokSettings.controlWidthWide,
+                  control: HbTextField(
+                    fieldKey: groupPasswordFieldKey,
+                    controller: _passwordCtrl,
+                    enabled: !running,
+                    obscureText: true,
+                    hint: s.groupPasswordHint,
+                    onChanged: settings.setGroupPassword,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
             const SizedBox(height: Dimens.sm),
             Text(
@@ -843,9 +842,6 @@ class _SenderPageState extends State<SenderPage> {
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: c.textTertiary),
             ),
-            const SizedBox(height: Dimens.md),
-            // 诊断日志卡片已移除：日志改为写文件（AppLogs，各平台自己的目录，
-            // 只保留最近 24 小时），界面不再展示，用户要求 2026-11-07。
           ],
         );
       },
@@ -858,6 +854,38 @@ class _SenderPageState extends State<SenderPage> {
     SenderLinkState.reconnecting => BadgeTone.warn,
     SenderLinkState.idle => BadgeTone.neutral,
   };
+}
+
+class _InlineMetric extends StatelessWidget {
+  const _InlineMetric({required this.label, required this.value, this.accent});
+
+  final String label;
+  final String value;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.palette;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: c.textTertiary),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: accent ?? c.foreground,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _HostTile extends StatelessWidget {
@@ -874,20 +902,9 @@ class _HostTile extends StatelessWidget {
 
   final String title;
   final String? subtitle;
-
-  /// 行尾附加控件（目前只有「手动输入」用）。
-  ///
-  /// 用户要求：IP 输入框要和「手动输入」这个选项**同一行**，
-  /// 不能分行。放在行尾而不是另起一行，行高也不会因为输入框而撑大。
   final Widget? trailing;
-
-  /// 长时间没应答：可能已离线。这一行灰显，但仍可点（设备也可能只是丢了几轮
-  /// 广播，连接还能成功）。
   final bool stale;
-
-  /// [stale] 为真时显示在地址下面的提示文案。
   final String staleLabel;
-
   final bool selected;
   final bool enabled;
   final VoidCallback onTap;
@@ -899,9 +916,9 @@ class _HostTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
         color: selected ? c.selected : Colors.transparent,
-        borderRadius: BorderRadius.circular(Dimens.radiusMd),
+        borderRadius: BorderRadius.circular(Dimens.radiusLg),
         child: InkWell(
-          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          borderRadius: BorderRadius.circular(Dimens.radiusLg),
           hoverColor: c.hover,
           onTap: enabled ? onTap : null,
           child: Padding(
@@ -915,11 +932,10 @@ class _HostTile extends StatelessWidget {
                   selected
                       ? Icons.radio_button_checked
                       : Icons.radio_button_unchecked,
-                  color: selected ? c.foreground : c.textTertiary,
-                  size: 14,
+                  color: selected ? c.ok : c.textTertiary,
+                  size: 15,
                 ),
                 const SizedBox(width: Dimens.sm),
-                // 有 trailing 时标题不再 Expanded（否则会把输入框挤到最右）。
                 if (trailing != null) ...[
                   Text(
                     title,
@@ -960,6 +976,9 @@ class _HostTile extends StatelessWidget {
                                 ?.copyWith(
                                   fontSize: TokText.labelSmall,
                                   color: c.textTertiary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
                                 ),
                           ),
                         if (stale)
@@ -980,39 +999,6 @@ class _HostTile extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _StatTile extends StatelessWidget {
-  const _StatTile({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.palette;
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: c.textTertiary),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontSize: TokText.headlineLarge,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
       ),
     );
   }

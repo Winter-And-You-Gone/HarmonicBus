@@ -72,3 +72,50 @@ Future<String?> androidFilesDir() async {
     return null;
   }
 }
+
+/// Whether Android battery optimization is already ignored for this app.
+/// Non-Android platforms or channel errors return `true` (never show banner).
+Future<bool> isIgnoringBatteryOptimizations() async {
+  if (!Platform.isAndroid) return true;
+  try {
+    return await platformChannel.invokeMethod<bool>(
+          'isIgnoringBatteryOptimizations',
+        ) ??
+        true;
+  } on Object catch (error) {
+    debugPrint(
+      'platform_channel: isIgnoringBatteryOptimizations failed: $error',
+    );
+    return true;
+  }
+}
+
+/// Opens the Android battery optimization allowlist settings page.
+Future<void> openBatteryOptimizationSettings() async {
+  if (!Platform.isAndroid) return;
+  try {
+    await platformChannel.invokeMethod<void>('openBatteryOptimizationSettings');
+  } on Object catch (error) {
+    debugPrint(
+      'platform_channel: openBatteryOptimizationSettings failed: $error',
+    );
+  }
+}
+
+/// Current Android audio output device summary.
+/// Returns `({bool isBluetooth, String name})` or null on non-Android / error.
+Future<({bool isBluetooth, String name})?> androidOutputAudioDevice() async {
+  if (!Platform.isAndroid) return null;
+  try {
+    final raw = await platformChannel.invokeMapMethod<String, dynamic>(
+      'outputAudioDevice',
+    );
+    if (raw == null) return null;
+    final isBt = raw['isBluetooth'] == true;
+    final name = (raw['name'] as String?)?.trim() ?? '';
+    return (isBluetooth: isBt, name: name);
+  } on Object catch (error) {
+    debugPrint('platform_channel: outputAudioDevice failed: $error');
+    return null;
+  }
+}

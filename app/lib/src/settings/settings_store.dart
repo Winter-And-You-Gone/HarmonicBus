@@ -26,6 +26,7 @@ class SettingsData {
     this.captureDevice,
     this.outputDevice,
     this.themeMode,
+    this.autoReceiveOnLaunch,
   });
 
   final String? deviceName;
@@ -47,6 +48,9 @@ class SettingsData {
 
   /// 主题模式；null = 跟随系统。
   final AppThemeMode? themeMode;
+
+  /// 启动 App 时自动启动接收端；null = false。
+  final bool? autoReceiveOnLaunch;
 }
 
 /// Abstraction for persisting sensitive settings (currently `groupPassword`).
@@ -85,6 +89,7 @@ class SettingsStore {
   static const _kCaptureDevice = 'settings.captureDevice';
   static const _kOutputDevice = 'settings.outputDevice';
   static const _kThemeMode = 'settings.themeMode';
+  static const _kAutoReceiveOnLaunch = 'settings.autoReceiveOnLaunch';
 
   Future<SettingsData> load() async {
     try {
@@ -100,6 +105,7 @@ class SettingsStore {
         captureDevice: prefs.getString(_kCaptureDevice),
         outputDevice: prefs.getString(_kOutputDevice),
         themeMode: _parseThemeMode(prefs.getString(_kThemeMode)),
+        autoReceiveOnLaunch: prefs.getBool(_kAutoReceiveOnLaunch),
       );
     } on Object catch (error) {
       debugPrint('SettingsStore: load failed: $error');
@@ -191,6 +197,12 @@ class SettingsStore {
         await prefs.remove(_kOutputDevice);
       } else {
         await prefs.setString(_kOutputDevice, outputDevice);
+      }
+      final autoReceive = data.autoReceiveOnLaunch;
+      if (autoReceive == null) {
+        await prefs.remove(_kAutoReceiveOnLaunch);
+      } else {
+        await prefs.setBool(_kAutoReceiveOnLaunch, autoReceive);
       }
     } on Object catch (error) {
       debugPrint('SettingsStore: save failed: $error');

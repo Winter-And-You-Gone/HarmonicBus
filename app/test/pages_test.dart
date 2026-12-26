@@ -8,6 +8,7 @@ import 'package:harmonic_bus/src/pages/sender_page.dart';
 import 'package:harmonic_bus/src/pages/shell_page.dart';
 import 'package:harmonic_bus/src/l10n/strings.dart';
 import 'package:harmonic_bus/src/settings/settings_controller.dart';
+import 'package:harmonic_bus/src/widgets/hb_switch.dart';
 import 'package:harmonic_bus/src/widgets/level_bar.dart';
 import 'package:harmonic_bus/src/widgets/metrics_chart.dart';
 import 'package:harmonic_bus/src/widgets/mute_button.dart';
@@ -248,8 +249,10 @@ void main() {
     expect(find.text('Group'), findsNothing);
     expect(find.text('有线 · 15 ms'), findsNothing);
     expect(find.textContaining('已移到'), findsNothing);
-    // 行式布局里开机自启是一个裸 Switch（不再是 SwitchListTile）。
-    final sw = tester.widget<Switch>(find.byType(Switch));
+    // 行式布局里开机自启使用紧凑 HbSwitch（禁用占位）。
+    final sw = tester.widget<HbSwitch>(
+      find.byKey(const Key('settings.autoStart')),
+    );
     expect(sw.onChanged, isNull); // 占位：disabled
     expect(sw.value, isFalse);
 
@@ -272,7 +275,7 @@ void main() {
     expect(find.byKey(receiverGroupNameFieldKey), findsOneWidget);
     expect(find.byKey(receiverGroupPasswordFieldKey), findsOneWidget);
     // 默认自适应档：起点目标 20ms（与 Rust AUTO_START_MS 一致）。
-    expect(find.text('目标水位 20 ms'), findsOneWidget);
+    expect(find.text('缓冲延迟 20 ms'), findsOneWidget);
     expect(find.text('群组: 默认群组'), findsOneWidget);
   });
 
@@ -298,18 +301,18 @@ void main() {
     await tester.tap(find.text('有线'));
     await tester.pump();
     expect(settings.jitterTier, JitterTier.wired);
-    // 未启动：目标水位跟随档位。
-    expect(find.text('目标水位 15 ms'), findsOneWidget);
+    // 未启动：缓冲延迟跟随档位。
+    expect(find.text('缓冲延迟 15 ms'), findsOneWidget);
 
     await tester.tap(find.text('稳定'));
     await tester.pump();
     expect(settings.jitterTier, JitterTier.stable);
-    expect(find.text('目标水位 85 ms'), findsOneWidget);
+    expect(find.text('缓冲延迟 85 ms'), findsOneWidget);
 
     await tester.tap(find.text('Wi-Fi'));
     await tester.pump();
     expect(settings.jitterTier, JitterTier.wifi);
-    expect(find.text('目标水位 40 ms'), findsOneWidget);
+    expect(find.text('缓冲延迟 40 ms'), findsOneWidget);
 
     await settings.flush();
     final restored = SettingsController(bridge: bridge);
@@ -326,6 +329,13 @@ void main() {
     await tester.tap(find.text('启动接收'));
     await tester.pump();
 
+    // 运行态默认折叠运行设置；展开后检查控件禁用与一键重连入口。
+    expect(find.byKey(receiverJitterSelectorKey), findsNothing);
+    expect(find.byKey(receiverApplyReconnectKey), findsOneWidget);
+    await tester.ensureVisible(find.byKey(receiverRuntimeFoldKey));
+    await tester.tap(find.byKey(receiverRuntimeFoldKey));
+    await tester.pumpAndSettle();
+
     final selector = tester.widget<SegmentedButton<JitterTier>>(
       find.byKey(receiverJitterSelectorKey),
     );
@@ -338,9 +348,8 @@ void main() {
       find.byKey(receiverGroupPasswordFieldKey),
     );
     expect(passwordField.enabled, isFalse);
-    // 运行中提示下次启动生效 + 当前会话水位。
-    expect(find.textContaining('下次启动生效；当前会话 '), findsOneWidget);
 
+    await tester.ensureVisible(find.text('停止接收'));
     await tester.tap(find.text('停止接收'));
     await tester.pump();
     final resumed = tester.widget<SegmentedButton<JitterTier>>(
@@ -396,6 +405,12 @@ void main() {
     await tester.tap(find.text('开始发送'));
     await tester.pump();
 
+    // 运行态默认收起运行设置；展开后检查群组输入框已禁用。
+    expect(find.byKey(groupNameFieldKey), findsNothing);
+    await tester.ensureVisible(find.byKey(senderRuntimeFoldKey));
+    await tester.tap(find.byKey(senderRuntimeFoldKey));
+    await tester.pumpAndSettle();
+
     expect(
       tester.widget<TextField>(find.byKey(groupNameFieldKey)).enabled,
       isFalse,
@@ -405,6 +420,7 @@ void main() {
       isFalse,
     );
 
+    await tester.ensureVisible(find.text('停止发送'));
     await tester.tap(find.text('停止发送'));
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();

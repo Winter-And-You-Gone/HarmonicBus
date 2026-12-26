@@ -303,7 +303,7 @@ void main() {
 
     await tester.tap(find.byKey(navCaptureKey));
     await tester.pumpAndSettle();
-    expect(find.text('本机'), findsOneWidget);
+    expect(find.byKey(senderRuntimeFoldKey), findsOneWidget);
     expect(find.byKey(deviceNameFieldKey), findsOneWidget);
 
     await tester.enterText(find.byKey(deviceNameFieldKey), '客厅 PC');
@@ -411,9 +411,15 @@ void main() {
       Platform.isWindows ? '耳机 (USB)' : isNull,
     );
 
-    // 运行中仍可切换（2026-10-29）：只重开播放 worker，会话与引擎不动。
+    // 运行中仍可切换（2026-10-29）：运行设置默认折叠，展开后仍可切换播放设备。
     if (Platform.isWindows) {
+      await tester.ensureVisible(find.byKey(receiverRuntimeFoldKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(receiverRuntimeFoldKey));
+      await tester.pumpAndSettle();
       // 运行中仍能展开菜单 = 该控件没有被禁用。
+      await tester.ensureVisible(find.byKey(receiverOutputDeviceFieldKey));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(receiverOutputDeviceFieldKey));
       await tester.pumpAndSettle();
       expect(
@@ -428,6 +434,8 @@ void main() {
       expect(settings.outputDevice, isNull);
     }
 
+    await tester.ensureVisible(find.text('停止接收'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('停止接收'));
     await tester.pump();
   });
@@ -452,17 +460,20 @@ void main() {
     await tester.tap(find.text('开始发送'));
     await tester.pump();
 
-    expect(
-      tester.widget<TextField>(find.byKey(deviceNameFieldKey)).enabled,
-      isFalse,
-    );
+    // 运行中运行设置默认收起；展开后验证设备名已禁用。
+    await tester.ensureVisible(find.byKey(senderRuntimeFoldKey));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(senderRuntimeFoldKey));
+    await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byKey(deviceNameFieldKey)).enabled,
       isFalse,
       reason: '设备名在握手时已发出，运行中改名无意义，保持禁用',
     );
     if (Platform.isWindows) {
-      // 采集设备可以运行中切换（2026-10-29）：只重开采集 worker。
+      // 采集设备在首屏电平卡内，运行中可直接切换。
+      await tester.ensureVisible(find.byKey(captureDeviceFieldKey));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(captureDeviceFieldKey));
       await tester.pumpAndSettle();
       expect(
@@ -476,6 +487,8 @@ void main() {
       expect(settings.captureDevice, '耳机 (USB)');
     }
 
+    await tester.ensureVisible(find.text('停止发送'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('停止发送'));
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();

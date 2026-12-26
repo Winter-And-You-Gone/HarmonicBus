@@ -199,7 +199,10 @@ class _ShellPageState extends State<ShellPage> {
             : const SizedBox.shrink(),
         _built.contains(AppSection.receive)
             ? ReceiverPage(
-                autoStart: receiverAutoStartDefault && !isFlutterTestRun,
+                autoStart:
+                    (_settings.autoReceiveOnLaunch ||
+                        receiverAutoStartDefault) &&
+                    !isFlutterTestRun,
               )
             : const SizedBox.shrink(),
         _built.contains(AppSection.settings)
@@ -723,10 +726,10 @@ class _BottomNavItem extends StatelessWidget {
         ),
         child: Material(
           color: selected ? c.selected : Colors.transparent,
-          borderRadius: BorderRadius.circular(Dimens.radiusMd),
+          borderRadius: BorderRadius.circular(Dimens.radiusLg),
           child: InkWell(
             key: itemKey,
-            borderRadius: BorderRadius.circular(Dimens.radiusMd),
+            borderRadius: BorderRadius.circular(Dimens.radiusLg),
             onTap: onTap,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -740,7 +743,7 @@ class _BottomNavItem extends StatelessWidget {
                           Positioned(top: -2, right: -4, child: status!),
                         ],
                       ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   label,
                   maxLines: 1,
