@@ -20,16 +20,17 @@
 //! mixer state).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use oboe::{
     AudioOutputCallback, AudioOutputStreamSafe, AudioStream, AudioStreamAsync, AudioStreamBuilder,
-    DataCallbackResult, Error, Output, PerformanceMode, SampleRateConversionQuality, SharingMode,
-    Stereo,
+    AudioStreamSafe, DataCallbackResult, Error, Output, PerformanceMode,
+    SampleRateConversionQuality, SharingMode, Stereo, StreamState,
 };
 
-use crate::{AudioError, PlaybackJob, PullCallback, StreamHealth};
+use crate::{AudioError, CallbackStallDetector, PlaybackJob, PullCallback, StreamHealth};
 
 /// 5 ms at 48 kHz — inside the 5–10 ms playback budget of
 /// docs/latency-budget.md; Oboe may adjust it to the device burst size.
@@ -55,6 +56,13 @@ struct OutputPull {
     /// Set by the error callback (separate Oboe thread) so the supervisor
     /// exits instead of parking forever after a device loss.
     dead: Arc<AtomicBool>,
+    /// Monotonic callback heartbeat incremented on every `on_audio_ready`
+    /// invocation (single lock-free Relaxed add). Read by the supervisor to
+    /// catch silent `AT::remove` / callback stalls when `on_error_after_close`
+    /// never fires.
+    cb_count: Arc<AtomicU64>,
+    /// Supervisor thread handle so `on_error_after_close` wakes it immediately.
+    wake: thread::Thread,
     /// Stream health shared with [`crate::OutputHandle`]; the error callback
     /// records the failure so the watchdog layer can name it later.
     health: Arc<StreamHealth>,
@@ -68,6 +76,7 @@ impl AudioOutputCallback for OutputPull {
         _audio_stream: &mut dyn AudioOutputStreamSafe,
         audio_data: &mut [(f32, f32)],
     ) -> DataCallbackResult {
+        self.cb_count.fetch_add(1, Ordering::Relaxed);
         // 契约（docs/ffi.md mix_into）：欠载即静音，绝无垃圾内存。
         // `render_frames` pre-zeroes, pulls, then copies into Oboe's (L, R)
         // frame slice; an oversized callback degrades to silence instead of
@@ -86,7 +95,14 @@ impl AudioOutputCallback for OutputPull {
         self.health
             .note_error(format!("output stream error: {error:?}"));
         eprintln!("hb_audio_android: output stream error: {error:?}");
+        self.wake.unpark();
     }
+}
+
+/// Whether an Oboe stream state after `start()` means the stream is no longer
+/// running and must be torn down for caller-level rebuild.
+fn is_stream_state_dead(state: StreamState) -> bool {
+    !matches!(state, StreamState::Starting | StreamState::Started)
 }
 
 pub(crate) fn run(job: PlaybackJob) {
@@ -97,7 +113,15 @@ pub(crate) fn run(job: PlaybackJob) {
         health,
     } = job;
     let dead = Arc::new(AtomicBool::new(false));
-    let mut stream = match open_stream(pull, Arc::clone(&dead), Arc::clone(&health)) {
+    let cb_count = Arc::new(AtomicU64::new(0));
+    let wake = thread::current();
+    let mut stream = match open_stream(
+        pull,
+        Arc::clone(&dead),
+        Arc::clone(&cb_count),
+        wake,
+        Arc::clone(&health),
+    ) {
         Ok(s) => s,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -118,9 +142,29 @@ pub(crate) fn run(job: PlaybackJob) {
         return;
     }
 
-    // Oboe drives the callbacks; this thread only supervises the lifetime.
+    // Oboe drives the callbacks; this thread supervises lifetime and watches
+    // for both explicit error callbacks (`dead`), silent stream-state deaths
+    // (`get_state`), and callback stalls (`cb_count` frozen while awake).
+    let mut stall_detector = CallbackStallDetector::new(Instant::now());
     while !stop.load(Ordering::Acquire) && !dead.load(Ordering::Acquire) {
         std::thread::park_timeout(PARK_SLICE);
+        if stop.load(Ordering::Acquire) || dead.load(Ordering::Acquire) {
+            break;
+        }
+        let state = stream.get_state();
+        if is_stream_state_dead(state) {
+            let msg = format!("output stream state became {state:?}");
+            health.note_error(msg.clone());
+            eprintln!("hb_audio_android: {msg}");
+            break;
+        }
+        let count = cb_count.load(Ordering::Relaxed);
+        if stall_detector.observe(count, Instant::now()) {
+            let msg = format!("output callback stalled for 3s (cb_count={count}, state={state:?})");
+            health.note_error(msg.clone());
+            eprintln!("hb_audio_android: {msg}");
+            break;
+        }
     }
     let _ = stream.stop_with_timeout(STOP_TIMEOUT_NS);
     // Dropping the stream closes it; Oboe has no callbacks after stop/close.
@@ -129,6 +173,8 @@ pub(crate) fn run(job: PlaybackJob) {
 fn open_stream(
     pull: Box<PullCallback>,
     dead: Arc<AtomicBool>,
+    cb_count: Arc<AtomicU64>,
+    wake: thread::Thread,
     health: Arc<StreamHealth>,
 ) -> Result<AudioStreamAsync<Output, OutputPull>, AudioError> {
     AudioStreamBuilder::default()
@@ -147,6 +193,8 @@ fn open_stream(
             pull,
             scratch: vec![0.0; MAX_CALLBACK_FRAMES * 2],
             dead,
+            cb_count,
+            wake,
             health,
         })
         .open_stream()

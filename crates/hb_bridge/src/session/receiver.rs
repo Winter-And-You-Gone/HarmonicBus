@@ -70,9 +70,27 @@ fn engage_wifi_guard() -> Option<hb_audio_win::wifi_tuning::WifiScanGuard> {
     }
 }
 
+use super::playback_watchdog::{
+    PlaybackHandle, PlaybackSlot, REBUILD_BACKOFF_STEPS, StopSignal, WATCHDOG_POLL,
+    run_playback_watchdog,
+};
 #[cfg(target_os = "android")]
 use super::receiver_android;
 use super::snapshot::RxShared;
+
+impl PlaybackHandle for PlatformOutputHandle {
+    fn is_finished(&self) -> bool {
+        self.is_finished()
+    }
+
+    fn restarts(&self) -> u32 {
+        self.restarts()
+    }
+
+    fn last_error(&self) -> Option<String> {
+        self.last_error()
+    }
+}
 
 /// Max UDP audio datagram: 24 B header + 120 frames × 2ch × 4 B.
 const PKT_BUF: usize = 984;
@@ -187,16 +205,14 @@ enum CtrlCmd {
 
 /// Running resources, taken out of [`ReceiverCore::inner`] by `stop`.
 struct Running {
-    /// Device-mode playback worker; dropped first on teardown (host order:
-    /// stop mixing before tearing the network down).
-    output: Option<PlatformOutputHandle>,
-    /// Endpoint the current `output` plays through (`None` = default device);
-    /// kept so a failed switch can fall back to the device that worked.
-    output_device: Option<String>,
     audio: Arc<AudioSocket>,
     server: Arc<ControlServer>,
     udp_thread: JoinHandle<()>,
     owner_thread: JoinHandle<()>,
+    /// Caller-level playback watchdog (`PlaybackMode::Device` only): detects
+    /// Oboe/WASAPI/OHAudio stream death and rebuilds from `rt_slot` with
+    /// bounded backoff.
+    watchdog_thread: Option<JoinHandle<()>>,
     pull_thread: Option<JoinHandle<()>>,
     /// Dropping stops the UDP-broadcast discovery responder (§0.1) and the
     /// inviter that asks the selected senders to connect.
@@ -212,22 +228,27 @@ pub(crate) struct ReceiverCore {
     ctrl_addr: SocketAddr,
     /// Session jitter target, for the diagnostics panel.
     jitter_target_ms: f32,
-    stop: Arc<AtomicBool>,
+    stop_signal: Arc<StopSignal>,
     shared: Arc<RxShared>,
     cmd_tx: mpsc::Sender<CtrlCmd>,
     inner: Mutex<Option<Running>>,
+    /// Device-mode playback handle + selected device, shared between
+    /// `switch_output_device`, `stop`, and `watchdog_thread` (serialized by
+    /// `switch_lock`).
+    playback: Arc<Mutex<PlaybackSlot<PlatformOutputHandle>>>,
     /// Parking slot for `ReceiverRt` while no playback worker holds it.
-    /// A device switch drops the old worker (its callback hands the rt back
-    /// here on drop) and opens the new one from the same slot — the engine,
-    /// its jitter buffers and the network session are never rebuilt.
+    /// A device switch or watchdog rebuild drops the old worker (its callback
+    /// hands the rt back here on drop) and opens the new one from the same
+    /// slot — the engine, its jitter buffers and the network session are never
+    /// rebuilt.
     rt_slot: Arc<Mutex<Option<hb_core::engine::ReceiverRt>>>,
     /// Sender beacon source addresses the inviter keeps pulling. Written by
     /// [`ReceiverCore::set_invite_targets`] whenever the selection changes.
     invite_targets: Arc<Mutex<Vec<SocketAddr>>>,
-    /// Serializes output-device switches against `stop` (both own the
-    /// playback worker). Never taken while holding `inner` (order:
-    /// switch_lock → inner).
-    switch_lock: Mutex<()>,
+    /// Serializes output-device switches and watchdog rebuilds against `stop`
+    /// (all own the playback worker). Never taken while holding `inner`
+    /// (order: switch_lock → inner / playback).
+    switch_lock: Arc<Mutex<()>>,
     /// Wi-Fi bgscan 抑制（会话期缓解链路停顿，见 docs/latency-budget.md）：
     /// 有 WLAN 时会话期关后台扫描，stop/drop 恢复原值；非 Windows 或无线网卡
     /// 机器 engage 返回 NoWifi，此字段保持 None。
@@ -238,6 +259,8 @@ impl ReceiverCore {
     pub(crate) fn start(opts: ReceiverOptions) -> anyhow::Result<Self> {
         let shared = Arc::new(RxShared::default());
         let stop = Arc::new(AtomicBool::new(false));
+        let stop_signal = Arc::new(StopSignal::new(Arc::clone(&stop)));
+        let switch_lock = Arc::new(Mutex::new(()));
         let (cmd_tx, cmd_rx) = mpsc::channel::<CtrlCmd>();
 
         // Binds first: failures here need no thread cleanup.
@@ -593,34 +616,66 @@ impl ReceiverCore {
 
         shared.running.store(true, Ordering::SeqCst);
 
+        let device_mode = matches!(opts.playback, PlaybackMode::Device);
+        let playback = Arc::new(Mutex::new(PlaybackSlot {
+            handle: output,
+            device: opts.output_device.clone(),
+            device_mode,
+        }));
+        let watchdog_thread = if device_mode {
+            let playback_w = Arc::clone(&playback);
+            let rt_slot_w = Arc::clone(&rt_slot);
+            let switch_lock_w = Arc::clone(&switch_lock);
+            let stop_signal_w = Arc::clone(&stop_signal);
+            let shared_w = Arc::clone(&shared);
+            Some(
+                std::thread::Builder::new()
+                    .name("hb-bridge-rx-watchdog".into())
+                    .spawn(move || {
+                        run_playback_watchdog(
+                            playback_w,
+                            rt_slot_w,
+                            switch_lock_w,
+                            stop_signal_w,
+                            shared_w,
+                            WATCHDOG_POLL,
+                            REBUILD_BACKOFF_STEPS,
+                            |dev, rt, park| open_playback(dev, rt, Some(park)),
+                        );
+                    })
+                    .context("spawn receiver playback watchdog thread")?,
+            )
+        } else {
+            None
+        };
+
         Ok(Self {
             ctrl_addr,
             jitter_target_ms: opts.jitter_target_ms,
-            stop,
+            stop_signal,
             shared,
             cmd_tx,
             inner: Mutex::new(Some(Running {
-                output,
-                output_device: opts.output_device.clone(),
                 audio,
                 server,
                 udp_thread,
                 owner_thread,
+                watchdog_thread,
                 pull_thread,
                 bcast,
                 _inviter: inviter,
             })),
+            playback,
             rt_slot,
             invite_targets: core_targets,
-            switch_lock: Mutex::new(()),
+            switch_lock,
             wifi_guard: Mutex::new(engage_wifi_guard()),
         })
     }
 
     /// Switch the playback endpoint **while the session keeps running**
     /// (2026-10-29). The engine, its jitter buffers, the TCP/UDP session and
-    /// the UDP session and the discovery responder are untouched: only the
-    /// platform playback
+    /// the discovery responder are untouched: only the platform playback
     /// worker is replaced. Dropping the old worker stops it and its callback
     /// hands `ReceiverRt` back through the parking slot, so the new worker
     /// picks up the very same mixer state (no reset, no re-buffer).
@@ -630,27 +685,21 @@ impl ReceiverCore {
     /// — a bad pick must not silence a running session.
     pub(crate) fn switch_output_device(&self, device: Option<String>) -> anyhow::Result<()> {
         let device = device.filter(|d| !d.trim().is_empty());
-        // Serialized against `stop`; the slow part (worker join + device
-        // open, both bounded in hb_audio_win) runs outside `inner` so a
-        // concurrent teardown never waits on a device call.
+        // Serialized against `stop` and watchdog rebuilds; the slow part
+        // (worker join + device open, both bounded) runs outside `inner` and
+        // `playback` mutexes so concurrent readers never block on a device call.
         let _switch = self.switch_lock.lock().unwrap();
-        let mut running = {
-            let mut guard = self.inner.lock().unwrap();
-            match guard.take() {
-                Some(r) => r,
-                None => return Err(anyhow::anyhow!("receiver is not running")),
-            }
-        };
-        // Synthetic/testing playback has nothing to switch — but a *retry*
-        // after a failed switch arrives here with output=None while rt_slot
-        // holds the mixer handle; only bail when both are gone.
-        if running.output.is_none() && self.rt_slot.lock().unwrap().is_none() {
-            // Synthetic/testing playback: nothing to switch.
-            *self.inner.lock().unwrap() = Some(running);
-            return Err(anyhow::anyhow!("playback device is not selectable here"));
+        if self.inner.lock().unwrap().is_none() {
+            return Err(anyhow::anyhow!("receiver is not running"));
         }
+        let (old, previous) = {
+            let mut slot = self.playback.lock().unwrap();
+            if !slot.device_mode {
+                return Err(anyhow::anyhow!("playback device is not selectable here"));
+            }
+            (slot.handle.take(), slot.device.clone())
+        };
         // Stop the current worker first; its drop returns rt to the slot.
-        let old = running.output.take();
         drop(old);
         let opened = match self.take_rt_bounded() {
             Some(rt) => open_playback(&device, rt, Some(Arc::clone(&self.rt_slot))),
@@ -660,28 +709,23 @@ impl ReceiverCore {
         };
         match opened {
             Ok(handle) => {
-                running.output = Some(handle);
-                running.output_device = device;
-                *self.inner.lock().unwrap() = Some(running);
+                let mut slot = self.playback.lock().unwrap();
+                slot.handle = Some(handle);
+                slot.device = device;
                 Ok(())
             }
             Err(e) => {
                 // Roll back to the endpoint that was working before.
-                let previous = running.output_device.clone();
                 let restored = {
                     self.take_rt_bounded()
                         .map(|rt| open_playback(&previous, rt, Some(Arc::clone(&self.rt_slot))))
                 };
                 match restored {
                     Some(Ok(handle)) => {
-                        running.output = Some(handle);
-                        *self.inner.lock().unwrap() = Some(running);
+                        self.playback.lock().unwrap().handle = Some(handle);
                         Err(e.context("switching output device failed; previous device restored"))
                     }
-                    _ => {
-                        *self.inner.lock().unwrap() = Some(running);
-                        Err(e.context("switching output device failed and restore also failed"))
-                    }
+                    _ => Err(e.context("switching output device failed and restore also failed")),
                 }
             }
         }
@@ -768,13 +812,15 @@ impl ReceiverCore {
     }
 
     /// Idempotent full teardown. The owner thread performs the bye round +
-    /// 50 ms flush first; then playback stops, the UDP thread is unblocked,
-    /// and the server shuts down (host order).
+    /// 50 ms flush first; then the playback watchdog exits, playback stops,
+    /// the UDP thread is unblocked, and the server shuts down (host order).
     pub(crate) fn stop(&self) {
-        // Wait for an in-flight output switch first (bounded by the platform
-        // setup timeout) so teardown never races the worker swap.
+        // Signal stop + wake the playback watchdog immediately BEFORE taking
+        // `switch_lock`, so any backoff sleep terminates at once and the
+        // watchdog exits cleanly (it only uses `switch_lock.try_lock()`, so
+        // joining it under `_switch` cannot deadlock).
+        self.stop_signal.notify();
         let _switch = self.switch_lock.lock().unwrap();
-        self.stop.store(true, Ordering::SeqCst);
         let running = self.inner.lock().unwrap().take();
         if let Some(r) = running {
             // 后台线程 panic 不得静默：running=false 的唯一正常写入点在 owner
@@ -787,7 +833,14 @@ impl ReceiverCore {
                 // 接收端错误可见性走 running 状态本身）。
                 self.shared.running.store(false, Ordering::SeqCst);
             }
-            drop(r.output); // stop the playback worker first: no more mixing
+            if let Some(h) = r.watchdog_thread
+                && let Err(e) = h.join()
+            {
+                eprintln!("hb_bridge rx: playback watchdog thread panicked: {e:?}");
+            }
+            // Stop the playback worker first: no more mixing (watchdog has
+            // already exited so it cannot re-open after this drop).
+            drop(self.playback.lock().unwrap().handle.take());
             if let Some(h) = r.pull_thread
                 && let Err(e) = h.join()
             {
@@ -819,8 +872,17 @@ impl ReceiverCore {
         let ingress_us = self.shared.ingress_max_us.load(Ordering::Relaxed);
         let cb_over = hb_core::engine::diag_callbacks_over_target();
         let (cb_n, cb_last, cb_max, res_err, fill_iters) = hb_core::engine::diag_counters();
+        let pb_restarts = self.shared.playback_restarts.load(Ordering::Relaxed);
+        let pb_rebuilding = self.shared.playback_rebuilding.load(Ordering::Relaxed);
+        let pb_err = self
+            .shared
+            .playback_last_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| "none".to_owned());
         let mut out = format!(
-            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms cb_over_target={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n",
+            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms cb_over_target={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n  playback: restarts={} rebuilding={} last_error={}\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
             self.jitter_target_ms,
@@ -835,6 +897,9 @@ impl ReceiverCore {
             cb_max,
             res_err,
             fill_iters,
+            pb_restarts,
+            pb_rebuilding,
+            pb_err,
         );
         if cb_over > 0 {
             out.push_str(

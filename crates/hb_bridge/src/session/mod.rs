@@ -6,6 +6,7 @@
 
 pub(crate) mod discovery;
 pub(crate) mod pcm_ring;
+pub(crate) mod playback_watchdog;
 pub(crate) mod receiver;
 pub(crate) mod sender;
 pub(crate) mod snapshot;

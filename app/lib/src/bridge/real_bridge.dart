@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 
+import '../diagnostics/app_logs.dart';
 import '../diagnostics/diagnostics_log.dart';
 import 'api.dart';
 import 'gen/api/discovery.dart' as gen;
@@ -96,6 +97,11 @@ class RealBridge implements HarmonicBusBridge {
 
   /// 1 Hz 指标 CSV（Windows；失败时 no-op）。随接收会话启停。
   MetricsRecorder? _metrics;
+
+  /// 接收端播放健康度轮询计数与上次写入日志的行，用于把 Oboe/WASAPI 重建与
+  /// 最近错误写进 `app-YYYY-MM-DD.log`（零 FRB 签名改动，仅在状态变化时落盘）。
+  int _rxDiagTicks = 0;
+  String? _lastPlaybackHealth;
 
   /// 发现/接收/发送会话的代际号：stop/dispose 递增，使仍在 await 中的 start
   /// 放弃后续副作用（避免页面快速离开再进入时，旧 start 覆盖新会话）。
@@ -255,6 +261,8 @@ class RealBridge implements HarmonicBusBridge {
       }
       _pendingJitterTargetMs = null; // Rust 在 start 成功后清除覆盖
       _receiver = session;
+      _rxDiagTicks = 0;
+      _lastPlaybackHealth = null;
       // 1 Hz 指标 CSV（Windows）；失败自动 no-op，不影响音频。
       _metrics = MetricsRecorder.start();
       // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
@@ -268,6 +276,11 @@ class RealBridge implements HarmonicBusBridge {
           );
           _receiverCtrl.add(mapped);
           _metrics?.record(mapped);
+          _rxDiagTicks++;
+          final suspectStall = mapped.sources.any((s) => s.bufferedMs == 0);
+          if (_rxDiagTicks % 5 == 0 || suspectStall) {
+            _logPlaybackHealthIfChanged();
+          }
         },
         // gen 流的错误不进 UI 流：页面 StreamBuilder 用 snap.data! 取值，
         // 错误会直接砸出异常界面。记日志即可（错误仅序列化异常等罕见路径）。
@@ -782,6 +795,32 @@ class RealBridge implements HarmonicBusBridge {
 
   /// 链路态判定（hb_bridge session/sender.rs 语义）：
   /// running=false → idle；connected → connected；
+  void _logPlaybackHealthIfChanged() {
+    try {
+      final line = extractPlaybackHealthLine(gen.diagnostics());
+      if (line == null || line == _lastPlaybackHealth) return;
+      _lastPlaybackHealth = line;
+      if (line != _healthyPlaybackLine) {
+        AppLogs.add('rx $line');
+      }
+    } on Object catch (error) {
+      debugPrint('RealBridge: playback health poll failed: $error');
+    }
+  }
+
+  static const String _healthyPlaybackLine =
+      'playback: restarts=0 rebuilding=false last_error=none';
+
+  /// 从 Rust `diagnostics()` 输出中提取接收端播放健康度行（纯函数，便于单测）。
+  @visibleForTesting
+  static String? extractPlaybackHealthLine(String diagnosticsText) {
+    for (final raw in diagnosticsText.split('\n')) {
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('playback:')) return trimmed;
+    }
+    return null;
+  }
+
   /// 断连但 session_id 保留（宽限续连，docs/protocol.md §1）→ reconnecting；
   /// 尚未进入会话（session_id==0）→ connecting。
   @visibleForTesting

@@ -96,6 +96,20 @@ void main() {
       expect(ui.maxIngressMs, 0.8);
     });
 
+    test('extractPlaybackHealthLine：提取接收端播放健康度行', () {
+      const diag =
+          'HarmonicBus v1.36.2\n'
+          'receiver: running=true ctrl=192.168.5.22:46000\n'
+          '  cb n=100 last=240f max=240f res_err=0 fill_iters=0\n'
+          '  playback: restarts=2 rebuilding=false last_error=output stream error: Disconnected\n'
+          'sender: idle\n';
+      expect(
+        RealBridge.extractPlaybackHealthLine(diag),
+        'playback: restarts=2 rebuilding=false last_error=output stream error: Disconnected',
+      );
+      expect(RealBridge.extractPlaybackHealthLine('receiver: idle\n'), isNull);
+    });
+
     test('resolveJitterTargetMs：auto 哨兵与越界值的本地展示值', () {
       // 负数是自适应哨兵（-1），本地展示换 hb_core AUTO_START_MS 对齐的
       // 起始提示值，绝不能让 clamp 把它变成 2ms 的"目标水位"。

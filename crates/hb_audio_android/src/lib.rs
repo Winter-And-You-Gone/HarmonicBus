@@ -82,7 +82,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long [`open_default_output`] waits for the Oboe stream to start.
 /// Oboe setup on a wedged audio service can block indefinitely; an unbounded
@@ -96,6 +96,85 @@ const OUTPUT_READY_TIMEOUT: Duration = Duration::from_secs(5);
 /// button; when the bound elapses the thread is detached and exits on its
 /// own under its stop flag (same as `hb_audio_win`).
 const WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Pure, deterministic detector for a silent Oboe callback stall (e.g.
+/// AudioFlinger `AT::remove` that never delivered `on_error_after_close`).
+///
+/// An active Oboe output stream invokes `on_audio_ready` continuously
+/// (~5–40 ms per callback) even during DTX silence (it still pulls zeroed
+/// buffers from `ReceiverRt::mix_into`). A frozen `cb_count` while the
+/// process itself is awake therefore means the underlying audio track is
+/// dead or wedged.
+///
+/// Freeze safety: if Android's ROM freezer suspends the whole process, both
+/// Oboe and the supervisor thread pause together. When unfrozen, the
+/// supervisor sees a single large tick jump (`dt > max_normal_tick`), which
+/// resets the stall window instead of false-triggering before Oboe resumes.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug)]
+pub(crate) struct CallbackStallDetector {
+    last_cb_count: u64,
+    last_tick_at: Instant,
+    stall_started_at: Instant,
+    stalled_ticks: u32,
+    stall_threshold: Duration,
+    min_stalled_ticks: u32,
+    max_normal_tick: Duration,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl CallbackStallDetector {
+    /// Production defaults: 3.0 s of continuous awake ticks (>= 20 ticks of
+    /// <= 500 ms each) with zero callback progress.
+    pub(crate) fn new(now: Instant) -> Self {
+        Self::with_params(now, Duration::from_secs(3), 20, Duration::from_millis(500))
+    }
+
+    pub(crate) fn with_params(
+        now: Instant,
+        stall_threshold: Duration,
+        min_stalled_ticks: u32,
+        max_normal_tick: Duration,
+    ) -> Self {
+        Self {
+            last_cb_count: 0,
+            last_tick_at: now,
+            stall_started_at: now,
+            stalled_ticks: 0,
+            stall_threshold,
+            min_stalled_ticks,
+            max_normal_tick,
+        }
+    }
+
+    /// Feed one supervisor tick's `(cb_count, now)`. Returns `true` once the
+    /// callback has been stalled for at least `stall_threshold` across at
+    /// least `min_stalled_ticks` normal (non-frozen) ticks.
+    pub(crate) fn observe(&mut self, cb_count: u64, now: Instant) -> bool {
+        let dt = now.saturating_duration_since(self.last_tick_at);
+        self.last_tick_at = now;
+
+        if cb_count != self.last_cb_count {
+            self.last_cb_count = cb_count;
+            self.stall_started_at = now;
+            self.stalled_ticks = 0;
+            return false;
+        }
+
+        // Large gap between supervisor ticks means the whole process was
+        // suspended/throttled (e.g. Android Doze/freezer). Reset the window so
+        // Oboe gets a fresh grace period to resume callbacks after wake.
+        if dt > self.max_normal_tick {
+            self.stall_started_at = now;
+            self.stalled_ticks = 0;
+            return false;
+        }
+
+        self.stalled_ticks = self.stalled_ticks.saturating_add(1);
+        self.stalled_ticks >= self.min_stalled_ticks
+            && now.saturating_duration_since(self.stall_started_at) >= self.stall_threshold
+    }
+}
 
 /// 流健康度：由错误回调写、上层 watchdog 读（读写分离）。
 ///
@@ -448,5 +527,72 @@ mod tests {
             err,
             AudioError::Backend("Oboe playback is Android-only".to_owned())
         );
+    }
+
+    #[test]
+    fn stall_detector_stays_quiet_while_callbacks_advance() {
+        let t0 = Instant::now();
+        let mut det = CallbackStallDetector::new(t0);
+        for i in 1..=100u64 {
+            let now = t0 + Duration::from_millis(i * 100);
+            // Even 1 callback per 100 ms (DTX silence still runs at ~50-200 Hz)
+            // keeps the detector healthy.
+            assert!(!det.observe(i, now));
+        }
+    }
+
+    #[test]
+    fn stall_detector_triggers_after_sustained_awake_silence_of_callbacks() {
+        let t0 = Instant::now();
+        let mut det = CallbackStallDetector::new(t0);
+        // Healthy for 1 s (callbacks advancing).
+        for i in 1..=10u64 {
+            assert!(!det.observe(i * 20, t0 + Duration::from_millis(i * 100)));
+        }
+        // Track silently removed at t=1.0s: cb_count freezes at 200 while
+        // supervisor keeps ticking every 100 ms.
+        let freeze_cb = 200;
+        let mut triggered_at = None;
+        for step in 1..=35u64 {
+            let now = t0 + Duration::from_millis(1000 + step * 100);
+            if det.observe(freeze_cb, now) {
+                triggered_at = Some(step * 100);
+                break;
+            }
+        }
+        assert_eq!(
+            triggered_at,
+            Some(3000),
+            "must trigger at 3.0 s of continuous stalled awake ticks"
+        );
+    }
+
+    #[test]
+    fn stall_detector_does_not_false_trigger_after_process_freeze() {
+        let t0 = Instant::now();
+        let mut det = CallbackStallDetector::new(t0);
+        assert!(!det.observe(10, t0 + Duration::from_millis(100)));
+        // Process frozen for 30 s: supervisor wakes with a single large dt.
+        let wake = t0 + Duration::from_secs(30);
+        assert!(
+            !det.observe(10, wake),
+            "process freeze jump must reset stall window, not false-trigger"
+        );
+        // Even 2.9 s after wake with no callback yet, still within grace.
+        for step in 1..=29u64 {
+            assert!(!det.observe(10, wake + Duration::from_millis(step * 100)));
+        }
+        // Callback resumes at 2.95 s -> resets completely.
+        assert!(!det.observe(11, wake + Duration::from_millis(2950)));
+    }
+
+    #[test]
+    fn stall_detector_ignores_spurious_rapid_wake_storms() {
+        let t0 = Instant::now();
+        let mut det = CallbackStallDetector::new(t0);
+        // 50 rapid wakeups inside 50 ms must not trigger because elapsed < 3 s.
+        for i in 1..=50u64 {
+            assert!(!det.observe(0, t0 + Duration::from_millis(i)));
+        }
     }
 }

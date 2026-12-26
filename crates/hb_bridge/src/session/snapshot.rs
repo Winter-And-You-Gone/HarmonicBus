@@ -41,6 +41,12 @@ pub(crate) struct RxShared {
     /// 非 DTX 活跃音频包累计计数（UDP 线程每收到一个非静音保活包递增）。
     /// Android 接收端据此判断是否有活跃音频流，决定是否保持或释放低延迟 WifiLock。
     pub audio_packets: AtomicU64,
+    /// 播放流累计重建次数（含调用层 watchdog 重建与后端内部重建）。
+    pub playback_restarts: AtomicU32,
+    /// 播放流是否正在退避重建中（流死亡尚未恢复时为 true）。
+    pub playback_rebuilding: AtomicBool,
+    /// 最近一次播放流死亡或重建失败的原因（重建成功后保留，便于事后取证）。
+    pub playback_last_error: Mutex<Option<String>>,
 }
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz
