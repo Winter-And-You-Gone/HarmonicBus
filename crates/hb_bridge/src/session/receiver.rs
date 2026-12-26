@@ -378,40 +378,58 @@ impl ReceiverCore {
                                 // 引擎侧：中间隔着 mpsc 与线程唤醒，那段延迟会被算成
                                 // 网络到达间隔，污染抖动估计。见 hb_core 的同名注释。
                                 let arrival_ns = hb_core::engine::now_ns();
-                                if let Some(l) = last_arrival {
-                                    let gap_us = now.duration_since(l).as_micros() as u64;
-                                    // 正常节拍 2.5ms/包；<1ms 只可能是攒包后突发投递。
-                                    if gap_us < 1_000 {
-                                        shared.burst_pkts.fetch_add(1, Ordering::Relaxed);
-                                    }
-                                    gap_sum_us += gap_us;
-                                    gap_count += 1;
-                                    window_max_us = window_max_us.max(gap_us);
-                                    if gap_us > worst_us {
-                                        worst_us = gap_us;
-                                        shared.worst_arrival_gap_us.store(
-                                            worst_us.min(u32::MAX as u64) as u32,
-                                            Ordering::Relaxed,
-                                        );
-                                    }
-                                    // 每秒滚动一次窗口。
+                                let is_dtx = p.packet_bytes >= hb_core::packet::HEADER_LEN
+                                    && (buf[3] & hb_core::packet::FLAG_DTX_SILENCE) != 0;
+                                if is_dtx {
+                                    // DTX 静音保活包（1Hz）不计入到达间隔与突发统计，
+                                    // 并清除 last_arrival 避免恢复首包把整段静音间隔
+                                    // 误算成 gapMax/worst。
+                                    last_arrival = None;
                                     if now.duration_since(window_start).as_millis() >= 1000 {
-                                        shared.max_arrival_gap_us.store(
-                                            window_max_us.min(u32::MAX as u64) as u32,
-                                            Ordering::Relaxed,
-                                        );
-                                        shared.avg_arrival_gap_us.store(
-                                            (gap_sum_us / gap_count.max(1)).min(u32::MAX as u64)
-                                                as u32,
-                                            Ordering::Relaxed,
-                                        );
+                                        shared.max_arrival_gap_us.store(0, Ordering::Relaxed);
+                                        shared.avg_arrival_gap_us.store(0, Ordering::Relaxed);
                                         window_start = now;
                                         gap_sum_us = 0;
                                         gap_count = 0;
                                         window_max_us = 0;
                                     }
+                                } else {
+                                    shared.audio_packets.fetch_add(1, Ordering::Relaxed);
+                                    if let Some(l) = last_arrival {
+                                        let gap_us = now.duration_since(l).as_micros() as u64;
+                                        // 正常节拍 2.5ms/包；<1ms 只可能是攒包后突发投递。
+                                        if gap_us < 1_000 {
+                                            shared.burst_pkts.fetch_add(1, Ordering::Relaxed);
+                                        }
+                                        gap_sum_us += gap_us;
+                                        gap_count += 1;
+                                        window_max_us = window_max_us.max(gap_us);
+                                        if gap_us > worst_us {
+                                            worst_us = gap_us;
+                                            shared.worst_arrival_gap_us.store(
+                                                worst_us.min(u32::MAX as u64) as u32,
+                                                Ordering::Relaxed,
+                                            );
+                                        }
+                                        // 每秒滚动一次窗口。
+                                        if now.duration_since(window_start).as_millis() >= 1000 {
+                                            shared.max_arrival_gap_us.store(
+                                                window_max_us.min(u32::MAX as u64) as u32,
+                                                Ordering::Relaxed,
+                                            );
+                                            shared.avg_arrival_gap_us.store(
+                                                (gap_sum_us / gap_count.max(1)).min(u32::MAX as u64)
+                                                    as u32,
+                                                Ordering::Relaxed,
+                                            );
+                                            window_start = now;
+                                            gap_sum_us = 0;
+                                            gap_count = 0;
+                                            window_max_us = 0;
+                                        }
+                                    }
+                                    last_arrival = Some(now);
                                 }
-                                last_arrival = Some(now);
                                 if pkt_tx
                                     .send((buf[..p.packet_bytes].to_vec(), arrival_ns))
                                     .is_err()

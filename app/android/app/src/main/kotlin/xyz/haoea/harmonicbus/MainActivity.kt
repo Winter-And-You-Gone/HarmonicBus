@@ -158,6 +158,7 @@ class MainActivity : FlutterFragmentActivity() {
             appendLine("  notificationsEnabled=$notifications")
             appendLine("  multicastLock=${MulticastLockController.isHeld()}")
             appendLine("  receiverService=${ReceiverForegroundService.isRunning}")
+            appendLine("  receiverWifiLock=${ReceiverForegroundService.isWifiLockHeld}")
         }
     }
 

@@ -159,6 +159,10 @@ pub fn run(
                             None
                         } else {
                             let mut e = SenderEngine::new(cfg.clone(), s);
+                            if synthetic {
+                                // 合成源专用于压测接收端吞吐（全零流），关闭静音抑制。
+                                e.set_dtx_enabled(false);
+                            }
                             if probe_every > 0 {
                                 e.set_probe_interval(probe_every);
                             }

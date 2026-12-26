@@ -9,8 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import xyz.haoea.harmonicbus.MainActivity
@@ -36,7 +39,45 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ReceiverForegroundService : Service() {
 
     private val started = AtomicBoolean(false)
-    private var locks: LockPair? = null
+    private var wakeLockPair: LockPair? = null
+    private var wifiLockPair: LockPair? = null
+    private var wifiLockPolicy: ReceiverWifiLockPolicy? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val monitorRunnable = object : Runnable {
+        override fun run() {
+            if (!isRunning) return
+            if (!ReceiverBridge.isReceiverActive()) {
+                stopSelf()
+                return
+            }
+            val policy = wifiLockPolicy
+            val wifiPair = wifiLockPair
+            if (policy != null && wifiPair != null) {
+                val want = policy.onTick(
+                    nowMs = SystemClock.elapsedRealtime(),
+                    audioPacketCount = ReceiverBridge.audioPacketCount(),
+                )
+                val wasHeld = wifiPair.held
+                if (want) {
+                    wifiPair.acquire()
+                } else {
+                    wifiPair.release()
+                }
+                isWifiLockHeld = wifiPair.held
+                if (wasHeld != wifiPair.held) {
+                    Log.i(
+                        TAG,
+                        if (wifiPair.held) {
+                            "WifiLock acquired (audio active)"
+                        } else {
+                            "WifiLock released (idle grace elapsed)"
+                        },
+                    )
+                }
+            }
+            mainHandler.postDelayed(this, MONITOR_INTERVAL_MS)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -71,30 +112,29 @@ class ReceiverForegroundService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        locks?.release() // LockPair: release without acquire is a no-op
-        locks = null
+        mainHandler.removeCallbacks(monitorRunnable)
+        wifiLockPair?.release()
+        wifiLockPair = null
+        isWifiLockHeld = false
+        wakeLockPair?.release()
+        wakeLockPair = null
+        wifiLockPolicy = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
     private fun acquireLocks() {
-        if (locks != null) return
+        if (wakeLockPair != null || wifiLockPair != null) return
         val wifi = getSystemService(Context.WIFI_SERVICE) as WifiManager
         val wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, LOCK_TAG)
         wifiLock.setReferenceCounted(false)
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, LOCK_TAG)
         wakeLock.setReferenceCounted(false)
-        // Each acquire/release is attempted independently and guarded: a
-        // failing platform lock must neither crash the service nor leave the
-        // other lock unbalanced.
-        locks = LockPair(
+        // PARTIAL_WAKE_LOCK stays held for the service lifetime so locked-screen /
+        // Doze never drops TCP keepalive or the first resumed UDP packet.
+        wakeLockPair = LockPair(
             onAcquire = {
-                try {
-                    wifiLock.acquire()
-                } catch (t: RuntimeException) {
-                    Log.w(TAG, "WifiLock acquire failed", t)
-                }
                 try {
                     wakeLock.acquire()
                 } catch (t: RuntimeException) {
@@ -107,13 +147,32 @@ class ReceiverForegroundService : Service() {
                 } catch (t: RuntimeException) {
                     Log.w(TAG, "WakeLock release failed", t)
                 }
+            },
+        ).also { it.acquire() }
+        // High-power low-latency WifiLock is acquired initially and dynamically
+        // released after idle grace when no active (non-DTX) audio arrives.
+        wifiLockPair = LockPair(
+            onAcquire = {
+                try {
+                    wifiLock.acquire()
+                } catch (t: RuntimeException) {
+                    Log.w(TAG, "WifiLock acquire failed", t)
+                }
+            },
+            onRelease = {
                 try {
                     wifiLock.release()
                 } catch (t: RuntimeException) {
                     Log.w(TAG, "WifiLock release failed", t)
                 }
             },
-        ).also { it.acquire() }
+        ).also {
+            it.acquire()
+            isWifiLockHeld = it.held
+        }
+        wifiLockPolicy = ReceiverWifiLockPolicy(startMs = SystemClock.elapsedRealtime())
+        mainHandler.removeCallbacks(monitorRunnable)
+        mainHandler.postDelayed(monitorRunnable, MONITOR_INTERVAL_MS)
     }
 
     private fun createChannel() {
@@ -194,6 +253,7 @@ class ReceiverForegroundService : Service() {
         private const val REQUEST_CONTENT = 0
         private const val REQUEST_STOP = 1
         private const val REQUEST_BATTERY = 2
+        private const val MONITOR_INTERVAL_MS = 1_000L
 
         /**
          * True from onCreate to onDestroy; read by [sync] and safe to read
@@ -201,6 +261,11 @@ class ReceiverForegroundService : Service() {
          */
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        /** Whether the low-latency WifiLock is currently held (diagnostics). */
+        @Volatile
+        var isWifiLockHeld: Boolean = false
             private set
 
         /**

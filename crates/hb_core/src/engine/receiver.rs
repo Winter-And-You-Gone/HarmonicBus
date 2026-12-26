@@ -21,7 +21,7 @@ use super::{
     RING_PKTS, SAMPLES_PER_PKT, SEG_FRAMES, SR, clamp_target_ms, frames_from_ms,
     span_peak_to_peak_ms,
 };
-use crate::packet::PacketHeader;
+use crate::packet::{FLAG_DTX_SILENCE, PacketHeader};
 use crate::types::{EngineConfig, EngineEvent, MAX_SOURCES, SourceId, SourceStats};
 
 /// RT 端句柄：仅 `mix_into`（播放回调线程独占）。
@@ -237,6 +237,13 @@ impl ReceiverRt {
                 .store(((s.ratio - 1.0) as f32 * 1e6).to_bits(), Ordering::Relaxed);
             // 每次发布重申 dormancy（携带声明时 epoch）：陈旧声明对新 epoch 自动失效，
             // 也避免一次性置位与非 RT 回收竞态。
+            // DTX 静音保活包到达时清零 silent_frames：只要对端 1Hz 保活不断，槽位
+            // 保持存活；若对端真失联，5s 后仍正常触发 dormancy 回收。
+            let dtx_seq = sh.dtx_keepalive_seq.load(Ordering::Relaxed);
+            if dtx_seq != s.dtx_keepalive_seen {
+                s.dtx_keepalive_seen = dtx_seq;
+                s.silent_frames = 0;
+            }
             if s.silent_frames >= GRACE_FRAMES {
                 sh.dormant_epoch.store(s.epoch_seen, Ordering::Relaxed);
             } else {
@@ -266,6 +273,9 @@ impl ReceiverRt {
                 if s.sq_ewma < LEVEL_FLOOR_POWER {
                     s.sq_ewma = 0.0;
                 }
+            }
+            if !s.active && sh.dtx_silent.load(Ordering::Relaxed) {
+                s.sq_ewma = 0.0;
             }
             let dbfs = if s.sq_seen && s.sq_ewma > 0.0 {
                 (10.0 * s.sq_ewma.log10()) as f32
@@ -358,6 +368,13 @@ impl ReceiverEngine {
         let Ok((h, payload)) = PacketHeader::decode_packet(buf) else {
             return;
         };
+        if h.flags & FLAG_DTX_SILENCE != 0 {
+            let Some(slot) = self.slot_for(h.stream_id) else {
+                return;
+            };
+            self.on_dtx_silence(slot, &h);
+            return;
+        }
         let mut msg = PktMsg {
             slot: 0,
             // 真正的代数在 `deliver` 里按槽位写入（解码时还不知道落哪个槽）。
@@ -375,9 +392,48 @@ impl ReceiverEngine {
         let Some(slot) = self.slot_for(h.stream_id) else {
             return;
         };
+        if self.slots[slot].dtx_silent {
+            self.slots[slot].dtx_silent = false;
+            self.shared[slot].dtx_silent.store(false, Ordering::Relaxed);
+        }
         msg.slot = slot as u8;
         self.observe_network_at(slot, &h, arrival_ns);
         self.admit(slot, msg);
+    }
+
+    /// 发送端 DTX 静音省电保活包处理：
+    /// - 保持槽位存活（递增 `dtx_keepalive_seq` 复位 RT 静默计数）；
+    /// - 标记 `dtx_silent` 避免 RT 缓冲自然排空时误计欠载；
+    /// - 同步 seq 但不计 `delivered`/`lost`；
+    /// - 复位 `prev_arrival_ns` 与前馈分桶（保留已学到的 `ff_ppm` 与 `rel_ready`），
+    ///   防止恢复首包把整段静音间隔误算成网络抖动或漂移尖峰。
+    fn on_dtx_silence(&mut self, slot: usize, h: &PacketHeader) {
+        {
+            let info = &mut self.slots[slot];
+            info.dtx_silent = true;
+            info.prev_arrival_ns = None;
+            info.reset_ff_buckets();
+        }
+        if !self.slots[slot].have_seq {
+            self.slots[slot].have_seq = true;
+            self.slots[slot].next_seq = h.seq.wrapping_add(1);
+        } else {
+            let d = h.seq.wrapping_sub(self.slots[slot].next_seq);
+            if d < u32::MAX / 2 {
+                self.flush_stash(slot);
+                for e in self.slots[slot].stash.iter_mut() {
+                    if let Some(m) = e
+                        && m.seq.wrapping_sub(h.seq) > u32::MAX / 2
+                    {
+                        *e = None;
+                    }
+                }
+                self.slots[slot].next_seq = h.seq.wrapping_add(1);
+            }
+        }
+        let sh = &self.shared[slot];
+        sh.dtx_silent.store(true, Ordering::Relaxed);
+        sh.dtx_keepalive_seq.fetch_add(1, Ordering::Relaxed);
     }
 
     /// 网络侧抖动观测 + 自适应目标水位控制器。
@@ -638,6 +694,8 @@ impl ReceiverEngine {
         // 上一代流的漂移前馈随之失效：不清的话，同槽位新流会在预热期
         // 继承旧钟差（PI 虽能纠正，但起点就是错的）。
         self.shared[i].drift_ff_bits.store(0, Ordering::Relaxed);
+        self.shared[i].dtx_silent.store(false, Ordering::Relaxed);
+        self.shared[i].dtx_keepalive_seq.store(0, Ordering::Relaxed);
         // 显式 release 立即静音：RT 增益路径对 suspended 置零，残留缓冲不再出声。
         // 不能用 dormant_epoch 表达——RT 的 publish 每个回调都会按 silent_frames
         // 重写它，一次性声明会被冲掉。槽位复用时 slot_for 会把 suspended 复位。
@@ -677,6 +735,8 @@ impl ReceiverEngine {
                 info.reset_for_release();
                 // 漂移前馈随槽位回收失效（同 release_source 的理由）。
                 sh.drift_ff_bits.store(0, Ordering::Relaxed);
+                sh.dtx_silent.store(false, Ordering::Relaxed);
+                sh.dtx_keepalive_seq.store(0, Ordering::Relaxed);
                 self.events
                     .push_back(EngineEvent::SourceLeft { stream_id: id });
             } else {
@@ -788,6 +848,8 @@ impl ReceiverEngine {
             sh.overruns.store(0, Ordering::Relaxed);
             sh.dormant_epoch.store(0, Ordering::Relaxed);
             sh.drift_ff_bits.store(0, Ordering::Relaxed);
+            sh.dtx_silent.store(false, Ordering::Relaxed);
+            sh.dtx_keepalive_seq.store(0, Ordering::Relaxed);
             sh.jitter_net_bits
                 .store(0.0f32.to_bits(), Ordering::Relaxed);
             sh.jitter_mad_bits

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use jni::JNIEnv;
 use jni::objects::JClass;
-use jni::sys::jboolean;
+use jni::sys::{jboolean, jlong};
 
 use super::receiver::ReceiverCore;
 
@@ -61,6 +61,21 @@ pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_playback_ReceiverBridge_nati
     _class: JClass,
 ) -> jboolean {
     registered_core().is_some_and(|core| core.shared().running.load(Ordering::SeqCst)) as jboolean
+}
+
+/// Kotlin `ReceiverBridge.nativeReceiverAudioPacketCount()` — monotonic count
+/// of non-DTX audio packets received by the active receiver session (0 when
+/// idle). Used by `ReceiverForegroundService` to release the high-power
+/// low-latency WifiLock after an idle grace period and re-acquire it as soon
+/// as audio resumes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn Java_xyz_haoea_harmonicbus_playback_ReceiverBridge_nativeReceiverAudioPacketCount(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jlong {
+    registered_core().map_or(0, |core| {
+        core.shared().audio_packets.load(Ordering::Relaxed) as jlong
+    })
 }
 
 /// Kotlin `ReceiverBridge.nativeRequestStopReceiverSession()` — notification

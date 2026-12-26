@@ -2496,3 +2496,238 @@ fn adaptive_sustained_high_loss_relaxes_ceiling() {
         eng.slots[0].auto_ceiling_ms
     );
 }
+
+// ---------- DTX 静音抑制与无缝恢复 ----------
+
+#[test]
+fn sender_dtx_enters_silence_after_hold_and_emits_1hz_keepalive() {
+    use crate::packet::FLAG_DTX_SILENCE;
+
+    let mut s = SenderEngine::new(cfg(15.0), 11);
+    let chunk_frames = 480usize; // 10ms @48k
+    let silent = vec![0.0f32; chunk_frames * 2];
+    let sub_threshold = vec![5.0e-5f32; chunk_frames * 2]; // < -80 dBFS (1e-4)
+    let mut ts = 1_000_000u64;
+
+    // 前 2.99s（299 块）仍在宽限期内，按 400pps 正常发包（4 包/块）。
+    let mut hold_pkts = 0usize;
+    for i in 0..299 {
+        let pcm = if i % 2 == 0 { &silent } else { &sub_threshold };
+        let pkts = s.push_pcm(pcm, ts);
+        assert_eq!(pkts.len(), 4);
+        assert!(!s.is_dtx_silent());
+        hold_pkts += pkts.len();
+        ts += 10_000_000;
+    }
+    assert_eq!(hold_pkts, 299 * 4);
+
+    // 第 300 块（满 3.0s）：立刻切入 DTX 并发出 1 个 FLAG_DTX_SILENCE 保活包。
+    let entry_pkts = s.push_pcm(&silent, ts);
+    ts += 10_000_000;
+    assert!(s.is_dtx_silent());
+    assert_eq!(entry_pkts.len(), 1);
+    let (h, payload) = PacketHeader::decode_packet(&entry_pkts[0]).unwrap();
+    assert_eq!(h.flags & FLAG_DTX_SILENCE, FLAG_DTX_SILENCE);
+    assert_eq!(h.frames, 1);
+    assert_eq!(payload.len(), 8);
+
+    // 接下来 10s 持续静音（1000 块）：仅发出 10 个 1Hz 保活包，而非 4000 个满速包。
+    let mut dtx_pkts = 0usize;
+    for _ in 0..1000 {
+        let pkts = s.push_pcm(&silent, ts);
+        for p in &pkts {
+            let (hdr, _) = PacketHeader::decode_packet(p).unwrap();
+            assert_eq!(hdr.flags & FLAG_DTX_SILENCE, FLAG_DTX_SILENCE);
+            assert_eq!(hdr.frames, 1);
+        }
+        dtx_pkts += pkts.len();
+        ts += 10_000_000;
+    }
+    assert_eq!(dtx_pkts, 10);
+    assert!(s.is_dtx_silent());
+}
+
+#[test]
+fn sender_dtx_resumes_immediately_without_dropping_transient() {
+    let mut s = SenderEngine::new(cfg(15.0), 12);
+    let chunk_frames = 480usize;
+    let silent = vec![0.0f32; chunk_frames * 2];
+    let mut ts = 1_000_000u64;
+
+    // 进 DTX。
+    for _ in 0..350 {
+        s.push_pcm(&silent, ts);
+        ts += 10_000_000;
+    }
+    assert!(s.is_dtx_silent());
+    let seq_before = s.stats().sent_packets as u32;
+
+    // 构造一个只在首样本出现瞬态的 10ms 块：必须立刻退出 DTX 并发出完整 4 包。
+    let mut transient = vec![0.0f32; chunk_frames * 2];
+    transient[0] = 0.05;
+    let resumed = s.push_pcm(&transient, ts);
+    assert!(!s.is_dtx_silent());
+    assert_eq!(resumed.len(), 4);
+    let (h0, p0) = PacketHeader::decode_packet(&resumed[0]).unwrap();
+    assert_eq!(h0.flags, 0);
+    assert_eq!(h0.seq, seq_before);
+    assert_eq!(h0.frames, 120);
+    assert_eq!(f32::from_le_bytes(p0[0..4].try_into().unwrap()), 0.05);
+
+    // 显式关闭 DTX 后，连续 5s 静音不进入省电态。
+    s.set_dtx_enabled(false);
+    for _ in 0..500 {
+        let pkts = s.push_pcm(&silent, ts);
+        assert_eq!(pkts.len(), 4);
+        assert!(!s.is_dtx_silent());
+        ts += 10_000_000;
+    }
+}
+
+#[test]
+fn receiver_dtx_preserves_slot_zero_loss_zero_underrun_and_clean_resume() {
+    let (mut rx, mut rt) = ReceiverEngine::new(cfg_auto(20.0));
+    let mut tx = SenderEngine::new(cfg_auto(20.0), 1);
+
+    let chunk_frames = 480usize; // 10ms
+    let tone: Vec<f32> = (0..chunk_frames * 2)
+        .map(|i| ((i as f32) * 0.05).sin() * 0.2)
+        .collect();
+    let silent = vec![0.0f32; chunk_frames * 2];
+    let mut out = vec![0.0f32; chunk_frames * 2];
+
+    let mut cap_ns = 10_000_000u64;
+    let mut arr_ns = 10_000_000u64;
+    let drift_ppm = 200.0f64;
+
+    // 1. 正常播 14s（跨过 5s 预热 + 若干 0.5s 桶，让 drift_ff 收敛到 +200ppm）。
+    for step in 0..1400u64 {
+        for pkt in tx.push_pcm(&tone, cap_ns) {
+            let (h, _) = PacketHeader::decode_packet(&pkt).unwrap();
+            let dt = (h.capture_ts_ns - cap_ns) as f64;
+            let pkt_arr = arr_ns + (dt * (1.0 + drift_ppm * 1e-6)) as u64;
+            rx.on_udp_packet_stamped(&pkt, pkt_arr);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if step % 100 == 99 {
+            let _ = rx.events();
+        }
+        cap_ns += 10_000_000;
+        arr_ns += (10_000_000.0 * (1.0 + drift_ppm * 1e-6)) as u64;
+    }
+
+    // 记住用户混音设置与稳态指标。
+    rx.set_source_gain(1, -6.0);
+    rx.set_source_mute(1, true);
+    let st_before = rx.stats();
+    assert_eq!(st_before.len(), 1);
+    assert_eq!(st_before[0].loss_pct, 0.0);
+    assert_eq!(st_before[0].underruns, 0);
+    let ff_before = f32::from_bits(rx.shared[0].drift_ff_bits.load(Ordering::Relaxed));
+    assert!(
+        (ff_before - 200.0).abs() < 60.0,
+        "前馈应已收敛在 +200ppm 附近，实际 {ff_before}"
+    );
+
+    // 2. 连续 12s 静音（3s 宽限 + 9s DTX 1Hz 保活，远超 5s dormancy 窗）。
+    for step in 0..1200u64 {
+        for pkt in tx.push_pcm(&silent, cap_ns) {
+            rx.on_udp_packet_stamped(&pkt, arr_ns);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if step % 100 == 99 {
+            let evs = rx.events();
+            assert!(
+                !evs.iter()
+                    .any(|e| matches!(e, EngineEvent::SourceLeft { .. })),
+                "DTX 1Hz 保活期间槽位不得被误回收: {evs:?}"
+            );
+        }
+        cap_ns += 10_000_000;
+        arr_ns += (10_000_000.0 * (1.0 + drift_ppm * 1e-6)) as u64;
+    }
+    assert!(tx.is_dtx_silent());
+    let st_dtx = rx.stats();
+    assert_eq!(st_dtx.len(), 1, "DTX 期间源槽位应保留");
+    assert_eq!(st_dtx[0].gain_db, -6.0, "增益设置应保留");
+    assert!(st_dtx[0].muted, "静音状态应保留");
+    assert_eq!(st_dtx[0].loss_pct, 0.0, "DTX 不得产生伪丢包");
+    assert_eq!(st_dtx[0].underruns, 0, "DTX 自然排空不得计入欠载");
+
+    // 3. 有声恢复（首包模拟 +15ms Wi-Fi 唤醒延迟）：不得拉爆 jitter/loss/drift_ff。
+    rx.set_source_mute(1, false);
+    arr_ns += 15_000_000;
+    let mut resumed_energy = 0.0f32;
+    for step in 0..300u64 {
+        for pkt in tx.push_pcm(&tone, cap_ns) {
+            let (h, _) = PacketHeader::decode_packet(&pkt).unwrap();
+            let dt = (h.capture_ts_ns - cap_ns) as f64;
+            let pkt_arr = arr_ns + (dt * (1.0 + drift_ppm * 1e-6)) as u64;
+            rx.on_udp_packet_stamped(&pkt, pkt_arr);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        resumed_energy += out.iter().map(|v| v.abs()).sum::<f32>();
+        if step % 100 == 99 {
+            let _ = rx.events();
+        }
+        cap_ns += 10_000_000;
+        arr_ns += (10_000_000.0 * (1.0 + drift_ppm * 1e-6)) as u64;
+    }
+    assert!(!tx.is_dtx_silent());
+    let st_after = rx.stats();
+    assert_eq!(st_after.len(), 1);
+    assert_eq!(st_after[0].loss_pct, 0.0, "恢复后不得有丢包");
+    assert_eq!(st_after[0].underruns, 0, "恢复后不得有欠载");
+    assert!(
+        st_after[0].jitter_ms < 5.0,
+        "恢复后抖动不得被 9s 静音间隔拉爆，实际 {}ms",
+        st_after[0].jitter_ms
+    );
+    let ff_after = f32::from_bits(rx.shared[0].drift_ff_bits.load(Ordering::Relaxed));
+    assert!(
+        (ff_after - 200.0).abs() < 80.0,
+        "恢复后 drift_ff 应保持准确，实际 {ff_after}"
+    );
+    assert!(resumed_energy > 1.0, "恢复后应无缝输出音频");
+}
+
+#[test]
+fn receiver_dtx_still_reclaims_slot_if_keepalive_stops() {
+    let (mut rx, mut rt) = ReceiverEngine::new(cfg(20.0));
+    let mut tx = SenderEngine::new(cfg(20.0), 1);
+    let chunk_frames = 480usize;
+    let silent = vec![0.0f32; chunk_frames * 2];
+    let mut out = vec![0.0f32; chunk_frames * 2];
+    let mut ts = 1_000_000u64;
+
+    // 进 DTX 并送入首个保活包。
+    for _ in 0..310 {
+        for pkt in tx.push_pcm(&silent, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        ts += 10_000_000;
+    }
+    assert!(tx.is_dtx_silent());
+
+    // 模拟发送端彻底掉线（连 DTX 保活包也不再到达），超过 5s 后仍应触发 SourceLeft。
+    let mut left = false;
+    for step in 0..600 {
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if step % 100 == 99
+            && rx
+                .events()
+                .iter()
+                .any(|e| matches!(e, EngineEvent::SourceLeft { stream_id: 1 }))
+        {
+            left = true;
+            break;
+        }
+    }
+    assert!(left, "DTX 保活也中断超 5s 后必须正常回收槽位");
+}

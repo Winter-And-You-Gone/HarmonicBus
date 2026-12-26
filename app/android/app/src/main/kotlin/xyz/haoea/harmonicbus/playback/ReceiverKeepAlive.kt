@@ -13,6 +13,43 @@ object ReceiverKeepAlive {
 }
 
 /**
+ * Pure state machine deciding whether the receiver foreground service should
+ * hold the high-power `WIFI_MODE_FULL_LOW_LATENCY` WifiLock.
+ *
+ * Starts held for an initial [idleGraceMs] window so connection startup gets
+ * low-latency Wi-Fi immediately. Whenever non-DTX audio packets advance, the
+ * lock is acquired (or kept) immediately and the grace timer resets. Once no
+ * active audio packets arrive for [idleGraceMs] (all senders silent-idle/DTX
+ * or disconnected), the WifiLock is released while the foreground service and
+ * PARTIAL_WAKE_LOCK remain alive to receive resumed packets and TCP keepalive.
+ */
+class ReceiverWifiLockPolicy(
+    startMs: Long,
+    private val idleGraceMs: Long = DEFAULT_IDLE_GRACE_MS,
+) {
+    private var lastAudioAtMs: Long = startMs
+    private var lastPacketCount: Long = 0L
+
+    var shouldHold: Boolean = true
+        private set
+
+    fun onTick(nowMs: Long, audioPacketCount: Long): Boolean {
+        if (audioPacketCount != lastPacketCount) {
+            lastPacketCount = audioPacketCount
+            lastAudioAtMs = nowMs
+            shouldHold = true
+        } else if (nowMs - lastAudioAtMs >= idleGraceMs) {
+            shouldHold = false
+        }
+        return shouldHold
+    }
+
+    companion object {
+        const val DEFAULT_IDLE_GRACE_MS: Long = 12_000L
+    }
+}
+
+/**
  * Notification contract shared by the service and its JVM tests. Framework
  * types are deliberately absent so the values stay testable off-device.
  */

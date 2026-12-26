@@ -7,6 +7,10 @@ pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 24;
 /// 延迟基准脉冲标记：载荷首帧全 1.0，供接收端互相关测量用。
 pub const FLAG_PROBE: u8 = 0x01;
+/// 静音省电保活标记（DTX）：发送端连续静音进入省电态后以低频（1Hz）发送的
+/// 1 帧静音包。旧端按普通 1 帧静音包正常解码（向后兼容）；新端据此保持槽位
+/// 存活且不计欠载/丢包/抖动/漂移样本。
+pub const FLAG_DTX_SILENCE: u8 = 0x02;
 /// 单包帧数上限（2.5ms × 48k = 120 帧 = 960B 载荷，保证 < MTU 1500，禁 IP 分片）。
 pub const MAX_FRAMES_PER_PACKET: u16 = 120;
 

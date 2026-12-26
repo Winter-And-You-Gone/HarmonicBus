@@ -38,6 +38,9 @@ pub(crate) struct RxShared {
     /// 据此把 TCP server 一并 shutdown——否则会话"半死"，server 还在 accept
     /// 新连接、welcome 指向已死的音频端口。
     pub udp_dead: AtomicBool,
+    /// 非 DTX 活跃音频包累计计数（UDP 线程每收到一个非静音保活包递增）。
+    /// Android 接收端据此判断是否有活跃音频流，决定是否保持或释放低延迟 WifiLock。
+    pub audio_packets: AtomicU64,
 }
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz
@@ -73,6 +76,8 @@ pub(crate) struct TxShared {
     pub capture_stalled: AtomicBool,
     /// 距上一块 PCM 的毫秒数（诊断用；停顿解除后归零）。
     pub pcm_idle_ms: AtomicU32,
+    /// 发送端是否处于静音省电态（DTX 1Hz 保活）。
+    pub dtx_silent: AtomicBool,
 }
 
 impl TxShared {

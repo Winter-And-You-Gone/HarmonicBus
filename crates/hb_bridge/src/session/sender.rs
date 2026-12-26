@@ -337,6 +337,9 @@ impl SenderCore {
                                 shared
                                     .level_dbfs_bits
                                     .store(st.level_dbfs.to_bits(), Ordering::Relaxed);
+                                shared
+                                    .dtx_silent
+                                    .store(e.is_dtx_silent(), Ordering::Relaxed);
                                 // 第 2 期裁定: sender-side jitter/loss/buffered
                                 // are unobservable without ACKs — reported as 0;
                                 // RTT is our own pong measurement.
@@ -592,12 +595,13 @@ pub(crate) fn diagnostics_line() -> String {
         .clone()
         .unwrap_or_else(|| "none".to_owned());
     format!(
-        "sender: target={} running={} connected={} session={} sent={} rtt={:.1}ms pcm_drops={} stale_drops={} last_error={}",
+        "sender: target={} running={} connected={} session={} sent={} dtx_silent={} rtt={:.1}ms pcm_drops={} stale_drops={} last_error={}",
         core.peer,
         s.running.load(Ordering::SeqCst),
         s.connected.load(Ordering::SeqCst),
         s.session_id.load(Ordering::SeqCst),
         s.sent_packets.load(Ordering::Relaxed),
+        s.dtx_silent.load(Ordering::Relaxed),
         f32::from_bits(s.rtt_bits.load(Ordering::Relaxed)),
         s.pcm_drops.load(Ordering::Relaxed),
         s.stale_drops.load(Ordering::Relaxed),

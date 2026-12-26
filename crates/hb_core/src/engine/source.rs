@@ -82,6 +82,12 @@ pub(super) struct SlotShared {
     /// 非 RT（前馈估计器）→ RT：漂移前馈（ppm，f32 bits）。0 = 尚未生效
     /// （预热未过/样本不足），此时 PI 行为与无前馈完全一致。
     pub(super) drift_ff_bits: AtomicU32,
+    /// 非 RT → RT：发送端处于 DTX 静音省电态（1Hz 保活）。
+    /// RT 侧据此区分合法静音排空与真实网络欠载（不计 underruns）。
+    pub(super) dtx_silent: AtomicBool,
+    /// 非 RT → RT：每收到一个 FLAG_DTX_SILENCE 保活包递增一次；
+    /// RT 侧检测到变化即清零 `silent_frames`，维持槽位存活同时保留真失联后的宽限回收。
+    pub(super) dtx_keepalive_seq: AtomicU32,
 }
 
 /// RT 侧每源状态：抖动缓冲（fifo）→ rubato → ready → 播放。
@@ -131,6 +137,8 @@ pub(super) struct SourceRt {
     /// 本实例容量允许的最大目标（ms）。超了就不能再升，
     /// 否则 fifo 容量不够会在 RT 路径上触发扩容分配。
     pub(super) max_target_ms: f32,
+    /// RT 侧上次看到的 `dtx_keepalive_seq`。
+    pub(super) dtx_keepalive_seen: u32,
 }
 
 impl SourceRt {
@@ -191,6 +199,7 @@ impl SourceRt {
             mad_ms: 0.0,
             auto_target,
             max_target_ms,
+            dtx_keepalive_seen: 0,
         };
         // 容量必须 ≥ 写入上限（fifo 满时先丢最老再 push、ready 上界 = 段 + 单块输出），
         // 否则 RT 路径会触发 VecDeque 扩容分配。
@@ -227,6 +236,7 @@ impl SourceRt {
         self.sq_seen = false;
         self.mean_ms = self.target_ms as f64;
         self.mad_ms = 0.0;
+        self.dtx_keepalive_seen = 0;
     }
 
     /// 管线总缓冲（帧）= fifo + ready + 重采样器内部滞留。
@@ -318,8 +328,11 @@ impl SourceRt {
             }
             if self.ready.len() < 2 {
                 // 欠载事件：本段剩余帧保持电平淡出，之后转入预缓冲静默。
+                // 若对端处于 DTX 静音省电态，这是合法排空而非网络欠载，不计 underruns。
                 self.active = false;
-                self.underruns += 1;
+                if !sh.dtx_silent.load(Ordering::Relaxed) {
+                    self.underruns += 1;
+                }
                 self.env_target = 0.0;
                 // 重置积分器：欠载多为网络断续而非漂移，陈旧积分会拖慢重缓冲。
                 // 比率回 **1+前馈** 而不是 1.0：时钟差是流属性，重缓冲不该丢掉
@@ -446,6 +459,8 @@ pub(super) struct SlotInfo {
     /// 上一交付包末尾短段（立体声交错），供缺口跳过时做零分配淡出 PLC。
     pub(super) last_tail: [f32; PLC_FADE_OUT_FRAMES * 2],
     pub(super) last_tail_frames: u16,
+    /// 该源当前是否处于发送端 DTX 静音省电态。
+    pub(super) dtx_silent: bool,
 }
 
 impl SlotInfo {
@@ -498,6 +513,7 @@ impl SlotInfo {
             prev_tick_lost: 0,
             last_tail: [0.0; PLC_FADE_OUT_FRAMES * 2],
             last_tail_frames: 0,
+            dtx_silent: false,
         }
     }
 
@@ -539,6 +555,7 @@ impl SlotInfo {
         self.prev_tick_lost = 0;
         self.last_tail = [0.0; PLC_FADE_OUT_FRAMES * 2];
         self.last_tail_frames = 0;
+        self.dtx_silent = false;
     }
 
     /// 清空前馈分桶与锚点（预热结束或发送端时钟重置时调用）。

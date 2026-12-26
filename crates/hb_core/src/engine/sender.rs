@@ -1,8 +1,18 @@
 //! Sender engine: packetizes interleaved f32 frames with optional PROBE pulses.
 
 use super::{CHUNK_FRAMES, LEVEL_FLOOR_POWER};
-use crate::packet::{FLAG_PROBE, HEADER_LEN, MAX_FRAMES_PER_PACKET, PacketHeader};
+use crate::packet::{
+    FLAG_DTX_SILENCE, FLAG_PROBE, HEADER_LEN, MAX_FRAMES_PER_PACKET, PacketHeader,
+};
 use crate::types::{EngineConfig, HB_FORMAT, SenderStats, SourceId};
+
+/// 静音判定线性幅度阈值：-80 dBFS（10^(-80/20) = 1e-4）。
+/// 任一样本绝对值超过该值即判为有声，确保瞬态开头零吞音。
+pub const DTX_SILENCE_THRESHOLD_AMP: f32 = 1.0e-4;
+/// 连续静音多久后进入 DTX 省电态（3.0s @48kHz = 144,000 帧）。
+pub const DTX_HOLD_FRAMES: u64 = HB_FORMAT.sample_rate as u64 * 3;
+/// DTX 省电态下的低频保活间隔（1.0s @48kHz = 48,000 帧，即 1 pps）。
+pub const DTX_KEEPALIVE_FRAMES: u64 = HB_FORMAT.sample_rate as u64;
 
 /// 发送端引擎（采集回调后的发送线程调用；非 RT，允许分配）。
 pub struct SenderEngine {
@@ -18,6 +28,14 @@ pub struct SenderEngine {
     rtt_seen: bool,
     sq_ewma: f64,
     sq_seen: bool,
+    /// 是否启用静音抑制（DTX）。probe 注入期间自动旁路。
+    dtx_enabled: bool,
+    /// 当前是否处于静音省电态。
+    dtx_active: bool,
+    /// 连续静音累计帧数。
+    silent_frames: u64,
+    /// DTX 态下距上一次保活包的静音帧数。
+    dtx_frames_since_keepalive: u64,
 }
 
 impl SenderEngine {
@@ -34,6 +52,10 @@ impl SenderEngine {
             rtt_seen: false,
             sq_ewma: 0.0,
             sq_seen: false,
+            dtx_enabled: true,
+            dtx_active: false,
+            silent_frames: 0,
+            dtx_frames_since_keepalive: 0,
         }
     }
 
@@ -41,16 +63,74 @@ impl SenderEngine {
         &self.cfg
     }
 
+    /// 启停静音抑制（DTX）。默认开启；合成压力源或基准测试可显式关闭。
+    pub fn set_dtx_enabled(&mut self, enabled: bool) {
+        self.dtx_enabled = enabled;
+        if !enabled {
+            self.dtx_active = false;
+            self.silent_frames = 0;
+            self.dtx_frames_since_keepalive = 0;
+        }
+    }
+
+    /// 当前是否处于静音省电态（1 pps 保活）。
+    pub fn is_dtx_silent(&self) -> bool {
+        self.dtx_active
+    }
+
     /// PROBE 注入：每 `every_packets` 个音频包后插入一个探测包；0=关闭。
     pub fn set_probe_interval(&mut self, every_packets: u32) {
         self.probe_every = every_packets;
         self.pkts_since_probe = 0;
+        if every_packets > 0 {
+            self.dtx_active = false;
+            self.silent_frames = 0;
+            self.dtx_frames_since_keepalive = 0;
+        }
     }
 
     /// 喂 PCM（f32 交错）+ 本块起始单调钟时间戳；返回切好的完整 UDP 包（含头）。
     /// 按 120 帧切块（协议 §2 默认分包）；奇数落单样本暂存到下次凑帧。
+    /// 连续静音达 [`DTX_HOLD_FRAMES`] 后自动进入 DTX 省电态，仅以 1Hz 发送
+    /// [`FLAG_DTX_SILENCE`] 保活包；检测到任意非静音样本立即恢复满速发送。
     pub fn push_pcm(&mut self, pcm: &[f32], ts_ns: u64) -> Vec<Box<[u8]>> {
         let mut packets = Vec::new();
+        self.update_level(pcm);
+
+        let total_samples = usize::from(self.carry.is_some()) + pcm.len();
+        let total_frames = (total_samples / 2) as u64;
+
+        if self.dtx_enabled && self.probe_every == 0 && total_frames > 0 {
+            let audible = self
+                .carry
+                .into_iter()
+                .chain(pcm.iter().copied())
+                .any(|x| x.is_finite() && x.abs() > DTX_SILENCE_THRESHOLD_AMP);
+            if audible {
+                self.silent_frames = 0;
+                self.dtx_active = false;
+                self.dtx_frames_since_keepalive = 0;
+            } else if self.dtx_active {
+                self.carry = None;
+                self.dtx_frames_since_keepalive =
+                    self.dtx_frames_since_keepalive.saturating_add(total_frames);
+                while self.dtx_frames_since_keepalive >= DTX_KEEPALIVE_FRAMES {
+                    self.dtx_frames_since_keepalive -= DTX_KEEPALIVE_FRAMES;
+                    packets.push(self.build_dtx_keepalive(ts_ns));
+                }
+                return packets;
+            } else {
+                self.silent_frames = self.silent_frames.saturating_add(total_frames);
+                if self.silent_frames >= DTX_HOLD_FRAMES {
+                    self.dtx_active = true;
+                    self.dtx_frames_since_keepalive = 0;
+                    self.carry = None;
+                    packets.push(self.build_dtx_keepalive(ts_ns));
+                    return packets;
+                }
+            }
+        }
+
         let mut payload: Vec<u8> = Vec::with_capacity(CHUNK_FRAMES * HB_FORMAT.frame_bytes());
         let mut chunk_frames: u16 = 0;
         let mut offset_frames: u64 = 0;
@@ -80,6 +160,10 @@ impl SenderEngine {
             self.pkts_since_probe += 1;
             self.maybe_emit_probe(&mut packets, ts_ns, offset_frames);
         }
+        packets
+    }
+
+    fn update_level(&mut self, pcm: &[f32]) {
         if !pcm.is_empty() {
             let sumsq: f64 = pcm
                 .iter()
@@ -100,7 +184,11 @@ impl SenderEngine {
                 self.sq_ewma = 0.0;
             }
         }
-        packets
+    }
+
+    fn build_dtx_keepalive(&mut self, ts_ns: u64) -> Box<[u8]> {
+        let payload = [0u8; 8]; // 1 frame of stereo f32le silence (backward-compatible)
+        self.build_packet(FLAG_DTX_SILENCE, 1, ts_ns, &payload)
     }
 
     /// pong：RTT=(t4−t1)（协议 §1）。调用方须保证 t4 与 t1 同钟域且 ≥ t1；

@@ -37,6 +37,19 @@ object ReceiverBridge {
     }
 
     /**
+     * Monotonic count of non-DTX audio packets received by the active receiver
+     * session (0 when no session is running). Polled at 1 Hz by
+     * [ReceiverForegroundService] to dynamically release/re-acquire the
+     * low-latency WifiLock without waking MainActivity.
+     */
+    fun audioPacketCount(): Long = try {
+        if (available) nativeReceiverAudioPacketCount() else 0L
+    } catch (t: Throwable) {
+        android.util.Log.w("hb-receiver", "nativeReceiverAudioPacketCount failed", t)
+        0L
+    }
+
+    /**
      * Full receiver stop (bye + worker teardown + registry clear) for the
      * notification's "停止接收" action. Idempotent and non-RT.
      */
@@ -51,6 +64,8 @@ object ReceiverBridge {
     // Symbol names must stay in lockstep with receiver_android.rs (JNI
     // mangling: Java_xyz_haoea_harmonicbus_playback_ReceiverBridge_<name>).
     private external fun nativeReceiverActive(): Boolean
+
+    private external fun nativeReceiverAudioPacketCount(): Long
 
     private external fun nativeRequestStopReceiverSession()
 }
