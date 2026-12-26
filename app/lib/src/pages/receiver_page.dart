@@ -1090,7 +1090,6 @@ class _MergedSourceCard extends StatelessWidget {
 
     final subtitleParts = <String>[
       if (host.isNotEmpty) host,
-      '${s.loss} ${fmtPct(source.lossPct)}',
       if (isDtxSilent) s.dtxKeepaliveHint,
     ];
 
@@ -1123,21 +1122,29 @@ class _MergedSourceCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitleParts.join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: TokText.labelSmall,
-                        color: isDtxSilent ? c.info : c.textTertiary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    if (subtitleParts.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitleParts.join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontSize: TokText.labelSmall,
+                          color: isDtxSilent ? c.info : c.textTertiary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(width: Dimens.sm),
+            ],
+          ),
+          const SizedBox(height: Dimens.sm),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
               if (isDtxSilent)
                 StatusBadge(label: s.dtxSilentBadge, tone: BadgeTone.info)
               else
@@ -1150,8 +1157,7 @@ class _MergedSourceCard extends StatelessWidget {
                       ? BadgeTone.warn
                       : BadgeTone.neutral,
                 ),
-              if (source.overruns > 0) ...[
-                const SizedBox(width: Dimens.xs),
+              if (source.overruns > 0)
                 StatusBadge(
                   label: s.overrunsFmt.replaceFirst(
                     '{n}',
@@ -1159,14 +1165,10 @@ class _MergedSourceCard extends StatelessWidget {
                   ),
                   tone: BadgeTone.warn,
                 ),
-              ],
+              _latencyBadge(s),
+              _lossBadge(s),
+              _bufferBadge(s),
             ],
-          ),
-          const SizedBox(height: Dimens.sm),
-          Wrap(
-            spacing: Dimens.sm,
-            runSpacing: 6,
-            children: [_latencyBadge(s), _lossBadge(s), _bufferBadge(s)],
           ),
           const SizedBox(height: Dimens.md),
           MetricsChart(

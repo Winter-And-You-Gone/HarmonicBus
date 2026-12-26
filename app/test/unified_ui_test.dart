@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harmonic_bus/main.dart';
 import 'package:harmonic_bus/src/bridge/api.dart';
@@ -224,6 +225,87 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Settings $mode overflow');
       expect(find.byType(HbSwitch), findsNWidgets(2));
     }
+  });
+
+  testWidgets('窄屏 360px 合并混音卡：标题行独占宽度不被卡顿与溢出胶囊挤压截断', (tester) async {
+    final bridge = _ControllableBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      HarmonicBusApp(
+        bridge: bridge,
+        settings: settings,
+        layout: ShellLayout.bottomNav,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    bridge.emitReceiver(
+      const ReceiverSnapshot(
+        running: true,
+        jitterTargetMs: 25,
+        sources: [
+          SourceSnapshot(
+            streamId: 1,
+            name: 'Winter Desktop',
+            gainDb: 0,
+            muted: false,
+            levelDbfs: -18,
+            bufferedMs: 24,
+            jitterMs: 3.2,
+            targetMs: 25,
+            rttMs: 6.5,
+            lossPct: 0.0,
+            underruns: 2,
+            overruns: 2003,
+            driftPpm: 5,
+            host: '192.168.5.14',
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final nameFinder = find.text('Winter Desktop');
+    final hostFinder = find.text('192.168.5.14');
+    final stutterFinder = find.text('卡顿 2 次');
+    final overrunFinder = find.text('溢出 2003');
+
+    expect(nameFinder, findsOneWidget);
+    expect(hostFinder, findsOneWidget);
+    expect(stutterFinder, findsOneWidget);
+    expect(overrunFinder, findsOneWidget);
+
+    // 标题与 IP 获得完整剩余宽度且不被截断为省略号。
+    final nameBox = tester.renderObject<RenderParagraph>(nameFinder);
+    final hostBox = tester.renderObject<RenderParagraph>(hostFinder);
+    final titleColumnFinder = find.ancestor(
+      of: nameFinder,
+      matching: find.byType(Column),
+    );
+    expect(nameBox.didExceedMaxLines, isFalse);
+    expect(hostBox.didExceedMaxLines, isFalse);
+    expect(
+      tester.getSize(titleColumnFinder.first).width,
+      greaterThanOrEqualTo(240),
+    );
+
+    // 状态胶囊位于标题行下方 Wrap 内，不与设备名/IP 挤在同一行。
+    final hostRect = tester.getRect(hostFinder);
+    final stutterRect = tester.getRect(stutterFinder);
+    final overrunRect = tester.getRect(overrunFinder);
+    expect(stutterRect.top, greaterThan(hostRect.bottom));
+    expect(overrunRect.top, greaterThan(hostRect.bottom));
   });
 }
 
