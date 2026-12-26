@@ -16,10 +16,10 @@ use super::{
     AUTO_ELASTIC_DOWN_MS_PER_S, AUTO_ELASTIC_HOLD_S, AUTO_ELASTIC_LOSS_PCT,
     AUTO_ELASTIC_LOSS_TICKS, AUTO_ELASTIC_MAX_MS, AUTO_ELASTIC_UNDERRUN_TRIGGER, AUTO_HEADROOM_MS,
     AUTO_K, AUTO_MAX_MS, AUTO_MIN_MS, AUTO_REBASE_MS, AUTO_RETUNE_MS, AUTO_SPAN_WINDOW,
-    AUTO_TICK_S, AUTO_WARMUP_MS, BURST_MARGIN_MS, CATCHUP_MAX_MS, GAIN_MAX_DB, GAIN_MIN_DB,
-    GRACE_FRAMES, HIGH_WATER_MARGIN_MS, LEVEL_FLOOR_POWER, PLC_FADE_IN_FRAMES, REORDER_WINDOW,
-    RING_PKTS, SAMPLES_PER_PKT, SEG_FRAMES, SR, clamp_target_ms, frames_from_ms,
-    span_peak_to_peak_ms,
+    AUTO_SPIKE_DOWN_MS_PER_S, AUTO_SPIKE_HOLD_S, AUTO_TICK_S, AUTO_WARMUP_MS, BURST_MARGIN_MS,
+    CATCHUP_MAX_MS, CTRL_ERR_TAU_S, GAIN_MAX_DB, GAIN_MIN_DB, GRACE_FRAMES, HIGH_WATER_MARGIN_MS,
+    LEVEL_FLOOR_POWER, PLC_FADE_IN_FRAMES, REORDER_WINDOW, RING_PKTS, SAMPLES_PER_PKT, SEG_FRAMES,
+    SR, clamp_target_ms, frames_from_ms, span_peak_to_peak_ms,
 };
 use crate::packet::{FLAG_DTX_SILENCE, PacketHeader};
 use crate::types::{EngineConfig, EngineEvent, MAX_SOURCES, SourceId, SourceStats};
@@ -53,6 +53,9 @@ impl ReceiverRt {
         if over_target {
             CB_OVER_TARGET.fetch_add(1, Ordering::Relaxed);
         }
+        // 在排空环之前同步自适应目标：大尖峰刚结束、突发包涌入的同一回调即可用新目标
+        // 计算突发保护上限，避免刚抬高的目标还没生效就被旧上限把有效音频裁掉。
+        self.sync_auto_target();
         self.drain_ring();
         if frames == 0 {
             return;
@@ -65,6 +68,27 @@ impl ReceiverRt {
             pos += n;
         }
         self.publish_stats();
+    }
+
+    /// 同步非 RT 控制器算出的自适应目标到 RT 槽位。
+    fn sync_auto_target(&mut self) {
+        for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
+            if sh.epoch.load(Ordering::Relaxed) == 0 || !s.auto_target {
+                continue;
+            }
+            let want = f32::from_bits(sh.target_req_bits.load(Ordering::Relaxed));
+            if want > 0.0 {
+                let capped = want.min(s.max_target_ms);
+                if (capped - s.target_ms).abs() >= AUTO_RETUNE_MS {
+                    s.drift.reset();
+                    s.err_filt_ms = 0.0;
+                }
+                if (capped - s.target_ms).abs() > 0.01 {
+                    s.target_ms = capped;
+                    s.target_frames = frames_from_ms(capped);
+                }
+            }
+        }
     }
 
     pub(super) fn drain_ring(&mut self) {
@@ -148,11 +172,20 @@ impl ReceiverRt {
             if !s.active {
                 continue;
             }
+            // 误差 = 目标 − 实际（协议 §3 方向），先经一阶低通滤除 10–25ms 攒包锯齿，
+            // 再送入 PI 与高水位硬回拉判据。
+            let raw_err_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
+            let alpha = dt_s / (CTRL_ERR_TAU_S + dt_s);
+            s.err_filt_ms += alpha * (raw_err_ms - s.err_filt_ms);
+
             // Hard high-watermark correction (see HIGH_WATER_MARGIN_MS):
-            // drop the oldest frames so latency cannot pin at the FIFO
-            // capacity when the clock mismatch exceeds the PI clamp.
+            // 仅当持续高水位（滤波误差也超过 HIGH_WATER_MARGIN_MS，如真机 >1% 时钟差）
+            // 或瞬时越过 BURST_MARGIN_MS 时才硬裁队首，避免单个 Wi-Fi 突发峰触发 +960 帧误裁。
             let high = s.target_frames + frames_from_ms(HIGH_WATER_MARGIN_MS);
-            if s.measured_frames > high {
+            let burst_high = s.target_frames + frames_from_ms(BURST_MARGIN_MS);
+            if s.measured_frames > high
+                && (-s.err_filt_ms > HIGH_WATER_MARGIN_MS as f64 || s.measured_frames > burst_high)
+            {
                 let drop =
                     (s.measured_frames - s.target_frames).min(frames_from_ms(CATCHUP_MAX_MS));
                 // 同 drain_ring：只统计真正裁掉的帧。
@@ -166,15 +199,14 @@ impl ReceiverRt {
                 }
                 s.overruns += dropped as u64;
                 s.measured_frames = s.level_frames();
+                s.err_filt_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
             }
-            // 误差 = 目标 − 实际（协议 §3 方向）
-            let err_ms = (s.target_frames as f64 - s.measured_frames as f64) / (SR / 1000.0);
             let ff_ppm = f32::from_bits(sh.drift_ff_bits.load(Ordering::Relaxed));
-            let ratio = s.drift.update(err_ms as f32, dt_s as f32, ff_ppm);
+            let ratio = s.drift.update(s.err_filt_ms as f32, dt_s as f32, ff_ppm);
             s.ratio = ratio;
             // 诊断透出：这三个量能直接区分“误差方向反了”与“积分器饱和”。
             sh.ctrl_err_bits
-                .store((err_ms as f32).to_bits(), Ordering::Relaxed);
+                .store((s.err_filt_ms as f32).to_bits(), Ordering::Relaxed);
             sh.ctrl_integ_bits
                 .store(s.drift.integ.to_bits(), Ordering::Relaxed);
             // 钳位修复后请求值理论上恒在 rubato 允许域内；一旦仍被拒绝（比率会
@@ -208,23 +240,6 @@ impl ReceiverRt {
         for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
             if sh.epoch.load(Ordering::Relaxed) == 0 {
                 continue;
-            }
-            // 自适应：把控制器算出的目标实时应用到本实例。
-            //
-            // 目标变了就是 PI 的误差基准变了：差得多时复位积分器，
-            // 否则积分会带着旧方向的饱和值把恢复拖向错误方向。
-            if s.auto_target {
-                let want = f32::from_bits(sh.target_req_bits.load(Ordering::Relaxed));
-                if want > 0.0 {
-                    let capped = want.min(s.max_target_ms);
-                    if (capped - s.target_ms).abs() >= AUTO_RETUNE_MS {
-                        s.drift.reset();
-                    }
-                    if (capped - s.target_ms).abs() > 0.01 {
-                        s.target_ms = capped;
-                        s.target_frames = frames_from_ms(capped);
-                    }
-                }
             }
             sh.target_ms_bits
                 .store(s.target_ms.to_bits(), Ordering::Relaxed);
@@ -589,9 +604,33 @@ impl ReceiverEngine {
             info.high_loss_ticks = 0;
         }
 
-        // 弱网弹性上限：健康有线/5GHz 保持 AUTO_MAX_MS（60ms）不变；
-        // 持续欠载或持续高丢包时临时放宽至 AUTO_ELASTIC_MAX_MS（100ms），
-        // 长期健康无欠载/高丢包后缓慢回落至 AUTO_MAX_MS。
+        // 真实大尖峰记忆（如手机 5GHz Wi-Fi 周期性 90–120ms 扫描停顿）：
+        // 预热后一旦观测到 >AUTO_MAX_MS 的真实网络尖峰，立刻抬升记忆下限与弹性上限，
+        // 保持 AUTO_SPIKE_HOLD_S（180s）后再按 0.5ms/s 慢衰减；无尖峰的干净链路永不触发。
+        let spike_now = info.rel_ready && info.jitter_net_ms > AUTO_MAX_MS;
+        if spike_now {
+            let needed = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS)
+                .clamp(AUTO_MAX_MS, AUTO_ELASTIC_MAX_MS);
+            info.spike_hold_ms = info.spike_hold_ms.max(needed);
+            info.spike_quiet_s = 0.0;
+            info.healthy_s = 0.0;
+            info.auto_ceiling_ms = info.auto_ceiling_ms.max(info.spike_hold_ms);
+        } else if info.spike_hold_ms > 0.0 {
+            if info.auto_boost {
+                info.spike_quiet_s = 0.0;
+            } else {
+                info.spike_quiet_s += dt_s;
+                if info.spike_quiet_s >= AUTO_SPIKE_HOLD_S {
+                    info.spike_hold_ms =
+                        (info.spike_hold_ms - AUTO_SPIKE_DOWN_MS_PER_S * dt_s).max(0.0);
+                }
+            }
+        }
+
+        // 弱网弹性上限：健康有线/无尖峰 5GHz 保持 AUTO_MAX_MS（60ms）不变；
+        // 持续欠载、持续高丢包或大尖峰时临时放宽至 AUTO_ELASTIC_MAX_MS（150ms），
+        // 长期健康无欠载/高丢包/大尖峰后缓慢回落至 AUTO_MAX_MS。
+        let min_ceiling = AUTO_MAX_MS.max(info.spike_hold_ms);
         if info.auto_boost {
             info.weak_underrun_streak = info.weak_underrun_streak.saturating_add(1);
             if info.weak_underrun_streak >= AUTO_ELASTIC_UNDERRUN_TRIGGER {
@@ -603,30 +642,39 @@ impl ReceiverEngine {
             info.auto_ceiling_ms = (info.auto_ceiling_ms + AUTO_BOOST_MS).min(AUTO_ELASTIC_MAX_MS);
         } else if info.healthy_s >= AUTO_ELASTIC_HOLD_S {
             info.weak_underrun_streak = 0;
-            if info.auto_ceiling_ms > AUTO_MAX_MS {
+            if info.auto_ceiling_ms > min_ceiling {
                 info.auto_ceiling_ms =
-                    (info.auto_ceiling_ms - AUTO_ELASTIC_DOWN_MS_PER_S * dt_s).max(AUTO_MAX_MS);
+                    (info.auto_ceiling_ms - AUTO_ELASTIC_DOWN_MS_PER_S * dt_s).max(min_ceiling);
             }
         }
 
-        // 基线由峰峰值给出：它描述“这段时间缓冲最深被抽多少”，
+        // 基线由峰峰值（与大尖峰记忆下限取大）给出：它描述“这段时间缓冲最深被抽多少”，
         // 目标覆盖它 + 余量。为什么还要保留 AIMD boost：
         // 估计器只能看到「已发生」的到达，一旦真欠载（用户已听到爆音），
         // 就得立刻加上去，不能等下一个窗口。
-        let ceiling = info.auto_ceiling_ms;
-        let want = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS).clamp(AUTO_MIN_MS, ceiling);
+        let ceiling = info.auto_ceiling_ms.max(min_ceiling);
+        let want = (AUTO_K * info.jitter_net_ms + AUTO_HEADROOM_MS)
+            .max(info.spike_hold_ms)
+            .clamp(AUTO_MIN_MS, ceiling);
         let cur = info.auto_target_ms;
         let next = if info.auto_boost {
             info.auto_boost = false;
             info.healthy_s = 0.0;
-            (cur + AUTO_BOOST_MS).min(ceiling)
+            if spike_now {
+                want.max((cur + AUTO_BOOST_MS).min(ceiling))
+            } else {
+                (cur + AUTO_BOOST_MS).min(ceiling)
+            }
         } else {
             info.healthy_s += dt_s;
-            // 快升：基线比当前高就立刻跟上，但**每 tick 最多 +AUTO_BOOST_MS**。
-            // 不限幅的话，一个噪声样本就能把目标直接顶到上限，
-            // 而慢降只有 2ms/s，要好十秒才能回来。
             if want > cur {
-                (cur + AUTO_BOOST_MS).min(want)
+                // 真实大尖峰（>AUTO_MAX_MS）直接一步到位，避免 1.3s 爬坡期间把涌入的
+                // 突发音频误裁掉或被同组后续尖峰连续击穿；常规小波动仍按 AUTO_BOOST_MS 限幅。
+                if spike_now {
+                    want
+                } else {
+                    (cur + AUTO_BOOST_MS).min(want)
+                }
             } else if info.healthy_s >= AUTO_DECAY_HOLD_S && cur > want {
                 // 慢降：下降太快会反复“收缩→欠载→重缓冲”。
                 cur - (AUTO_DOWN_MS_PER_S * dt_s).min(cur - want)

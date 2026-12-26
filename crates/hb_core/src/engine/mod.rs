@@ -106,11 +106,16 @@ const MAX_DEV: f64 = 0.01;
 /// 拒绝、比率冻结在旧值。因此下限按倒数域取。
 const RATIO_MAX: f64 = 1.0 + MAX_DEV;
 const RATIO_MIN: f64 = 1.0 / RATIO_MAX;
-/// PI 比例增益（每 ms 水位误差的 ppm 贡献）；±5ms 误差打满 ±2000ppm。
-const KP: f64 = 4.0e-4;
-/// PI 积分增益（每 ms·s 的 ppm 贡献）；持续 1ms 误差 ~10s 收敛掉 1000ppm 漂移。
-const KI: f64 = 1.0e-4;
+/// PI 比例增益（每 ms 滤波后水位误差的 ppm 贡献）；±5ms 误差 → ±1400ppm，
+/// ±18ms 误差即可覆盖 ±5000ppm 跨设备时钟差（水位留在目标+20ms 内）。
+const KP: f64 = 2.8e-4;
+/// PI 积分增益（每 ms·s 的 ppm 贡献）；与 KP=2.8e-4、CTRL_ERR_TAU_S=0.4s 构成 ~66° 相位裕度，
+/// 兼顾快速无过冲收敛与低频抗扰。
+const KI: f64 = 2.5e-5;
 const INTEG_LIMIT: f64 = MAX_DEV / KI;
+/// 水位误差一阶低通时间常数（s）：送入 PI 前滤除 WASAPI 10ms / Wi-Fi 20ms 攒包锯齿
+/// （50Hz 衰减 ~42dB），避免平稳期瞬时锯齿被 KP 放大成 ±6000–8000ppm 漂移摆动。
+const CTRL_ERR_TAU_S: f64 = 0.4;
 /// 漂移前馈：按发送采集时间分桶（0.5s），每桶取最小相对延迟点（下包络），
 /// 消除 WASAPI 10ms 攒包与 Wi-Fi A-MPDU 突发投递造成的逐包间隔偏置。
 /// 对相隔 FF_BUCKET_STRIDE 桶的下包络点求斜率，剔除超界离群（停顿台阶、
@@ -133,10 +138,9 @@ const FF_MAX_VALID_PPM: f64 = 15_000.0;
 const FF_EMA: f32 = 0.25;
 /// 前馈单样本截断（ppm），与 ±1% 重采样钳位对齐。
 const FF_SAMPLE_CAP_PPM: f64 = 10_000.0;
-/// 积分门限：误差超过 ±2ms 时冻结积分——预缓冲过冲/突发丢包的大误差只允许
-/// P 项响应，否则积分器在暂态期间绕上 ±20ms·s，恢复后会把比率拖向错误方向
-/// （实测会陷入 欠载↔重缓冲 死循环）。
-const INTEG_GATE_MS: f64 = 2.0;
+/// 积分门限：滤波后误差超过 ±4ms 时冻结积分——预缓冲过冲/突发丢包的大误差只允许
+/// P 项响应，否则积分器在暂态期间绕满，恢复后会把比率拖向错误方向。
+const INTEG_GATE_MS: f64 = 4.0;
 /// 高水位硬回拉：水位超过 目标+30ms 时，每次回调最多丢 20ms 最老帧。
 /// 这是 PI 钳位之外的兜底——真机时钟差可能超过 ±1%，不能让缓冲钉在容量上限
 /// （现场：buf 109ms、overruns 9840、drift 已顶到 -2000ppm）。
@@ -170,8 +174,9 @@ const BURST_MARGIN_MS: f32 = 40.0;
 /// 峰峰值本身已是“最深抽干”的完整幅度，不是均值，所以 K=1 就够，
 /// 不需要像 RFC 3550 的 J（均值）那样 ×3 去覆盖尾部。
 const AUTO_K: f32 = 1.0;
-/// 余量（ms）：覆盖系统调度与采样错位。
-const AUTO_HEADROOM_MS: f32 = 6.0;
+/// 余量（ms）：覆盖系统调度、Oboe 回调粒度与 20ms 攒包锯齿谷底余量。
+/// 纯有线（jitter ≈ 0–2ms）仍受 AUTO_MIN_MS=12ms 下限主导，不会抬高有线延迟。
+const AUTO_HEADROOM_MS: f32 = 10.0;
 const AUTO_MIN_MS: f32 = 12.0;
 /// 自适应上限（ms）。
 ///
@@ -179,9 +184,11 @@ const AUTO_MIN_MS: f32 = 12.0;
 /// 音频延迟就是口型不同步。60ms 已接近可容忍上限；
 /// 85 留给“纯听、不在乎同步”的手动场景。
 const AUTO_MAX_MS: f32 = 60.0;
-/// 弱网弹性上限（ms）：持续欠载或持续高丢包时，临时从 AUTO_MAX_MS 放宽到此上限，
-/// 健康期满后缓慢回落至 AUTO_MAX_MS。正常有线/干净 5GHz 不会触发。
-const AUTO_ELASTIC_MAX_MS: f32 = 100.0;
+/// 弱网/突发弹性上限（ms）：持续欠载、持续高丢包或观测到 >AUTO_MAX_MS 的真实网络尖峰
+/// （如手机 5GHz Wi-Fi 周期性 90–120ms 扫描停顿）时，临时放宽至此上限；
+/// 静态预分配 FIFO 容量 = 2×150+60 = 360ms（≈135 KiB/槽，8 槽共 ≈1.08 MiB），RT 零分配。
+/// 正常有线/无尖峰 5GHz 不会触发。
+const AUTO_ELASTIC_MAX_MS: f32 = 150.0;
 /// 触发上限放宽所需的连续/累计欠载 boost 次数。
 const AUTO_ELASTIC_UNDERRUN_TRIGGER: u32 = 3;
 /// 视为“高丢包”的单 tick 区间丢包率阈值（%）。
@@ -192,6 +199,11 @@ const AUTO_ELASTIC_LOSS_TICKS: u32 = 5;
 const AUTO_ELASTIC_HOLD_S: f32 = 15.0;
 /// 弹性上限缓慢回落速率（ms/s）。
 const AUTO_ELASTIC_DOWN_MS_PER_S: f32 = 2.0;
+/// 真实大尖峰（>AUTO_MAX_MS）后的记忆保持时长（s）：覆盖真机 5GHz Wi-Fi
+/// 每 25–321s（中位数 66s）的周期性 90–120ms 停顿，避免尖峰刚过就回落被下次击穿。
+const AUTO_SPIKE_HOLD_S: f32 = 180.0;
+/// 尖峰记忆保持期满后的慢衰减速率（ms/s）：无复发时平滑退回常态低延迟。
+const AUTO_SPIKE_DOWN_MS_PER_S: f32 = 0.5;
 /// 预热时长（ms）：首包后这么久内不出抖动样本。
 ///
 /// 实测：采集侧启动后头几百毫秒会有 100ms 级的抖动（WASAPI 首次供数不均），
@@ -203,8 +215,8 @@ const AUTO_SPAN_WINDOW: usize = 1024;
 /// 单个赤字样本的上限（ms）。
 ///
 /// 采集侧真停顿（如 600ms）会造成巨大赤字，但那是真断档，交给突发
-/// 保护兜底；不能让它把常态水位永久拉满。
-const AUTO_DEFICIT_CAP_MS: f32 = 120.0;
+/// 保护兜底；不能让它把常态水位永久拉满。与 AUTO_ELASTIC_MAX_MS 对齐以完整量测 90–120ms 尖峰。
+const AUTO_DEFICIT_CAP_MS: f32 = 150.0;
 /// 累计相对延迟的重基准阈值（ms）。
 ///
 /// `d_arr` 用接收端单调时钟、`d_cap` 用发送端 capture_ts，相减只消掉**常数**

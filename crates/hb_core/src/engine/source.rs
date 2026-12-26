@@ -111,6 +111,8 @@ pub(super) struct SourceRt {
     pub(super) delay_frames: usize,
     /// PI 测量点（update 时）的水位快照；统计发布用同一点，避免周期内相位偏差。
     pub(super) measured_frames: usize,
+    /// 送入 PI 前的一阶低通滤波水位误差（ms，目标−实测）。
+    pub(super) err_filt_ms: f64,
     pub(super) env: f32,
     pub(super) env_target: f32,
     pub(super) hold: [f32; 2],
@@ -181,6 +183,7 @@ impl SourceRt {
             ratio: 1.0,
             delay_frames,
             measured_frames: 0,
+            err_filt_ms: 0.0,
             env: 0.0,
             env_target: 0.0,
             hold: [0.0; 2],
@@ -220,6 +223,7 @@ impl SourceRt {
         self.ratio = 1.0;
         self.drift.reset();
         self.measured_frames = 0;
+        self.err_filt_ms = 0.0;
         self.env = 0.0;
         self.env_target = 0.0;
         self.hold = [0.0; 2];
@@ -340,6 +344,7 @@ impl SourceRt {
                 // 水位一路下滑，容易在重缓冲后立刻二次欠载。前馈未生效（0）时
                 // 行为与旧实现一致。
                 self.drift.reset();
+                self.err_filt_ms = 0.0;
                 let ff = f32::from_bits(sh.drift_ff_bits.load(Ordering::Relaxed)) as f64 * 1.0e-6;
                 let ratio = (1.0 + ff).clamp(RATIO_MIN, RATIO_MAX);
                 self.ratio = ratio;
@@ -447,8 +452,12 @@ pub(super) struct SlotInfo {
     pub(super) auto_boost: bool,
     /// 距上次欠载以来的健康时长（s）。
     pub(super) healthy_s: f32,
-    /// 当前自适应上限（ms）：正常态为 AUTO_MAX_MS，弱网下临时放宽至 AUTO_ELASTIC_MAX_MS。
+    /// 当前自适应上限（ms）：正常态为 AUTO_MAX_MS，弱网/大尖峰下临时放宽至 AUTO_ELASTIC_MAX_MS。
     pub(super) auto_ceiling_ms: f32,
+    /// 大尖峰（>AUTO_MAX_MS）记忆保持的目标下限（ms）；0 = 当前无尖峰记忆。
+    pub(super) spike_hold_ms: f32,
+    /// 距上次大尖峰或欠载以来的平稳时长（s），满 AUTO_SPIKE_HOLD_S 后开始慢衰减。
+    pub(super) spike_quiet_s: f32,
     /// 弱网欠载 boost 计数（长期健康后清零）。
     pub(super) weak_underrun_streak: u32,
     /// 连续高丢包 tick 计数。
@@ -507,6 +516,8 @@ impl SlotInfo {
             auto_boost: false,
             healthy_s: 0.0,
             auto_ceiling_ms: AUTO_MAX_MS,
+            spike_hold_ms: 0.0,
+            spike_quiet_s: 0.0,
             weak_underrun_streak: 0,
             high_loss_ticks: 0,
             prev_tick_delivered: 0,
@@ -549,6 +560,8 @@ impl SlotInfo {
         self.auto_boost = false;
         self.healthy_s = 0.0;
         self.auto_ceiling_ms = AUTO_MAX_MS;
+        self.spike_hold_ms = 0.0;
+        self.spike_quiet_s = 0.0;
         self.weak_underrun_streak = 0;
         self.high_loss_ticks = 0;
         self.prev_tick_delivered = 0;

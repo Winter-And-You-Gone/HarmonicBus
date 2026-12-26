@@ -1524,27 +1524,27 @@ fn receiver_level_never_reports_impossible_dbfs() {
 #[test]
 fn drift_controller_clamps_and_integrates() {
     let mut d = DriftCtrl::new();
-    // ±1% 钳位：10ms 误差 → 4000ppm（未触顶）；30ms → 触顶 1%。
+    // ±1% 钳位：10ms 误差 → 2800ppm（未触顶）；60ms → 触顶 1%。
     assert!(
-        (d.update(10.0, 0.01, 0.0) - 1.004).abs() < 1e-12,
-        "+10ms 误差应为 +4000ppm"
+        (d.update(10.0, 0.01, 0.0) - (1.0 + 10.0 * KP)).abs() < 1e-12,
+        "+10ms 误差应为 +2800ppm"
     );
     assert!(
-        (d.update(30.0, 0.01, 0.0) - 1.01).abs() < 1e-12,
-        "+30ms 应打满 +1%"
+        (d.update(60.0, 0.01, 0.0) - 1.01).abs() < 1e-12,
+        "+60ms 应打满 +1%"
     );
     assert!(
-        (d.update(-30.0, 0.01, 0.0) - RATIO_MIN).abs() < 1e-12,
-        "-30ms 应打满倒数域下限（0.99 会被 rubato 拒绝）"
+        (d.update(-60.0, 0.01, 0.0) - RATIO_MIN).abs() < 1e-12,
+        "-60ms 应打满倒数域下限（0.99 会被 rubato 拒绝）"
     );
     d = DriftCtrl::new();
     let mut prev = 1.0;
-    for _ in 0..2000 {
+    for _ in 0..4000 {
         let r = d.update(0.1, 0.01, 0.0); // 持续 0.1ms 误差 → 积分增长
         assert!(r >= prev - 1e-12);
         prev = r;
     }
-    assert!(prev > 1.0002, "积分项应把比率推过 +100ppm，实际 {prev}");
+    assert!(prev > 1.00009, "积分项应把比率推过 +90ppm，实际 {prev}");
     d.reset();
     assert!((d.update(0.0, 0.01, 0.0) - 1.0).abs() < 1e-12);
 }
@@ -2428,8 +2428,8 @@ fn adaptive_weak_net_relaxes_ceiling_and_recovers() {
         "前两次偶发欠载不应放宽 60ms 上限"
     );
 
-    // 持续欠载（达到并超过触发阈值）应放宽弹性上限至 100ms，目标水位同步突破 60ms。
-    for _ in 0..8 {
+    // 持续欠载（达到并超过触发阈值）应放宽弹性上限至 AUTO_ELASTIC_MAX_MS，目标水位同步突破 60ms。
+    for _ in 0..15 {
         eng.force_boost_for_test(0);
         for _ in 0..80 {
             feed(&mut eng, next_seq, t, t);
@@ -2444,12 +2444,12 @@ fn adaptive_weak_net_relaxes_ceiling_and_recovers() {
     );
     assert!(
         target_req(&eng) > AUTO_MAX_MS && target_req(&eng) <= AUTO_ELASTIC_MAX_MS,
-        "持续欠载后目标水位应突破 60ms 并受限于 100ms，实际 {}ms",
+        "持续欠载后目标水位应突破 60ms 并受限于 {AUTO_ELASTIC_MAX_MS}ms，实际 {}ms",
         target_req(&eng)
     );
 
-    // 长期健康无欠载（15s 保持 + >20s 慢降）后应完全回落至 60ms。
-    for _ in 0..16_000 {
+    // 长期健康无欠载（15s 保持 + 45s 慢降）后应完全回落至 60ms。
+    for _ in 0..28_000 {
         feed(&mut eng, next_seq, t, t);
         t += STEP_NS;
         next_seq += 1;
@@ -2730,4 +2730,236 @@ fn receiver_dtx_still_reclaims_slot_if_keepalive_stops() {
         }
     }
     assert!(left, "DTX 保活也中断超 5s 后必须正常回收槽位");
+}
+
+// ---------- 实机 15 分钟日志根治回放（10ms 突发 + 每 60s 一次 115ms 尖峰） ----------
+
+#[test]
+fn replay_wifi_10ms_burst_with_periodic_115ms_spikes_4min() {
+    // 复现 2026-12-26 实机日志场景：
+    // - Windows 有线 10ms WASAPI 攒包（4×2.5ms 包批内 50µs 连发）
+    // - 5GHz Wi-Fi 常态 0..16ms 伪随机抖动（固定种子，gapMax ≈ 18–26ms）
+    // - 每 60s 出现一次 115ms Wi-Fi 扫描/漫游停顿（60s, 120s, 180s, 240s），总时长 260s
+    // - Android Oboe 5ms 播放回调（240 帧），两端 +50ppm 真实晶振差
+    let (mut e, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    let mut out = vec![0.0f32; 240 * 2];
+    let mut rng = XorShift::new(0x2026_1226_0115);
+    let base = 10_000_000u64;
+    let total_ms = 260_000u64;
+    let skew_ppm = 50.0f64;
+
+    // 预生成全部发送端 10ms 批次的到达时间（保持包序，停顿把该批次及随后积压批次推迟 115ms）。
+    let mut events_pkt: Vec<(u64, u64, u32)> = Vec::with_capacity(110_000);
+    let mut seq = 0u32;
+    let mut last_arr = base;
+    for burst in 0..(total_ms / 10) {
+        let burst_ms = burst * 10;
+        let burst_cap = base + burst_ms * 1_000_000;
+        let nominal_arr =
+            base + ((burst_ms as f64 * 1_000_000.0) * (1.0 + skew_ppm * 1e-6)).round() as u64;
+        let jitter_ns = ((rng.f64() * 16.0).round() as u64) * 1_000_000;
+        // 每 60s 一次 115ms Wi-Fi 停顿（落在 t = 60s, 120s, 180s, 240s）：
+        // 停顿窗口 [s, s+115ms) 内发出的包全部积压到 s+115ms 突发到达。
+        let mut stall_until = 0u64;
+        for spike_s in [60_000u64, 120_000, 180_000, 240_000] {
+            if burst_ms >= spike_s && burst_ms < spike_s + 115 {
+                stall_until = base
+                    + (((spike_s + 115) as f64 * 1_000_000.0) * (1.0 + skew_ppm * 1e-6)).round()
+                        as u64;
+                break;
+            }
+        }
+        let mut arr = (nominal_arr + jitter_ns)
+            .max(stall_until)
+            .max(last_arr + 200_000);
+        for j in 0..4u64 {
+            events_pkt.push((arr, burst_cap + j * STEP_NS, seq));
+            arr += 50_000;
+            seq += 1;
+        }
+        last_arr = arr;
+    }
+
+    let mut idx = 0usize;
+    let mut quiet_drift_abs_max = 0.0f32;
+    let mut underruns_at_70s = 0u64;
+    let mut overruns_at_70s = 0u64;
+    let mut target_at_175s = 0.0f32;
+
+    for t_ms in (0..total_ms).step_by(5) {
+        let t_ns = base + t_ms * 1_000_000;
+        while idx < events_pkt.len() && events_pkt[idx].0 <= t_ns {
+            let (arr, cap, s) = events_pkt[idx];
+            let pkt = audio_pkt(1, s, cap, &[0.1f32; SAMPLES_PER_PKT]);
+            e.on_udp_packet_stamped(&pkt, arr);
+            idx += 1;
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if t_ms > 0 && t_ms % 1000 == 0 {
+            let _ = e.events();
+            let st = &e.stats()[0];
+            // 统计平稳期（避开前 15s 预热收敛及每次尖峰前后 5s）的 drift 摆幅。
+            let near_spike = [60_000u64, 120_000, 180_000, 240_000]
+                .iter()
+                .any(|&s| t_ms >= s.saturating_sub(2_000) && t_ms <= s + 6_000);
+            if t_ms >= 15_000 && !near_spike {
+                quiet_drift_abs_max = quiet_drift_abs_max.max(st.drift_ppm.abs());
+            }
+            if t_ms == 70_000 {
+                underruns_at_70s = st.underruns;
+                overruns_at_70s = st.overruns;
+            }
+            if t_ms == 175_000 {
+                target_at_175s = st.target_ms;
+            }
+        }
+    }
+
+    let st = &e.stats()[0];
+    let later_underruns = st.underruns.saturating_sub(underruns_at_70s);
+    let later_overruns = st.overruns.saturating_sub(overruns_at_70s);
+    eprintln!(
+        "[replay_115ms] total_under={} (after_70s={}), total_over={} (after_70s={}), quiet_drift_max={:.1}ppm, target_175s={:.1}ms, final_target={:.1}ms, final_buf={:.1}ms",
+        st.underruns,
+        later_underruns,
+        st.overruns,
+        later_overruns,
+        quiet_drift_abs_max,
+        target_at_175s,
+        st.target_ms,
+        st.buffered_ms
+    );
+
+    assert!(
+        quiet_drift_abs_max < 800.0,
+        "平稳期 drift 摆幅必须大幅收敛（<800ppm，旧版 ±6000–8000ppm），实际 {quiet_drift_abs_max:.1}ppm"
+    );
+    assert!(
+        (120.0..=AUTO_ELASTIC_MAX_MS).contains(&target_at_175s),
+        "首次 115ms 尖峰后目标水位应在 60s 间隔内保持 ≥120ms，实际 {target_at_175s:.1}ms"
+    );
+    assert_eq!(
+        later_underruns, 0,
+        "首次尖峰建立记忆后，后续 3 次 115ms 尖峰必须 0 欠载，实际 {later_underruns}"
+    );
+    assert_eq!(
+        later_overruns, 0,
+        "首次尖峰建立记忆后，后续 3 次 115ms 尖峰必须 0 溢出，实际 {later_overruns}"
+    );
+    assert!(
+        st.underruns <= 2,
+        "全程仅允许首次无预警尖峰产生极少欠载（≤2），实际 {}",
+        st.underruns
+    );
+}
+
+#[test]
+fn replay_clean_wired_low_jitter_stays_low_latency() {
+    // 纯平稳低抖动链路（有线：2.5ms 均匀到达 + 0..1ms 极小抖动，60s）：
+    // 绝不能被尖峰记忆逻辑误抬高延迟，且 drift 紧贴 0ppm、0 欠载 0 溢出。
+    let (mut e, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    let mut out = vec![0.0f32; 240 * 2];
+    let mut rng = XorShift::new(0xCAFE_1515);
+    let base = 10_000_000u64;
+    let total_ms = 60_000u64;
+    let mut seq = 0u32;
+    let mut next_pkt_ns = base;
+    let mut max_drift = 0.0f32;
+
+    for t_ms in (0..total_ms).step_by(5) {
+        let t_ns = base + t_ms * 1_000_000;
+        while next_pkt_ns <= t_ns {
+            let jitter_ns = (rng.f64() * 800_000.0) as u64; // 0..0.8ms
+            let pkt = audio_pkt(1, seq, next_pkt_ns, &[0.1f32; SAMPLES_PER_PKT]);
+            e.on_udp_packet_stamped(&pkt, next_pkt_ns + jitter_ns);
+            seq += 1;
+            next_pkt_ns += STEP_NS;
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if t_ms > 0 && t_ms % 1000 == 0 {
+            let _ = e.events();
+            // 5s 预热 + 5s 保持 + 4s 从 20ms 降到 12ms + ~10s 水位排空收敛 → 取 25s 后稳态窗。
+            if t_ms >= 25_000 {
+                max_drift = max_drift.max(e.stats()[0].drift_ppm.abs());
+            }
+        }
+    }
+
+    let st = &e.stats()[0];
+    assert_eq!(st.underruns, 0, "干净有线不应欠载");
+    assert_eq!(st.overruns, 0, "干净有线不应溢出");
+    assert_eq!(e.slots[0].spike_hold_ms, 0.0, "干净有线不得触发尖峰记忆");
+    assert_eq!(e.slots[0].auto_ceiling_ms, AUTO_MAX_MS);
+    assert!(
+        st.target_ms <= AUTO_MIN_MS + 1.0,
+        "干净有线目标水位应落回下限 {AUTO_MIN_MS}ms 附近，实际 {}ms",
+        st.target_ms
+    );
+    assert!(
+        max_drift < 150.0,
+        "干净有线稳态 drift 应极低（<150ppm），实际 {max_drift:.1}ppm"
+    );
+}
+
+#[test]
+fn replay_dtx_pause_and_resume_does_not_trigger_spike_memory() {
+    // 确认 DTX 静音省电暂停 8s 后恢复不会误触发尖峰记忆，且 0 欠载 0 溢出。
+    let (mut rx, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    let mut tx = SenderEngine::new(cfg_auto(AUTO_START_MS), 1);
+    let chunk_frames = 480usize; // 10ms
+    let tone: Vec<f32> = (0..chunk_frames * 2)
+        .map(|i| if i % 2 == 0 { 0.2 } else { -0.2 })
+        .collect();
+    let silent = vec![0.0f32; chunk_frames * 2];
+    let mut out = vec![0.0f32; chunk_frames * 2];
+    let mut ts = 1_000_000u64;
+
+    // 10s 正常播放（过 5s 预热）
+    for step in 0..1000 {
+        for pkt in tx.push_pcm(&tone, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if step % 100 == 99 {
+            let _ = rx.events();
+        }
+        ts += 10_000_000;
+    }
+    // 8s 静音进入 DTX
+    for step in 0..800 {
+        for pkt in tx.push_pcm(&silent, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if step % 100 == 99 {
+            let _ = rx.events();
+        }
+        ts += 10_000_000;
+    }
+    assert!(tx.is_dtx_silent());
+    // 5s 恢复有声
+    for step in 0..500 {
+        for pkt in tx.push_pcm(&tone, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if step % 100 == 99 {
+            let _ = rx.events();
+        }
+        ts += 10_000_000;
+    }
+    let st = &rx.stats()[0];
+    assert_eq!(st.underruns, 0, "DTX 静音暂停与恢复不得产生欠载");
+    assert_eq!(st.overruns, 0, "DTX 静音暂停与恢复不得产生溢出");
+    assert_eq!(rx.slots[0].spike_hold_ms, 0.0, "DTX 恢复不得误触发尖峰记忆");
+    assert!(
+        st.target_ms <= 25.0,
+        "DTX 恢复后目标水位不得膨胀，实际 {}ms",
+        st.target_ms
+    );
 }
