@@ -564,6 +564,7 @@ class _DeviceBridge extends MockBridge {
     String group = '',
     String password = '',
     String? outputDevice,
+    double? autoSeedMs,
   }) {
     receiverCalls.add((deviceName: deviceName, outputDevice: outputDevice));
     return super.startReceiver(
@@ -572,6 +573,7 @@ class _DeviceBridge extends MockBridge {
       group: group,
       password: password,
       outputDevice: outputDevice,
+      autoSeedMs: autoSeedMs,
     );
   }
 }

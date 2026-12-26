@@ -121,6 +121,35 @@ void main() {
       expect(RealBridge.resolveJitterTargetMs(300), 250.0);
     });
 
+    test('encodeStartJitterMs：自动档编码记忆水位，固定档原样透传', () {
+      expect(RealBridge.encodeStartJitterMs(JitterTier.auto), -1.0);
+      expect(
+        RealBridge.encodeStartJitterMs(JitterTier.auto, autoSeedMs: 20.0),
+        -1.0,
+      );
+      expect(
+        RealBridge.encodeStartJitterMs(JitterTier.auto, autoSeedMs: 125.0),
+        -125.0,
+      );
+      expect(
+        RealBridge.encodeStartJitterMs(JitterTier.auto, autoSeedMs: 300.0),
+        -150.0,
+      );
+      // 固定档完全忽略 autoSeedMs。
+      expect(
+        RealBridge.encodeStartJitterMs(JitterTier.wired, autoSeedMs: 125.0),
+        15.0,
+      );
+      expect(
+        RealBridge.encodeStartJitterMs(JitterTier.wifi, autoSeedMs: 125.0),
+        40.0,
+      );
+      expect(
+        RealBridge.encodeStartJitterMs(JitterTier.stable, autoSeedMs: 125.0),
+        85.0,
+      );
+    });
+
     test('mapSenderSnapshot：连接态 → connected，streamId 取会话 id', () {
       const genSnapshot = gen.SenderSnapshot(
         running: true,

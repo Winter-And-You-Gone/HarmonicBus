@@ -36,7 +36,8 @@ pub(crate) const AUTO_START_MS_HINT: f32 = hb_core::engine::AUTO_START_MS;
 
 /// 解析宿主传来的 `jitter_ms`：FRB 与 C ABI 共用同一套语义。
 ///
-/// - `< 0`：连续自适应，起点 20ms；
+/// - `< 0`：连续自适应；`-1` 为默认冷启动 20ms，`<= -20`（如 `-125`）表示携带
+///   持久化的自动档记忆起步水位（取绝对值并夹紧在 `20..=150ms`）；
 /// - `0`：Wi-Fi 40ms 固定档（历史哨兵，见 `NativeCore.ets` 与 `ohos_api` 的契约）；
 /// - `> 0`：该固定水位。
 ///
@@ -47,7 +48,12 @@ pub(crate) const AUTO_START_MS_HINT: f32 = hb_core::engine::AUTO_START_MS;
 pub(crate) fn resolve_jitter_request(jitter_ms: f32) -> (bool, f32) {
     let auto = jitter_ms < 0.0;
     let requested = if auto {
-        AUTO_START_MS_HINT
+        let mag = -jitter_ms;
+        if mag >= AUTO_START_MS_HINT {
+            mag.clamp(AUTO_START_MS_HINT, hb_core::engine::AUTO_ELASTIC_MAX_MS)
+        } else {
+            AUTO_START_MS_HINT
+        }
     } else if jitter_ms == 0.0 {
         hb_core::types::WIFI_TARGET_MS
     } else {
@@ -356,6 +362,12 @@ impl ReceiverCore {
         };
 
         let (mut engine, rt) = ReceiverEngine::new(engine_config(&opts));
+        if opts.auto_target && opts.jitter_target_ms > AUTO_START_MS_HINT {
+            eprintln!(
+                "hb_bridge rx: auto jitter cold-start seeded at {:.1}ms",
+                opts.jitter_target_ms
+            );
+        }
         let filter = Arc::new(StreamFilter::new());
 
         // Playback driver. On failure: nothing has been spawned yet except
@@ -1142,11 +1154,16 @@ mod tests {
     #[test]
     fn jitter_request_semantics_are_shared() {
         assert_eq!(resolve_jitter_request(-1.0), (true, AUTO_START_MS_HINT));
+        // 携带持久化的自动档记忆水位（<= -20ms）按绝对值夹紧在 20..=150ms。
+        assert_eq!(resolve_jitter_request(-125.0), (true, 125.0));
+        assert_eq!(resolve_jitter_request(-300.0), (true, 150.0));
+        assert_eq!(resolve_jitter_request(-10.0), (true, AUTO_START_MS_HINT));
         assert_eq!(
             resolve_jitter_request(0.0),
             (false, hb_core::types::WIFI_TARGET_MS)
         );
         assert_eq!(resolve_jitter_request(15.0), (false, 15.0));
+        assert_eq!(resolve_jitter_request(40.0), (false, 40.0));
         assert_eq!(resolve_jitter_request(85.0), (false, 85.0));
         // 越界 clamp 到 2..=250，与 set_jitter_target_now 同口径。
         assert_eq!(resolve_jitter_request(1_000.0), (false, 250.0));

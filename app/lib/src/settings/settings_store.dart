@@ -27,6 +27,8 @@ class SettingsData {
     this.outputDevice,
     this.themeMode,
     this.autoReceiveOnLaunch,
+    this.autoJitterMemoryMs,
+    this.autoJitterMemorySavedAtMs,
   });
 
   final String? deviceName;
@@ -51,6 +53,12 @@ class SettingsData {
 
   /// 启动 App 时自动启动接收端；null = false。
   final bool? autoReceiveOnLaunch;
+
+  /// 自动档记忆的稳定目标缓冲水位（ms，范围 20–150）；仅自动档使用。
+  final double? autoJitterMemoryMs;
+
+  /// 自动档记忆水位的写入时间戳（epoch ms），用于 24h 过期淘汰。
+  final int? autoJitterMemorySavedAtMs;
 }
 
 /// Abstraction for persisting sensitive settings (currently `groupPassword`).
@@ -90,6 +98,9 @@ class SettingsStore {
   static const _kOutputDevice = 'settings.outputDevice';
   static const _kThemeMode = 'settings.themeMode';
   static const _kAutoReceiveOnLaunch = 'settings.autoReceiveOnLaunch';
+  static const _kAutoJitterMemoryMs = 'settings.autoJitterMemoryMs';
+  static const _kAutoJitterMemorySavedAtMs =
+      'settings.autoJitterMemorySavedAtMs';
 
   Future<SettingsData> load() async {
     try {
@@ -106,6 +117,8 @@ class SettingsStore {
         outputDevice: prefs.getString(_kOutputDevice),
         themeMode: _parseThemeMode(prefs.getString(_kThemeMode)),
         autoReceiveOnLaunch: prefs.getBool(_kAutoReceiveOnLaunch),
+        autoJitterMemoryMs: prefs.getDouble(_kAutoJitterMemoryMs),
+        autoJitterMemorySavedAtMs: prefs.getInt(_kAutoJitterMemorySavedAtMs),
       );
     } on Object catch (error) {
       debugPrint('SettingsStore: load failed: $error');
@@ -206,6 +219,25 @@ class SettingsStore {
       }
     } on Object catch (error) {
       debugPrint('SettingsStore: save failed: $error');
+    }
+  }
+
+  /// 单独落盘自动档记忆水位（节流写入，避免触碰密码等其他设置项）。
+  Future<void> saveAutoJitterMemory({
+    required double? targetMs,
+    required int? savedAtMs,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (targetMs == null || savedAtMs == null) {
+        await prefs.remove(_kAutoJitterMemoryMs);
+        await prefs.remove(_kAutoJitterMemorySavedAtMs);
+      } else {
+        await prefs.setDouble(_kAutoJitterMemoryMs, targetMs);
+        await prefs.setInt(_kAutoJitterMemorySavedAtMs, savedAtMs);
+      }
+    } on Object catch (error) {
+      debugPrint('SettingsStore: saveAutoJitterMemory failed: $error');
     }
   }
 

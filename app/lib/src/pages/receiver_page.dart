@@ -131,6 +131,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
   @override
   void dispose() {
     _poll?.cancel();
+    _settings.flushAutoJitterMemory();
     _settings.removeListener(_syncFromSettings);
     _groupCtrl.dispose();
     _passwordCtrl.dispose();
@@ -158,6 +159,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
         group: _settings.effectiveGroupName,
         password: _settings.groupPassword,
         outputDevice: _settings.outputDevice,
+        autoSeedMs: _settings.effectiveAutoJitterSeedMs,
       );
     } on Object catch (error) {
       debugPrint('ReceiverPage: auto start failed: $error');
@@ -313,6 +315,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
     setState(() => _busy = true);
     try {
       if (running) {
+        _settings.flushAutoJitterMemory();
         await bridge.stopReceiver();
       } else {
         await bridge.startReceiver(
@@ -321,6 +324,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
           group: _settings.effectiveGroupName,
           password: _settings.groupPassword,
           outputDevice: _settings.outputDevice,
+          autoSeedMs: _settings.effectiveAutoJitterSeedMs,
         );
       }
       if (Platform.isAndroid && !isFlutterTestRun) {
@@ -340,6 +344,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
     final s = _settings.strings;
     setState(() => _busy = true);
     try {
+      _settings.flushAutoJitterMemory();
       await bridge.stopReceiver();
       await bridge.startReceiver(
         deviceName: _settings.effectiveDeviceName,
@@ -347,6 +352,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
         group: _settings.effectiveGroupName,
         password: _settings.groupPassword,
         outputDevice: _settings.outputDevice,
+        autoSeedMs: _settings.effectiveAutoJitterSeedMs,
       );
     } on Object catch (error) {
       if (!mounted) return;
@@ -419,10 +425,12 @@ class _ReceiverPageState extends State<ReceiverPage> {
     final settings = context.watch<SettingsController>();
     final s = settings.strings;
 
+    final autoIdleTargetMs =
+        settings.effectiveAutoJitterSeedMs ?? autoJitterStartMs;
     final initialSnapshot = ReceiverSnapshot(
       running: false,
       jitterTargetMs: settings.jitterTier.isAuto
-          ? autoJitterStartMs
+          ? autoIdleTargetMs
           : settings.jitterTier.targetMs,
       sources: const [],
     );
@@ -436,6 +444,9 @@ class _ReceiverPageState extends State<ReceiverPage> {
 
         // 运行态切换时自动折叠/展开运行设置，并启停设备轮询。
         if (running != _lastRunning) {
+          if (_lastRunning && !running) {
+            _settings.flushAutoJitterMemory();
+          }
           _lastRunning = running;
           _settingsExpanded = !running;
           _syncPolling(running);
@@ -446,11 +457,15 @@ class _ReceiverPageState extends State<ReceiverPage> {
         final liveTargets = rs.sources
             .map((x) => x.targetMs)
             .where((x) => x > 0);
+        if (running && autoTier && liveTargets.isNotEmpty) {
+          final maxTarget = liveTargets.reduce((a, b) => a > b ? a : b);
+          _settings.recordAutoJitterTarget(maxTarget);
+        }
         final double targetMs;
         if (autoTier) {
           targetMs = liveTargets.isNotEmpty
               ? liveTargets.reduce((a, b) => a + b) / liveTargets.length
-              : (running ? rs.jitterTargetMs : autoJitterStartMs);
+              : (running ? rs.jitterTargetMs : autoIdleTargetMs);
         } else {
           targetMs = rs.jitterTargetMs;
         }
@@ -808,6 +823,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
                     HbSettingsRow(
                       title: s.autoReceiveOnLaunch,
                       description: s.autoReceiveOnLaunchDesc,
+                      compactControl: true,
                       control: HbSwitch(
                         key: receiverAutoStartKey,
                         value: settings.autoReceiveOnLaunch,
