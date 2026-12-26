@@ -90,6 +90,7 @@ class SettingsPage extends StatelessWidget {
             HbSettingsRow(
               title: s.autoReceiveOnLaunch,
               description: s.autoReceiveOnLaunchDesc,
+              compactControl: true,
               control: HbSwitch(
                 key: const Key('settings.autoReceiveOnLaunch'),
                 value: settings.autoReceiveOnLaunch,
@@ -100,6 +101,7 @@ class SettingsPage extends StatelessWidget {
             HbSettingsRow(
               title: s.autoStart,
               description: s.autoStartHint,
+              compactControl: true,
               control: HbSwitch(
                 key: const Key('settings.autoStart'),
                 value: false,

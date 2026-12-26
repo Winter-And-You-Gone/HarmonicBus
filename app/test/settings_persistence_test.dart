@@ -294,6 +294,130 @@ void main() {
       },
     );
   });
+
+  group('自动档冷启动缓冲记忆持久化', () {
+    test('变化 ≥5ms 才节流落盘，停止 flush 落最后差值，重启后 24h 内复用', () async {
+      SharedPreferences.setMockInitialValues({});
+      var fakeNow = DateTime.utc(2026, 12, 27, 2, 0);
+      final bridge = MockBridge();
+      addTearDown(bridge.dispose);
+      final ctrl = SettingsController(bridge: bridge, now: () => fakeNow);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+
+      expect(ctrl.effectiveAutoJitterSeedMs, isNull);
+
+      // 小幅波动（<5ms）不写盘。
+      ctrl.recordAutoJitterTarget(22.0);
+      await ctrl.flush();
+      var prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble('settings.autoJitterMemoryMs'), isNull);
+
+      // 抬到 125ms（变化 >= 5ms）立刻节流落盘。
+      ctrl.recordAutoJitterTarget(125.0);
+      await ctrl.flush();
+      expect(prefs.getDouble('settings.autoJitterMemoryMs'), 125.0);
+
+      // 小幅变化 127ms 不立刻写盘，flushAutoJitterMemory 才落盘。
+      ctrl.recordAutoJitterTarget(127.0);
+      await ctrl.flush();
+      expect(prefs.getDouble('settings.autoJitterMemoryMs'), 125.0);
+      ctrl.flushAutoJitterMemory();
+      await ctrl.flush();
+      expect(prefs.getDouble('settings.autoJitterMemoryMs'), 127.0);
+
+      // 重启加载（1 小时后，24h 有效期内）应复用 127ms。
+      fakeNow = fakeNow.add(const Duration(hours: 1));
+      final reloaded = SettingsController(bridge: bridge, now: () => fakeNow);
+      addTearDown(reloaded.dispose);
+      await reloaded.load();
+      expect(reloaded.effectiveAutoJitterSeedMs, 127.0);
+
+      // 超过 24h 后自动过期，回到默认冷启动。
+      fakeNow = fakeNow.add(const Duration(hours: 25));
+      expect(reloaded.effectiveAutoJitterSeedMs, isNull);
+    });
+
+    test('固定档（15/40/85）不受自动档记忆影响也不写入', () async {
+      SharedPreferences.setMockInitialValues({});
+      final bridge = MockBridge();
+      addTearDown(bridge.dispose);
+      final ctrl = SettingsController(bridge: bridge);
+      addTearDown(ctrl.dispose);
+      await ctrl.load();
+
+      for (final tier in [
+        JitterTier.wired,
+        JitterTier.wifi,
+        JitterTier.stable,
+      ]) {
+        ctrl.jitterTier = tier;
+        ctrl.recordAutoJitterTarget(130.0);
+        ctrl.flushAutoJitterMemory();
+        await ctrl.flush();
+        expect(ctrl.effectiveAutoJitterSeedMs, isNull);
+      }
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble('settings.autoJitterMemoryMs'), isNull);
+    });
+  });
+
+  testWidgets('设置页 360px 窄屏排版无溢出且左侧文字不被挤压成竖条', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final bridge = MockBridge();
+    addTearDown(bridge.dispose);
+    final settings = SettingsController(bridge: bridge);
+    addTearDown(settings.dispose);
+    await settings.load();
+
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(HarmonicBusApp(bridge: bridge, settings: settings));
+    await tester.tap(find.byKey(navSettingsKey));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+
+    // 窄屏下下拉/输入行上下堆叠：副标题与控件各占宽敞整行，不再挤成 96px 竖条。
+    final themeDescRect = tester.getRect(find.text(settings.strings.themeDesc));
+    final themeCtrlRect = tester.getRect(
+      find.byKey(const Key('settings.theme')),
+    );
+    expect(
+      themeDescRect.width,
+      greaterThan(180),
+      reason: '360px 下外观副标题应占满舒展宽度，实际 ${themeDescRect.width}',
+    );
+    expect(
+      themeCtrlRect.top,
+      greaterThanOrEqualTo(themeDescRect.bottom),
+      reason: '360px 下下拉框应位于标题/副标题下方',
+    );
+
+    // 开关行保持单行左右紧凑排布：标题不折成多行，开关贴右。
+    final autoRxTitleRect = tester.getRect(
+      find.text(settings.strings.autoReceiveOnLaunch),
+    );
+    final autoRxSwitchRect = tester.getRect(
+      find.byKey(const Key('settings.autoReceiveOnLaunch')),
+    );
+    expect(autoRxTitleRect.width, greaterThan(90), reason: '开关行标题应有充裕宽度');
+    expect(
+      autoRxTitleRect.height,
+      lessThan(28),
+      reason: '「启动时自动接收」应保持单行，实际高 ${autoRxTitleRect.height}',
+    );
+    expect(
+      autoRxSwitchRect.left,
+      greaterThan(autoRxTitleRect.right),
+      reason: '开关应保持在标题右侧',
+    );
+  });
 }
 
 class _MemorySecretStore implements SecretStore {

@@ -212,11 +212,21 @@ impl SourceRt {
     }
 
     /// 槽位被新流复用（epoch 变化）：清缓冲、复位 PI/包络/统计。容量保留，不 realloc。
-    pub(super) fn reset(&mut self, epoch: u32) {
+    ///
+    /// 自适应模式允许调用方带入当前记忆/初始目标（`initial_auto_target_ms`），
+    /// 避免首包入环时把已注入的冷启动水位硬重置回 `start_ms`。固定档位始终使用 `start_ms`。
+    pub(super) fn reset(&mut self, epoch: u32, initial_auto_target_ms: Option<f32>) {
         self.epoch_seen = epoch;
-        // 新的一代流：目标回到本引擎的初始值，别继承上一代被抬高的水位。
-        self.target_ms = self.start_ms;
-        self.target_frames = frames_from_ms(self.start_ms);
+        let init_ms = if self.auto_target {
+            initial_auto_target_ms
+                .filter(|ms| ms.is_finite() && *ms > 0.0)
+                .map(|ms| ms.min(self.max_target_ms))
+                .unwrap_or(self.start_ms)
+        } else {
+            self.start_ms
+        };
+        self.target_ms = init_ms;
+        self.target_frames = frames_from_ms(init_ms);
         self.fifo.clear();
         self.ready.clear();
         self.resampler.reset();
@@ -525,6 +535,23 @@ impl SlotInfo {
             last_tail: [0.0; PLC_FADE_OUT_FRAMES * 2],
             last_tail_frames: 0,
             dtx_silent: false,
+        }
+    }
+
+    /// 注入自适应冷启动记忆水位：高于常态上限（AUTO_MAX_MS）时同步抬升
+    /// `auto_ceiling_ms` 与 `spike_hold_ms`，保留 180s 保持 + 0.5ms/s 慢衰减机制。
+    pub(super) fn apply_auto_seed(&mut self, seeded_ms: f32) {
+        self.start_ms = seeded_ms;
+        self.auto_target_ms = seeded_ms;
+        self.healthy_s = 0.0;
+        self.spike_quiet_s = 0.0;
+        if seeded_ms > AUTO_MAX_MS {
+            let capped = seeded_ms.min(AUTO_ELASTIC_MAX_MS);
+            self.auto_ceiling_ms = capped;
+            self.spike_hold_ms = capped;
+        } else {
+            self.auto_ceiling_ms = AUTO_MAX_MS;
+            self.spike_hold_ms = 0.0;
         }
     }
 

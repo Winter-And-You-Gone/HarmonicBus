@@ -122,6 +122,9 @@ class MockBridge implements HarmonicBusBridge {
     _discoveryCtrl.add(const []);
   }
 
+  /// 测试用：最近一次 `startReceiver` 传入的自动档冷启动记忆水位。
+  double? lastAutoSeedMs;
+
   @override
   Future<void> startReceiver({
     required String deviceName,
@@ -129,11 +132,20 @@ class MockBridge implements HarmonicBusBridge {
     String group = '',
     String password = '',
     String? outputDevice,
+    double? autoSeedMs,
   }) async {
     final startError = receiverStartError;
     if (startError != null) throw startError;
+    lastAutoSeedMs = autoSeedMs;
     _receiverRunning = true;
-    _targetMs = _jitterOverrideMs ?? jitterTier.targetMs;
+    final fallbackTarget =
+        jitterTier.isAuto &&
+            autoSeedMs != null &&
+            autoSeedMs.isFinite &&
+            autoSeedMs >= autoJitterStartMs
+        ? autoSeedMs.clamp(autoJitterStartMs, autoJitterMaxMs).toDouble()
+        : jitterTier.targetMs;
+    _targetMs = _jitterOverrideMs ?? fallbackTarget;
     _jitterOverrideMs = null; // 覆盖只消费一次（Rust 在 start 成功后清除）
     _tick = 0;
     // 模拟两个采集端；名称即 hello.name 回填后的展示名（mock 固定值）。

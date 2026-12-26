@@ -188,7 +188,7 @@ const AUTO_MAX_MS: f32 = 60.0;
 /// （如手机 5GHz Wi-Fi 周期性 90–120ms 扫描停顿）时，临时放宽至此上限；
 /// 静态预分配 FIFO 容量 = 2×150+60 = 360ms（≈135 KiB/槽，8 槽共 ≈1.08 MiB），RT 零分配。
 /// 正常有线/无尖峰 5GHz 不会触发。
-const AUTO_ELASTIC_MAX_MS: f32 = 150.0;
+pub const AUTO_ELASTIC_MAX_MS: f32 = 150.0;
 /// 触发上限放宽所需的连续/累计欠载 boost 次数。
 const AUTO_ELASTIC_UNDERRUN_TRIGGER: u32 = 3;
 /// 视为“高丢包”的单 tick 区间丢包率阈值（%）。

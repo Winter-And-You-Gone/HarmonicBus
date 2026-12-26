@@ -16,6 +16,9 @@ const double maxGainDb = 12.0;
 /// 引擎给出逐源实测目标之前，界面一律显示这个起始值。
 const double autoJitterStartMs = 20.0;
 
+/// 自适应档冷启动记忆水位的上限（ms），对齐 hb_core 的 AUTO_ELASTIC_MAX_MS。
+const double autoJitterMaxMs = 150.0;
+
 /// 抖动缓冲档位（docs/protocol.md §3：wired 15ms / wifi 40ms / stable 85ms
 /// 目标水位）。stable 供 Wi-Fi 链路有周期性停顿（扫描/省电）时使用。
 enum JitterTier {
@@ -284,6 +287,7 @@ abstract class HarmonicBusBridge {
     String group = '',
     String password = '',
     String? outputDevice,
+    double? autoSeedMs,
   });
 
   Future<void> stopReceiver();

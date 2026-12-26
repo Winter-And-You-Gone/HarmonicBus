@@ -2963,3 +2963,152 @@ fn replay_dtx_pause_and_resume_does_not_trigger_spike_memory() {
         st.target_ms
     );
 }
+
+#[test]
+fn auto_seeded_cold_start_absorbs_first_second_110ms_spike_zero_under_zero_over() {
+    // 自动档冷启动注入记忆水位 125ms：第 1 秒即遭遇 110ms 双向 Wi-Fi 尖峰，
+    // 必须零欠载（under == 0）、零溢出（over == 0）。
+    let (mut e, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    e.seed_auto_target_ms(125.0);
+    assert_eq!(e.learned_auto_target_ms(), Some(125.0));
+
+    let mut out = vec![0.0f32; 240 * 2]; // 5ms 回调粒度
+    let base = 10_000_000u64;
+    let total_ms = 5_000u64;
+    let spike_start_ms = 1_000u64;
+    let spike_dur_ms = 110u64;
+    let mut seq = 0u32;
+    let mut next_pkt_ns = base;
+    let mut held: Vec<(Vec<u8>, u64)> = Vec::new();
+
+    for t_ms in (0..total_ms).step_by(5) {
+        let t_ns = base + t_ms * 1_000_000;
+        let in_spike = t_ms >= spike_start_ms && t_ms < spike_start_ms + spike_dur_ms;
+        while next_pkt_ns <= t_ns {
+            let pkt = audio_pkt(1, seq, next_pkt_ns, &[0.1f32; SAMPLES_PER_PKT]);
+            seq += 1;
+            if in_spike {
+                held.push((pkt, next_pkt_ns));
+            } else {
+                e.on_udp_packet_stamped(&pkt, t_ns);
+            }
+            next_pkt_ns += STEP_NS;
+        }
+        if !in_spike && !held.is_empty() {
+            for (pkt, _) in held.drain(..) {
+                e.on_udp_packet_stamped(&pkt, t_ns);
+            }
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if t_ms > 0 && t_ms % 1000 == 0 {
+            let _ = e.events();
+        }
+    }
+
+    let st = &e.stats()[0];
+    assert_eq!(st.underruns, 0, "125ms 冷启动遇 110ms 尖峰不得欠载");
+    assert_eq!(st.overruns, 0, "125ms 冷启动遇 110ms 尖峰不得溢出");
+    assert!(
+        st.target_ms >= 120.0,
+        "记忆水位在保持期内应维持在 ~125ms，实际 {}ms",
+        st.target_ms
+    );
+}
+
+#[test]
+fn auto_seeded_target_decays_smoothly_on_clean_wired_link() {
+    // 从 125ms 记忆冷启动切到纯平稳低抖动有线网：保持期满后必须缓慢平滑回落至低延迟，
+    // 不能永久锁死在 125ms，且全程 0 欠载 0 溢出。
+    let (mut e, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    e.seed_auto_target_ms(125.0);
+
+    let mut out = vec![0.0f32; 480 * 2]; // 10ms 回调粒度
+    let mut rng = XorShift::new(0xBEEF_4321);
+    let base = 10_000_000u64;
+    // 5s 预热 + 180s 保持 + 250s 按 0.5ms/s 衰减 + 15s 余量 = 450s
+    let total_ms = 450_000u64;
+    let mut seq = 0u32;
+    let mut next_pkt_ns = base;
+
+    for t_ms in (0..total_ms).step_by(10) {
+        let t_ns = base + t_ms * 1_000_000;
+        while next_pkt_ns <= t_ns {
+            let jitter_ns = (rng.f64() * 500_000.0) as u64; // 0..0.5ms
+            let pkt = audio_pkt(1, seq, next_pkt_ns, &[0.1f32; SAMPLES_PER_PKT]);
+            e.on_udp_packet_stamped(&pkt, next_pkt_ns + jitter_ns);
+            seq += 1;
+            next_pkt_ns += STEP_NS;
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        if t_ms > 0 && t_ms % 1000 == 0 {
+            let _ = e.events();
+        }
+    }
+
+    let st = &e.stats()[0];
+    assert_eq!(st.underruns, 0, "平滑衰减过程不得欠载");
+    assert_eq!(st.overruns, 0, "平滑衰减过程不得溢出");
+    assert!(
+        st.target_ms <= 25.0,
+        "平稳有线网持续无尖峰后应自然回落到低延迟（≤25ms），实际 {}ms",
+        st.target_ms
+    );
+    assert_eq!(
+        e.learned_auto_target_ms(),
+        Some(AUTO_START_MS),
+        "可持久化记忆水位应随衰减回落到下限 {AUTO_START_MS}ms"
+    );
+}
+
+#[test]
+fn auto_same_session_reconnect_preserves_learned_target() {
+    // 同一 ReceiverEngine 会话内同源断线重连（release_source → 新流加入），
+    // 不得把已学到/注入的自动档水位硬重置回 20ms。
+    let (mut e, mut rt) = ReceiverEngine::new(cfg_auto(AUTO_START_MS));
+    e.seed_auto_target_ms(120.0);
+
+    let mut out = vec![0.0f32; SEG_FRAMES * 2];
+    e.on_udp_packet_stamped(
+        &audio_pkt(1, 0, 1_000_000, &[0.1; SAMPLES_PER_PKT]),
+        1_000_000,
+    );
+    rt.mix_into(&mut out);
+    assert!((rt.slots[0].target_ms - 120.0).abs() < 0.01);
+
+    e.release_source(1);
+    e.on_udp_packet_stamped(
+        &audio_pkt(2, 0, 2_000_000, &[0.1; SAMPLES_PER_PKT]),
+        2_000_000,
+    );
+    rt.mix_into(&mut out);
+    assert!(
+        (rt.slots[0].target_ms - 120.0).abs() < 0.01,
+        "同会话重连应沿用 120ms 记忆水位，实际 {}ms",
+        rt.slots[0].target_ms
+    );
+}
+
+#[test]
+fn fixed_tiers_ignore_auto_seed_completely() {
+    // 固定档（15/40/85）完全不受自动档记忆注入影响。
+    for tier in [15.0f32, 40.0, 85.0] {
+        let (mut e, mut rt) = ReceiverEngine::new(cfg(tier));
+        e.seed_auto_target_ms(125.0);
+        assert_eq!(e.learned_auto_target_ms(), None);
+
+        let mut out = vec![0.0f32; SEG_FRAMES * 2];
+        e.on_udp_packet_stamped(
+            &audio_pkt(1, 0, 1_000_000, &[0.1; SAMPLES_PER_PKT]),
+            1_000_000,
+        );
+        rt.mix_into(&mut out);
+        let st = &e.stats()[0];
+        assert!(
+            (st.target_ms - tier).abs() < 0.01,
+            "固定档 {tier}ms 不得受记忆注入影响，实际 {}ms",
+            st.target_ms
+        );
+    }
+}

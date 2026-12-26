@@ -223,15 +223,26 @@ class RealBridge implements HarmonicBusBridge {
     String group = '',
     String password = '',
     String? outputDevice,
+    double? autoSeedMs,
   }) async {
     final generation = ++_receiverGeneration;
     // UI 正常不会在运行中重复启动；防御性先停（Rust stop 幂等）。
     // Rust 的覆盖优先于本次档位参数（ReceiverSession::start 内已如此），
     // 本地先算出同一个值，供运行态快照回填。自适应档的档位参数是 -1 哨兵，
-    // 本地展示用起始提示值代替（-1 不进任何 UI 状态）。
+    // 若调用方传入持久化记忆水位 autoSeedMs（20..=150ms），编码为 -autoSeedMs
+    // 透传给 Rust resolve_jitter_request，本地展示同步用该值（-1 不进 UI）。
     final requested = jitterTier.targetMs;
+    final wireJitterMs = encodeStartJitterMs(
+      jitterTier,
+      autoSeedMs: autoSeedMs,
+    );
+    final seededDisplay =
+        jitterTier.isAuto && wireJitterMs <= -autoJitterStartMs
+        ? -wireJitterMs
+        : null;
     final target =
         _pendingJitterTargetMs ??
+        seededDisplay ??
         (requested < 0 ? autoJitterStartMs : requested);
     await _teardownReceiver();
     if (_disposed || generation != _receiverGeneration) return;
@@ -248,7 +259,7 @@ class RealBridge implements HarmonicBusBridge {
     try {
       session = await gen.ReceiverSession.startWithOutput(
         name: deviceName,
-        jitterMs: jitterTier.targetMs,
+        jitterMs: wireJitterMs,
         group: group,
         password: password,
         outputDevice: outputDevice,
@@ -401,8 +412,10 @@ class RealBridge implements HarmonicBusBridge {
     // 原值透传给 Rust：负数是"开自适应"的哨兵，由引擎侧解释。
     gen.setJitterTargetNow(jitterMs: jitterMs);
     // 本地状态只存展示值：哨兵/越界值不许进 UI（clamp 会把 -1 变成 2ms）。
+    // 负数在 Rust 侧清除固定覆盖，本地同步清 _pendingJitterTargetMs，
+    // 避免覆盖掉下次自动档启动的记忆水位。
     final target = resolveJitterTargetMs(jitterMs);
-    _pendingJitterTargetMs = target;
+    _pendingJitterTargetMs = jitterMs < 0 ? null : target;
     // 运行中：hb_core 在会话构造期固定水位，保持当前会话的实际目标；
     // 新档位留给下一次 start（停止时由 _teardownReceiver 切到停止态快照）。
     if (_receiver != null) return;
@@ -414,6 +427,20 @@ class RealBridge implements HarmonicBusBridge {
         sources: const [],
       ),
     );
+  }
+
+  /// 编码 `startWithOutput(jitterMs: ...)` 的 FFI 参数：
+  /// 固定档原样透传（15/40/85）；自动档若带有效记忆水位（>20ms），
+  /// 编码为 `-clamped`（-20..-150），否则保持 `-1` 默认冷启动。
+  @visibleForTesting
+  static double encodeStartJitterMs(JitterTier tier, {double? autoSeedMs}) {
+    if (!tier.isAuto) return tier.targetMs;
+    if (autoSeedMs != null &&
+        autoSeedMs.isFinite &&
+        autoSeedMs > autoJitterStartMs) {
+      return -autoSeedMs.clamp(autoJitterStartMs, autoJitterMaxMs).toDouble();
+    }
+    return tier.targetMs;
   }
 
   /// 跨 FFI 的抖动目标值 → 本地展示值。负数是自适应哨兵（见

@@ -101,7 +101,13 @@ impl ReceiverRt {
             let s = &mut self.slots[idx];
             let epoch = sh.epoch.load(Ordering::Relaxed);
             if epoch != s.epoch_seen {
-                s.reset(epoch);
+                let init_auto = if s.auto_target && epoch != 0 {
+                    let req = f32::from_bits(sh.target_req_bits.load(Ordering::Relaxed));
+                    (req > 0.0).then_some(req)
+                } else {
+                    None
+                };
+                s.reset(epoch, init_auto);
                 if epoch == 0 {
                     // 槽位已回收前滞留的旧包，丢弃。
                     continue;
@@ -307,6 +313,9 @@ impl ReceiverRt {
 /// 接收端引擎（非 RT 端：网络线程独占，Send 非 Sync）。
 pub struct ReceiverEngine {
     cfg: EngineConfig,
+    /// 自动档记忆/注入的起步水位（ms，夹紧在 `[AUTO_START_MS, AUTO_ELASTIC_MAX_MS]`）。
+    /// 仅在 `cfg.auto_target == true` 时使用；固定档位始终为 `None`。
+    auto_seed_ms: Option<f32>,
     pub(super) shared: Arc<Vec<SlotShared>>,
     pub(super) producer: rtrb::Producer<PktMsg>,
     pub(super) slots: Box<[SlotInfo]>,
@@ -318,6 +327,9 @@ impl ReceiverEngine {
     pub fn new(cfg: EngineConfig) -> (Self, ReceiverRt) {
         let target_ms = clamp_target_ms(cfg.jitter_target_ms);
         let auto_target = cfg.auto_target;
+        let initial_seed = (auto_target && target_ms > super::AUTO_START_MS)
+            .then(|| target_ms.clamp(super::AUTO_START_MS, AUTO_ELASTIC_MAX_MS));
+        let start_ms = initial_seed.unwrap_or(target_ms);
         let shared: Arc<Vec<SlotShared>> =
             Arc::new((0..MAX_SOURCES).map(|_| SlotShared::default()).collect());
         for sh in shared.iter() {
@@ -328,10 +340,14 @@ impl ReceiverEngine {
         let (producer, consumer) = RingBuffer::new(RING_PKTS);
         let mut slots: Box<[SlotInfo]> = (0..MAX_SOURCES).map(|_| SlotInfo::new()).collect();
         for s in slots.iter_mut() {
-            // 控制器起点 = 配置的目标（用户可能选的是 40/85），
+            // 控制器起点 = 配置的目标（用户可能选的是 40/85，或自动档注入的记忆水位），
             // 否则第一次 tick 会把用户的选择拉回固定的 20ms。
-            s.start_ms = target_ms;
-            s.auto_target_ms = target_ms;
+            if let Some(seeded) = initial_seed {
+                s.apply_auto_seed(seeded);
+            } else {
+                s.start_ms = target_ms;
+                s.auto_target_ms = target_ms;
+            }
         }
         let engine = Self {
             shared: Arc::clone(&shared),
@@ -339,23 +355,55 @@ impl ReceiverEngine {
             slots,
             events: VecDeque::new(),
             cfg,
+            auto_seed_ms: initial_seed,
         };
         if auto_target {
             // 起点就是控制器的初始目标；先写入请求位，
             // 免得 RT 第一帧拿到 0 而跳回默认。
             for sh in shared.iter() {
                 sh.target_req_bits
-                    .store(target_ms.to_bits(), Ordering::Relaxed);
+                    .store(start_ms.to_bits(), Ordering::Relaxed);
+                sh.target_ms_bits
+                    .store(start_ms.to_bits(), Ordering::Relaxed);
             }
         }
         let rt = ReceiverRt {
             consumer,
             shared,
             slots: (0..MAX_SOURCES)
-                .map(|_| SourceRt::new(target_ms, auto_target))
+                .map(|_| SourceRt::new(start_ms, auto_target))
                 .collect(),
         };
         (engine, rt)
+    }
+
+    /// 注入自动档冷启动记忆水位（ms），夹紧在 `[AUTO_START_MS, AUTO_ELASTIC_MAX_MS]`（20–150ms）。
+    ///
+    /// 固定档（`auto_target == false`）或非有限值时静默忽略，绝不影响固定档行为。
+    /// RT 槽位已在构造时按 `AUTO_ELASTIC_MAX_MS` 静态预分配，本方法零 RT 分配。
+    pub fn seed_auto_target_ms(&mut self, target_ms: f32) {
+        if !self.cfg.auto_target || !target_ms.is_finite() {
+            return;
+        }
+        let seeded = target_ms.clamp(super::AUTO_START_MS, AUTO_ELASTIC_MAX_MS);
+        self.auto_seed_ms = Some(seeded);
+        for (s, sh) in self.slots.iter_mut().zip(self.shared.iter()) {
+            if !s.joined {
+                s.apply_auto_seed(seeded);
+                sh.target_req_bits
+                    .store(seeded.to_bits(), Ordering::Relaxed);
+                sh.target_ms_bits.store(seeded.to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// 返回当前自动档学到的可持久化目标水位（ms），夹紧在 `[AUTO_START_MS, AUTO_ELASTIC_MAX_MS]`。
+    /// 固定档或尚未学习/注入时返回 `None`。
+    pub fn learned_auto_target_ms(&self) -> Option<f32> {
+        if !self.cfg.auto_target {
+            return None;
+        }
+        self.auto_seed_ms
     }
 
     pub fn cfg(&self) -> &EngineConfig {
@@ -689,6 +737,16 @@ impl ReceiverEngine {
         self.shared[slot]
             .jitter_net_bits
             .store(info.jitter_net_ms.to_bits(), Ordering::Relaxed);
+        // 记住会话内学到的最高自动档目标（夹紧在 [AUTO_START_MS, AUTO_ELASTIC_MAX_MS]），
+        // 同源重连时直接沿用，同时随慢衰减自然回落。
+        let learned = self
+            .slots
+            .iter()
+            .filter(|s| s.joined)
+            .map(|s| s.auto_target_ms)
+            .fold(super::AUTO_START_MS, f32::max)
+            .clamp(super::AUTO_START_MS, AUTO_ELASTIC_MAX_MS);
+        self.auto_seed_ms = Some(learned);
     }
 
     /// 仅测试：模拟一次欠载事件（真实路径里由 RT 报 underruns）。
@@ -871,9 +929,18 @@ impl ReceiverEngine {
             return Some(i);
         }
         let i = self.slots.iter().position(|s| !s.joined)?;
+        let start = if self.cfg.auto_target {
+            self.auto_seed_ms
+                .unwrap_or_else(|| clamp_target_ms(self.cfg.jitter_target_ms))
+        } else {
+            clamp_target_ms(self.cfg.jitter_target_ms)
+        };
         let info = &mut self.slots[i];
         info.stream_id = id;
         info.reset_for_release();
+        if self.cfg.auto_target && start > super::AUTO_START_MS {
+            info.apply_auto_seed(start);
+        }
         info.joined = true; // reset_for_release 清了 joined，这里恢复
         info.epoch = info.epoch.wrapping_add(1);
         if info.epoch == 0 {
@@ -884,10 +951,10 @@ impl ReceiverEngine {
         self.shared[i].epoch.store(info.epoch, Ordering::Relaxed);
         // 复用槽位：共享侧的“上一代流”状态必须清掉。
         //
-        // 不清的话：新流会继承旧目标（旧流被抬高到 60ms 就一直 60ms），
-        // 旧欠载计数还会让 `events()` 第一次轮询误判“新流在欠载”，
+        // 不清的话：旧欠载计数会让 `events()` 第一次轮询误判“新流在欠载”，
         // 发一条 UnderrunBurst 并触发 +8ms boost。
-        let start = clamp_target_ms(self.cfg.jitter_target_ms);
+        // 目标水位使用 `start`：无记忆时回 `cfg.jitter_target_ms`（20ms），
+        // 自动档已注入或学到记忆水位时直接沿用，避免重连冷启动被第一下尖峰击穿。
         {
             let sh = &self.shared[i];
             sh.playing.store(false, Ordering::Relaxed);
