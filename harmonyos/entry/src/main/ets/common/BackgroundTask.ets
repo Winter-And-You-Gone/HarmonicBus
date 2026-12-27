@@ -12,6 +12,7 @@
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { netBoost } from '@kit.NetworkBoostKit';
 import { DiagnosticsLog } from './DiagnosticsLog';
 
 export type KeepAliveMode = 'audioRecording' | 'audioPlayback';
@@ -21,10 +22,18 @@ class KeepAlive {
   private users: number = 0;
   /** Non-null while a continuous task is requested or running. */
   private mode: KeepAliveMode | null = null;
+  /** Whether NetworkBoostKit realtimeVoice scene was entered. */
+  private netBoostEntered: boolean = false;
+  /** Whether NetworkBoostKit low-power mode was explicitly disabled. */
+  private lowPowerDisabled: boolean = false;
 
   /** Idempotent per session: call once when the session actually starts. */
   start(context: common.UIAbilityContext, mode: KeepAliveMode): void {
+    const firstUser = this.users === 0;
     this.users++;
+    if (firstUser) {
+      this.enterNetBoost();
+    }
     if (this.mode !== null) {
       return;
     }
@@ -59,7 +68,11 @@ class KeepAlive {
       return;
     }
     this.users--;
-    if (this.users > 0 || this.mode === null) {
+    if (this.users > 0) {
+      return;
+    }
+    this.leaveNetBoost();
+    if (this.mode === null) {
       return;
     }
     this.mode = null;
@@ -70,6 +83,72 @@ class KeepAlive {
       .catch((error: BusinessError) => {
         DiagnosticsLog.add(`keep-alive stop failed: ${error.code} ${error.message}`);
       });
+  }
+
+  /**
+   * 通知系统进入实时语音低延迟网络场景并关闭传输低功耗模式（best-effort）。
+   * 仅当设备具备 NetworkBoost.Core 能力时调用；失败优雅降级，绝不阻断推流/接收。
+   */
+  private enterNetBoost(): void {
+    if (!canIUse('SystemCapability.Communication.NetworkBoost.Core')) {
+      DiagnosticsLog.add('netboost enter=unsupported lowpower=unsupported');
+      return;
+    }
+    let enterStatus = 'skipped';
+    try {
+      netBoost.setSceneDesc({
+        scene: 'realtimeVoice',
+        sceneEvent: netBoost.SceneEvent.SCENE_EVENT_ENTER,
+      });
+      this.netBoostEntered = true;
+      enterStatus = 'ok';
+    } catch (error) {
+      const err = error as BusinessError;
+      enterStatus = `err(${err.code}:${err.message})`;
+    }
+    let lowPowerStatus = 'skipped';
+    try {
+      netBoost.setLowPowerMode(false);
+      this.lowPowerDisabled = true;
+      lowPowerStatus = 'off';
+    } catch (error) {
+      const err = error as BusinessError;
+      lowPowerStatus = `err(${err.code}:${err.message})`;
+    }
+    DiagnosticsLog.add(`netboost enter=${enterStatus} lowpower=${lowPowerStatus}`);
+  }
+
+  /** 退出实时语音场景并恢复低功耗传输默认状态（best-effort）。 */
+  private leaveNetBoost(): void {
+    if (!this.netBoostEntered && !this.lowPowerDisabled) {
+      return;
+    }
+    let leaveStatus = 'skipped';
+    if (this.netBoostEntered) {
+      this.netBoostEntered = false;
+      try {
+        netBoost.setSceneDesc({
+          scene: 'realtimeVoice',
+          sceneEvent: netBoost.SceneEvent.SCENE_EVENT_LEAVE,
+        });
+        leaveStatus = 'ok';
+      } catch (error) {
+        const err = error as BusinessError;
+        leaveStatus = `err(${err.code}:${err.message})`;
+      }
+    }
+    let lowPowerStatus = 'skipped';
+    if (this.lowPowerDisabled) {
+      this.lowPowerDisabled = false;
+      try {
+        netBoost.setLowPowerMode(true);
+        lowPowerStatus = 'on';
+      } catch (error) {
+        const err = error as BusinessError;
+        lowPowerStatus = `err(${err.code}:${err.message})`;
+      }
+    }
+    DiagnosticsLog.add(`netboost leave=${leaveStatus} lowpower=${lowPowerStatus}`);
   }
 }
 

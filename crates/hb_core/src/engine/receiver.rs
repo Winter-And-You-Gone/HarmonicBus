@@ -264,6 +264,9 @@ impl ReceiverRt {
             if dtx_seq != s.dtx_keepalive_seen {
                 s.dtx_keepalive_seen = dtx_seq;
                 s.silent_frames = 0;
+                if !s.active {
+                    s.ever_played = false;
+                }
             }
             if s.silent_frames >= GRACE_FRAMES {
                 sh.dormant_epoch.store(s.epoch_seen, Ordering::Relaxed);

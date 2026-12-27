@@ -120,8 +120,9 @@ pub(super) struct SourceRt {
     pub(super) active: bool,
     /// 本 epoch 内是否已经激活过一次（= 已经真正拉过音频）。
     ///
-    /// 只在第一次激活时置位，欠载/重缓冲不清零：一旦真正开始播放，之后的
-    /// 突发裁剪就是"抖动缓冲溢出"，要如实计入 `overruns`。
+    /// 正常欠载/重缓冲不清零（活流态突发裁剪必须如实计入 `overruns`）；
+    /// 仅在进入发送端 DTX 静音待机时复位，使长静音恢复后的首个冷启动突发
+    /// 像初次起播一样按预缓冲定位，不误计入 `overruns`。
     pub(super) ever_played: bool,
     /// 激活前回收掉的积压帧（预缓冲回收，不计入 `overruns`）。
     pub(super) preroll_discards: u64,
@@ -342,9 +343,12 @@ impl SourceRt {
             }
             if self.ready.len() < 2 {
                 // 欠载事件：本段剩余帧保持电平淡出，之后转入预缓冲静默。
-                // 若对端处于 DTX 静音省电态，这是合法排空而非网络欠载，不计 underruns。
+                // 若对端处于 DTX 静音省电态，这是合法排空而非网络欠载：不计 underruns，
+                // 并复位 ever_played，使静音恢复后的首个冷启动突发不误计 overruns。
                 self.active = false;
-                if !sh.dtx_silent.load(Ordering::Relaxed) {
+                if sh.dtx_silent.load(Ordering::Relaxed) {
+                    self.ever_played = false;
+                } else {
                     self.underruns += 1;
                 }
                 self.env_target = 0.0;

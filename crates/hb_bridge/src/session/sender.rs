@@ -41,6 +41,15 @@ const RING_FRAMES: usize = 48_000;
 const SCRATCH_SAMPLES: usize = 16_384;
 /// Monitor poll tick (control events → connection view).
 const MONITOR_TICK: Duration = Duration::from_millis(100);
+/// Maximum packets emitted from one `push_pcm` call without inter-batch pacing
+/// (4 × 2.5 ms = 10 ms, matching Windows WASAPI cadence — zero change on Windows).
+const PACING_BURST_THRESHOLD: usize = 4;
+/// Delay between the two halves of an oversized capture chunk (e.g. OHOS
+/// `OH_AVScreenCapture` 20 ms = 8 packets → 4 + 4 spaced by 10 ms).
+const PACING_DELAY: Duration = Duration::from_millis(10);
+/// Wake-up slice during the pacing wait so stop or newly arrived chunks flush
+/// immediately instead of adding extra latency.
+const PACING_SLICE: Duration = Duration::from_millis(2);
 
 /// Where the PCM fed to `SenderEngine::push_pcm` comes from.
 #[derive(Debug, Clone)]
@@ -260,7 +269,7 @@ impl SenderCore {
                     // Video decoding (Douyin etc.) can starve a normal-priority
                     // thread for seconds; audio packetization must not be the
                     // one that yields. Same priority Android's audio threads use.
-                    #[cfg(target_os = "android")]
+                    #[cfg(any(target_os = "android", target_env = "ohos"))]
                     raise_sender_thread_priority();
                     let cfg = EngineConfig {
                         device_name: name,
@@ -312,9 +321,15 @@ impl SenderCore {
                             if let Some(e) = &mut engine {
                                 let target =
                                     SocketAddr::new(peer_ip, port_cur.load(Ordering::SeqCst));
-                                for pkt in e.push_pcm(&scratch, ts) {
-                                    let _ = audio.send_to(target, &pkt);
-                                }
+                                let pkts = e.push_pcm(&scratch, ts);
+                                send_packets_paced(
+                                    &pkts,
+                                    |pkt| {
+                                        let _ = audio.send_to(target, pkt);
+                                    },
+                                    || stop.load(Ordering::SeqCst) || ring_rx.pending_frames() > 0,
+                                    std::thread::sleep,
+                                );
                             }
                         } else {
                             std::thread::sleep(Duration::from_millis(1));
@@ -625,6 +640,40 @@ pub(crate) fn diagnostics_line() -> String {
     )
 }
 
+/// Send a `push_pcm` packet batch, splitting oversized chunks (`> 4` packets,
+/// e.g. OHOS 20 ms = 8 packets) into two halves spaced by 10 ms to match the
+/// 10 ms Windows WASAPI cadence without 2.5 ms high-frequency wakeups.
+///
+/// Immediately skips/aborts the wait if `should_flush_now()` returns `true`
+/// (stop requested or newer PCM chunks are already queued in the ring).
+fn send_packets_paced<P, F, C, S>(pkts: &[P], mut send: F, mut should_flush_now: C, mut sleep_fn: S)
+where
+    P: AsRef<[u8]>,
+    F: FnMut(&[u8]),
+    C: FnMut() -> bool,
+    S: FnMut(Duration),
+{
+    if pkts.len() <= PACING_BURST_THRESHOLD {
+        for pkt in pkts {
+            send(pkt.as_ref());
+        }
+        return;
+    }
+    let split = pkts.len() / 2;
+    for pkt in &pkts[..split] {
+        send(pkt.as_ref());
+    }
+    let mut remaining = PACING_DELAY;
+    while !remaining.is_zero() && !should_flush_now() {
+        let step = remaining.min(PACING_SLICE);
+        sleep_fn(step);
+        remaining = remaining.saturating_sub(step);
+    }
+    for pkt in &pkts[split..] {
+        send(pkt.as_ref());
+    }
+}
+
 /// Android: raise the calling thread to `THREAD_PRIORITY_AUDIO` (-16), the
 /// same value `android.os.Process.setThreadPriority` uses. `setpriority` on
 /// the thread id is allowed for an app's own threads and needs no permission.
@@ -633,6 +682,49 @@ fn raise_sender_thread_priority() {
     unsafe {
         let tid = libc::gettid();
         let _ = libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, -16);
+    }
+}
+
+/// HarmonyOS: raise the sender thread via native `OH_QoS_SetThreadQoS`
+/// (`QOS_USER_INTERACTIVE`), with `setpriority(-16)` as best-effort fallback.
+#[cfg(target_env = "ohos")]
+fn raise_sender_thread_priority() {
+    const QOS_USER_INTERACTIVE: i32 = 5;
+    #[link(name = "qos")]
+    unsafe extern "C" {
+        fn OH_QoS_SetThreadQoS(level: i32) -> i32;
+    }
+    #[link(name = "hilog_ndk.z")]
+    unsafe extern "C" {
+        fn OH_LOG_Print(
+            log_type: i32,
+            level: i32,
+            domain: u32,
+            tag: *const core::ffi::c_char,
+            fmt: *const core::ffi::c_char,
+            ...
+        ) -> i32;
+    }
+    let qos_rc = unsafe { OH_QoS_SetThreadQoS(QOS_USER_INTERACTIVE) };
+    let nice_rc = unsafe {
+        let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+        libc::setpriority(libc::PRIO_PROCESS, tid, -16)
+    };
+    let msg = format!("hb_bridge tx: ohos sender qos={qos_rc} nice={nice_rc}");
+    eprintln!("{msg}");
+    if let Ok(c_msg) = std::ffi::CString::new(msg) {
+        const LOG_APP: i32 = 0;
+        const LOG_INFO: i32 = 4;
+        unsafe {
+            let _ = OH_LOG_Print(
+                LOG_APP,
+                LOG_INFO,
+                0x0201,
+                c"HarmonicBus".as_ptr(),
+                c"%{public}s".as_ptr(),
+                c_msg.as_ptr(),
+            );
+        }
     }
 }
 
@@ -660,4 +752,75 @@ fn open_capture(
     };
     let mut holder = ParkedCaptureTx { tx: Some(tx), park };
     hb_audio_win::start_loopback_capture(device.as_deref(), move |pcm, ts| holder.push(pcm, ts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_packets(n: usize) -> Vec<Vec<u8>> {
+        (0..n).map(|i| vec![i as u8]).collect()
+    }
+
+    #[test]
+    fn pacing_does_not_split_small_chunks() {
+        let pkts = dummy_packets(4);
+        let mut sent = Vec::new();
+        let mut slept = Duration::ZERO;
+        send_packets_paced(&pkts, |p| sent.push(p[0]), || false, |d| slept += d);
+        assert_eq!(sent, vec![0, 1, 2, 3]);
+        assert_eq!(slept, Duration::ZERO);
+    }
+
+    #[test]
+    fn pacing_splits_eight_packets_into_two_batches_spaced_by_10ms() {
+        let pkts = dummy_packets(8);
+        let trace = std::cell::RefCell::new(Vec::<&'static str>::new());
+        let mut sent = Vec::new();
+        let mut slept = Duration::ZERO;
+        send_packets_paced(
+            &pkts,
+            |p| {
+                sent.push(p[0]);
+                trace.borrow_mut().push("send");
+            },
+            || false,
+            |d| {
+                slept += d;
+                trace.borrow_mut().push("sleep");
+            },
+        );
+        let trace = trace.into_inner();
+        assert_eq!(sent, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(slept, PACING_DELAY);
+        // First 4 sends happen before any sleep; remaining 4 after all sleeps.
+        assert_eq!(&trace[..4], &["send", "send", "send", "send"]);
+        assert_eq!(&trace[trace.len() - 4..], &["send", "send", "send", "send"]);
+        assert!(trace[4..trace.len() - 4].iter().all(|&t| t == "sleep"));
+    }
+
+    #[test]
+    fn pacing_skips_sleep_when_backlog_or_stop_is_set() {
+        let pkts = dummy_packets(8);
+        let mut sent = Vec::new();
+        let mut slept = Duration::ZERO;
+        send_packets_paced(&pkts, |p| sent.push(p[0]), || true, |d| slept += d);
+        assert_eq!(sent, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(slept, Duration::ZERO);
+    }
+
+    #[test]
+    fn pacing_aborts_wait_early_when_flush_triggers_mid_delay() {
+        let pkts = dummy_packets(8);
+        let mut sent = Vec::new();
+        let sleeps = std::cell::Cell::new(0usize);
+        send_packets_paced(
+            &pkts,
+            |p| sent.push(p[0]),
+            || sleeps.get() >= 1,
+            |_| sleeps.set(sleeps.get() + 1),
+        );
+        assert_eq!(sent, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(sleeps.get(), 1);
+    }
 }

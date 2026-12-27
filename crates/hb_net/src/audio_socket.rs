@@ -29,6 +29,9 @@ const DATAGRAM_CAP: usize = 2048;
 /// [`AudioSocket::recv_buffer`].
 const RECV_BUF_TARGET: usize = 512 * 1024;
 
+/// DSCP EF (46 << 2 = 0xB8) → WMM `AC_VO` voice queue on 5 GHz Wi-Fi APs.
+const DSCP_EF_TOS: u32 = 0xB8;
+
 /// Shared allow list of `stream_id`s that may reach the engine. The host
 /// updates it from control-plane events (`SourceJoined` / `SourceExpired`…),
 /// and may additionally pin each stream to its expected source IP via
@@ -126,6 +129,8 @@ pub struct AudioSocket {
     dropped: AtomicU64,
     /// SO_RCVBUF as the OS actually granted it (may differ from the target).
     recv_buf: usize,
+    /// Best-effort IP_TOS / IPV6_TCLASS read back after requesting DSCP EF (0xB8).
+    dscp_tos: Option<u32>,
 }
 
 impl AudioSocket {
@@ -141,11 +146,13 @@ impl AudioSocket {
         #[cfg(windows)]
         disable_udp_conn_reset(&sock);
         let recv_buf = tune_recv_buffer(&sock);
+        let dscp_tos = tune_dscp_ef(&sock);
         Ok(Self {
             sock,
             stop: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
             recv_buf,
+            dscp_tos,
         })
     }
 
@@ -154,6 +161,12 @@ impl AudioSocket {
     /// the engine ring alone).
     pub fn recv_buffer(&self) -> usize {
         self.recv_buf
+    }
+
+    /// IP_TOS / IPV6_TCLASS value read back after best-effort DSCP EF (`0xB8`)
+    /// setup, or `None` if the platform rejected or did not report it.
+    pub fn dscp_tos(&self) -> Option<u32> {
+        self.dscp_tos
     }
 
     /// Local bound address (resolves the ephemeral port chosen by `:0`).
@@ -257,6 +270,86 @@ fn tune_recv_buffer(sock: &UdpSocket) -> usize {
     let s2: socket2::SockRef = sock.into();
     let _ = s2.set_recv_buffer_size(RECV_BUF_TARGET);
     s2.recv_buffer_size().unwrap_or(0)
+}
+
+/// Best-effort DSCP EF (`0xB8`, WMM `AC_VO`) on the UDP audio socket.
+///
+/// Windows silently ignores or rejects `IP_TOS` depending on policy, so errors
+/// never fail socket binding. On Unix/Android/HarmonyOS, emits one concise
+/// diagnostic line so field verification can confirm whether the kernel accepted
+/// the marking.
+fn tune_dscp_ef(sock: &UdpSocket) -> Option<u32> {
+    let s2: socket2::SockRef = sock.into();
+    let is_v6 = sock.local_addr().is_ok_and(|a| a.is_ipv6());
+
+    let (set_res, read_back) = if is_v6 {
+        #[cfg(unix)]
+        {
+            let v6_res = s2.set_tclass_v6(DSCP_EF_TOS);
+            // Dual-stack IPv6 sockets also carry IPv4-mapped datagrams.
+            let _ = s2.set_tos_v4(DSCP_EF_TOS);
+            let actual = s2.tclass_v6().ok();
+            (v6_res, actual)
+        }
+        #[cfg(not(unix))]
+        {
+            let v4_res = s2.set_tos_v4(DSCP_EF_TOS);
+            let actual = s2.tos_v4().ok();
+            (v4_res, actual)
+        }
+    } else {
+        let v4_res = s2.set_tos_v4(DSCP_EF_TOS);
+        let actual = s2.tos_v4().ok();
+        (v4_res, actual)
+    };
+
+    #[cfg(not(windows))]
+    {
+        let status = match (&set_res, read_back) {
+            (Ok(()), Some(v)) => format!("ok actual=0x{v:02x}"),
+            (Ok(()), None) => "ok actual=unknown".to_owned(),
+            (Err(e), _) => format!("err({e})"),
+        };
+        let msg = format!("hb_net: audio_socket dscp_ef(0x{DSCP_EF_TOS:02x}) v6={is_v6} {status}");
+        eprintln!("{msg}");
+        #[cfg(target_env = "ohos")]
+        ohos_hilog_info(&msg);
+    }
+
+    #[cfg(windows)]
+    let _ = &set_res;
+
+    set_res.ok().and(read_back)
+}
+
+#[cfg(target_env = "ohos")]
+fn ohos_hilog_info(msg: &str) {
+    use std::ffi::CString;
+    #[link(name = "hilog_ndk.z")]
+    unsafe extern "C" {
+        fn OH_LOG_Print(
+            log_type: i32,
+            level: i32,
+            domain: u32,
+            tag: *const core::ffi::c_char,
+            fmt: *const core::ffi::c_char,
+            ...
+        ) -> i32;
+    }
+    const LOG_APP: i32 = 0;
+    const LOG_INFO: i32 = 4;
+    if let Ok(c_msg) = CString::new(msg) {
+        unsafe {
+            let _ = OH_LOG_Print(
+                LOG_APP,
+                LOG_INFO,
+                0x0201,
+                c"HarmonicBus".as_ptr(),
+                c"%{public}s".as_ptr(),
+                c_msg.as_ptr(),
+            );
+        }
+    }
 }
 
 /// Windows: turn off the per-socket `WSAECONNRESET` behavior. An ICMP
@@ -464,6 +557,19 @@ mod tests {
             "rcvbuf={}",
             srv.recv_buffer()
         );
+    }
+
+    #[test]
+    fn bind_applies_dscp_ef_best_effort_without_failing() {
+        let srv = AudioSocket::bind_addr("127.0.0.1:0").unwrap();
+        // Best-effort: on Windows policy may ignore IP_TOS; on Unix/Linux/Android/OHOS
+        // the kernel normally reflects 0xB8 (DSCP EF). Either way, bind must succeed
+        // and any reported value must be a valid 8-bit TOS field.
+        if let Some(tos) = srv.dscp_tos() {
+            assert!(tos <= 0xFF, "unexpected tos={tos:#x}");
+            #[cfg(unix)]
+            assert_eq!(tos, DSCP_EF_TOS);
+        }
     }
 
     #[test]

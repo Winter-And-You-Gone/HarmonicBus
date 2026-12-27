@@ -3112,3 +3112,80 @@ fn fixed_tiers_ignore_auto_seed_completely() {
         );
     }
 }
+
+#[test]
+fn dtx_resume_burst_does_not_count_overruns_while_live_burst_does() {
+    let (mut rx, mut rt) = ReceiverEngine::new(cfg(20.0));
+    let mut tx = SenderEngine::new(cfg(20.0), 1);
+    let chunk_frames = 480usize; // 10ms
+    let tone: Vec<f32> = (0..chunk_frames * 2)
+        .map(|i| if i % 2 == 0 { 0.25 } else { -0.25 })
+        .collect();
+    let silent = vec![0.0f32; chunk_frames * 2];
+    let mut out = vec![0.0f32; chunk_frames * 2];
+    let mut ts = 1_000_000u64;
+
+    // 1) 正常起播并稳定运行 1s。
+    for _ in 0..100 {
+        for pkt in tx.push_pcm(&tone, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        ts += 10_000_000;
+    }
+    assert!(rt.slots[0].active);
+    assert!(rt.slots[0].ever_played);
+    assert_eq!(rx.stats()[0].overruns, 0);
+
+    // 2) 连续 4s 静音进入 DTX 静音待机，RT 排空但无欠载。
+    for _ in 0..400 {
+        for pkt in tx.push_pcm(&silent, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        out.fill(0.0);
+        rt.mix_into(&mut out);
+        ts += 10_000_000;
+    }
+    assert!(tx.is_dtx_silent());
+    assert!(!rt.slots[0].active);
+    assert!(!rt.slots[0].ever_played);
+    assert_eq!(rx.stats()[0].underruns, 0);
+
+    // 3) 长静音恢复时一次性涌入 120ms 突发（远超 target + BURST_MARGIN_MS）：
+    //    应按冷启动预缓冲定位（计入 preroll_discards），不得误计入 overruns。
+    for _ in 0..12 {
+        for pkt in tx.push_pcm(&tone, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        ts += 10_000_000;
+    }
+    out.fill(0.0);
+    rt.mix_into(&mut out);
+    assert!(rt.slots[0].active);
+    assert!(rt.slots[0].ever_played);
+    assert!(
+        rt.slots[0].preroll_discards > 0,
+        "DTX 恢复突发应触发预缓冲裁剪"
+    );
+    let st_after_resume = &rx.stats()[0];
+    assert_eq!(
+        st_after_resume.overruns, 0,
+        "DTX 恢复首个冷启动突发不得误计入 overruns"
+    );
+    assert_eq!(st_after_resume.underruns, 0);
+
+    // 4) 活流态下再次注入 120ms 突发：必须正常触发裁剪并计入 overruns。
+    for _ in 0..12 {
+        for pkt in tx.push_pcm(&tone, ts) {
+            rx.on_udp_packet_stamped(&pkt, ts);
+        }
+        ts += 10_000_000;
+    }
+    out.fill(0.0);
+    rt.mix_into(&mut out);
+    assert!(
+        rx.stats()[0].overruns > 0,
+        "活流态连续突发必须正常计入 overruns"
+    );
+}

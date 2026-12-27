@@ -20,7 +20,7 @@ getrandom = "0.4"
 # UDP audio socket kernel tuning: SO_RCVBUF on the receiver (default 64 KiB
 # can overflow under 8-source bursts + thread preemption, same failure class
 # as the RING_PKTS incident). socket2 = zero-dep, portable.
-socket2 = { version = "0.6", default-features = false }
+socket2 = { version = "0.6", default-features = false, features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]
 # SIO_UDP_CONNRESET off: an ICMP port-unreachable from an earlier send turns
