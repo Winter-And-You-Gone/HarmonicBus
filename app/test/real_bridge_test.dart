@@ -42,9 +42,11 @@ void main() {
       expect(ui.driftPpm, -12.5);
     });
 
-    test('mapReceiverSnapshot：回填抖动目标水位，透传 running/sources', () {
+    test('mapReceiverSnapshot：回填抖动目标水位，透传 running/listener/sources', () {
       const genSnapshot = gen.ReceiverSnapshot(
         running: true,
+        listenerReady: false,
+        listenerError: '控制端口监听异常（EINVAL），正在自动恢复',
         maxArrivalGapMs: 412.5,
         avgArrivalGapMs: 3.2,
         maxIngressMs: 0.8,
@@ -88,6 +90,8 @@ void main() {
         jitterTargetMs: 15,
       );
       expect(ui.running, true);
+      expect(ui.listenerReady, false);
+      expect(ui.listenerError, '控制端口监听异常（EINVAL），正在自动恢复');
       expect(ui.jitterTargetMs, 15);
       expect(ui.sources.map((s) => s.streamId), [1, 2]);
       expect(ui.maxArrivalGapMs, 412.5);
@@ -108,6 +112,19 @@ void main() {
         'playback: restarts=2 rebuilding=false last_error=output stream error: Disconnected',
       );
       expect(RealBridge.extractPlaybackHealthLine('receiver: idle\n'), isNull);
+    });
+
+    test('extractReceiverBindSummary：提取接收端绑定地址与监听状态', () {
+      const diag =
+          'HarmonicBus v1.36.2\n'
+          'receiver: running=true ctrl=0.0.0.0:46000 audio=0.0.0.0:46001 '
+          'listener_ready=true listener_rebinds=0 listener_error=none jitter_target=40ms\n'
+          'sender: idle\n';
+      expect(
+        RealBridge.extractReceiverBindSummary(diag),
+        'ctrl=0.0.0.0:46000 audio=0.0.0.0:46001 listener_ready=true listener_rebinds=0',
+      );
+      expect(RealBridge.extractReceiverBindSummary('receiver: idle\n'), isNull);
     });
 
     test('resolveJitterTargetMs：auto 哨兵与越界值的本地展示值', () {

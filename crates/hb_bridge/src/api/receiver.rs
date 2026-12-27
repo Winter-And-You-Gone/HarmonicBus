@@ -244,8 +244,11 @@ impl ReceiverSession {
                 loop {
                     // 回环判定需要源 IP：把桥层记录的对端地址取一次快照。
                     let peers = shared.source_peers.lock().unwrap().clone();
+                    let listener_error = shared.listener_error.lock().unwrap().clone();
                     let snap = ReceiverSnapshot {
                         running: shared.running.load(Ordering::SeqCst),
+                        listener_ready: shared.listener_ready.load(Ordering::SeqCst),
+                        listener_error,
                         sources: shared
                             .sources
                             .lock()

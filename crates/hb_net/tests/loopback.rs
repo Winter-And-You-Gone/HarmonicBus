@@ -775,7 +775,7 @@ fn client_times_out_silent_server_and_reports_connect_failures() {
                     ClientEvent::Disconnected {
                         reason: ClientLossReason::Timeout,
                     } => saw_timeout = true,
-                    ClientEvent::ConnectFailed => saw_failed = true,
+                    ClientEvent::ConnectFailed { .. } => saw_failed = true,
                     _ => {}
                 }
             }
@@ -1179,10 +1179,14 @@ fn client_handshake_deadline_survives_a_flood_of_other_messages() {
     // 必然被越过，客户端应报 ConnectFailed。
     wait_until(3000, "ConnectFailed on flooded handshake", || {
         clock.advance_ns(100_000_000);
-        client
-            .poll_events()
-            .into_iter()
-            .any(|e| matches!(e, ClientEvent::ConnectFailed))
+        client.poll_events().into_iter().any(|e| {
+            matches!(
+                e,
+                ClientEvent::ConnectFailed {
+                    reason: hb_net::ConnectFailReason::Unreachable
+                }
+            )
+        })
     });
     client.shutdown();
     stop.store(true, Ordering::SeqCst);
@@ -1330,6 +1334,36 @@ fn shutdown_after_drop_session_still_delivers_the_bye_frame() {
     wait_until(2000, "closed after bye", || {
         fr.read_frame(&c, TICK).is_err()
     });
+}
+
+/// 回归（2026-12-27 现场）：目标主机在线但端口未监听（Windows 10061 / Linux
+/// ECONNREFUSED）必须上报 `ConnectFailReason::Refused`，与超时/不可达区分开。
+#[test]
+fn client_reports_refused_when_port_is_not_listening() {
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let cfg = ClientConfig {
+        backoff_initial: Duration::from_millis(20),
+        backoff_max: Duration::from_millis(40),
+        // Windows 对关闭端口约 ~2.0s 才上报 WSAECONNREFUSED，给足 3s 避免竞态超时。
+        connect_timeout: Duration::from_secs(3),
+        tick: TICK,
+        ..tiny_client_cfg("refused-client")
+    };
+    let client = ControlClient::start(closed_addr, cfg);
+    wait_until(5000, "ConnectFailed(Refused)", || {
+        client.poll_events().into_iter().any(|e| {
+            matches!(
+                e,
+                ClientEvent::ConnectFailed {
+                    reason: hb_net::ConnectFailReason::Refused
+                }
+            )
+        })
+    });
+    client.shutdown();
 }
 
 // ---------------------------------------------------------------------------

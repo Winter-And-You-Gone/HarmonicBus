@@ -120,7 +120,7 @@ pub use crate::auth::{
 pub use audio_socket::{AudioSocket, RecvAudio, StreamFilter};
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use control_client::{
-    ClientConfig, ClientEvent, ClientLossReason, ClientSendError, ControlClient,
+    ClientConfig, ClientEvent, ClientLossReason, ClientSendError, ConnectFailReason, ControlClient,
 };
 pub use control_server::{
     AdmissionPolicy, ControlServer, GroupConfig, LeaveReason, NOT_SELECTED_REASON, ServerConfig,

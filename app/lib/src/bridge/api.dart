@@ -113,6 +113,8 @@ class ReceiverSnapshot {
     required this.running,
     required this.jitterTargetMs,
     required this.sources,
+    this.listenerReady = true,
+    this.listenerError,
     this.maxArrivalGapMs = 0,
     this.avgArrivalGapMs = 0,
     this.maxIngressMs = 0,
@@ -124,9 +126,17 @@ class ReceiverSnapshot {
     running: false,
     jitterTargetMs: 40,
     sources: [],
+    listenerReady: false,
   );
 
   final bool running;
+
+  /// TCP 控制面监听是否就绪；运行中变为 false 时表示监听已失效或正在重建，
+  /// 界面不得继续假装绿色「运行中」。
+  final bool listenerReady;
+
+  /// 监听失效/重建中的原因（正常时为 null）。
+  final String? listenerError;
 
   /// 当前抖动目标水位（与引擎一致，供水位徽章阈值使用）。
   final double jitterTargetMs;

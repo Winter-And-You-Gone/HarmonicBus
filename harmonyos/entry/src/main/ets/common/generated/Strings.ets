@@ -101,6 +101,7 @@ export interface StringsTable {
   presetHint: string;
   receiverAcceptAll: string;
   receiverDevicesTitle: string;
+  receiverListenerDegradedHint: string;
   receiverNoSenders: string;
   receiverNotSelected: string;
   receiverNotSelectedHint: string;
@@ -117,6 +118,7 @@ export interface StringsTable {
   stable: string;
   startReceiver: string;
   startSending: string;
+  statusListenerDegraded: string;
   statusRunning: string;
   statusStopped: string;
   stopReceiver: string;
@@ -139,7 +141,7 @@ export interface StringsTable {
   wired: string;
 }
 
-export const STRING_KEYS: string[] = ['applyAndReconnect', 'autoModeLabel', 'autoReceiveOnLaunch', 'autoReceiveOnLaunchDesc', 'autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'batteryExemptAction', 'batteryExemptHint', 'bluetoothWarning', 'buffer', 'bufferLatencyFmt', 'bufferTargetFmt', 'captureRunningHint', 'chartWindow', 'close', 'collapseSettings', 'connectionIssue', 'copyDiagnostics', 'defaultDevice', 'defaultGroup', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchSaved', 'deviceUnsupported', 'diagnosticsCopied', 'diagnosticsDesc', 'diagnosticsTitle', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'dtxKeepaliveHint', 'dtxSilentBadge', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'expandSettings', 'fixedModeLabel', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputBluetoothFmt', 'outputDevice', 'outputSystemDefault', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runtimeLockedHint', 'runtimeSettings', 'senderFootnote', 'senderStandby', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'stutterCountFmt', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
+export const STRING_KEYS: string[] = ['applyAndReconnect', 'autoModeLabel', 'autoReceiveOnLaunch', 'autoReceiveOnLaunchDesc', 'autoSaveHint', 'autoStart', 'autoStartHint', 'autoTier', 'batteryExemptAction', 'batteryExemptHint', 'bluetoothWarning', 'buffer', 'bufferLatencyFmt', 'bufferTargetFmt', 'captureRunningHint', 'chartWindow', 'close', 'collapseSettings', 'connectionIssue', 'copyDiagnostics', 'defaultDevice', 'defaultGroup', 'deviceMaybeOffline', 'deviceName', 'deviceNameDesc', 'deviceNameHint', 'deviceSection', 'deviceSwitchDone', 'deviceSwitchSaved', 'deviceUnsupported', 'diagnosticsCopied', 'diagnosticsDesc', 'diagnosticsTitle', 'discoveryEmpty', 'discoveryRetry', 'discoverySearching', 'discoveryUnavailable', 'dtxKeepaliveHint', 'dtxSilentBadge', 'errAudioFormat', 'errAudioPortBusy', 'errCapture', 'errControlPortBusy', 'errNoOutputDevice', 'errSenderHost', 'errStartFailedFmt', 'errStopFailedFmt', 'errUnsupported', 'errorDetails', 'errorDetailsTitle', 'expandSettings', 'fixedModeLabel', 'gapLabel', 'generalGroup', 'generalGroupDesc', 'group', 'groupNameHint', 'groupNameLabel', 'groupPassword', 'groupPasswordHint', 'hostManual', 'hostManualHint', 'initErrorHint', 'initErrorLead', 'initErrorTitle', 'inputDevice', 'interfaceGroup', 'interfaceGroupDesc', 'jitterLockedHintFmt', 'jitterTier', 'language', 'languageDesc', 'languageEn', 'languageZh', 'latency', 'level', 'linkConnected', 'linkConnecting', 'linkIdle', 'linkReconnecting', 'linkScoreFmt', 'linkScoreWaiting', 'logsDesc', 'logsTitle', 'loopbackBlocked', 'loss', 'mixerTitle', 'mute', 'openLogs', 'outputBluetoothFmt', 'outputDevice', 'outputSystemDefault', 'overrunsFmt', 'packetsSent', 'presetHint', 'receiverAcceptAll', 'receiverDevicesTitle', 'receiverListenerDegradedHint', 'receiverNoSenders', 'receiverNotSelected', 'receiverNotSelectedHint', 'roleCapture', 'roleReceive', 'rtt', 'runtimeLockedHint', 'runtimeSettings', 'senderFootnote', 'senderStandby', 'senderTitle', 'settings', 'silentCaptureHint', 'stable', 'startReceiver', 'startSending', 'statusListenerDegraded', 'statusRunning', 'statusStopped', 'stopReceiver', 'stopSending', 'stutterCountFmt', 'targetHost', 'theme', 'themeDark', 'themeDesc', 'themeLight', 'themeSystem', 'trayQuit', 'trayShow', 'underrunsFmt', 'unmute', 'versionFooter', 'waitingSources', 'waitingSourcesHint', 'wifi', 'wired'];
 
 export const ZH: StringsTable = {
   applyAndReconnect: '应用并重连',
@@ -239,6 +241,7 @@ export const ZH: StringsTable = {
   presetHint: '自动按实测抖动在 12–150 ms 内弹性调节；有线 15 / Wi-Fi 40 / 稳定 85 为固定档，运行中不可改',
   receiverAcceptAll: '全部接收',
   receiverDevicesTitle: '设备列表',
+  receiverListenerDegradedHint: '控制面监听已失效或正在自动重建，发送端暂时无法连接。',
   receiverNoSenders: '暂未发现可发送的设备',
   receiverNotSelected: '接收端未接收本设备',
   receiverNotSelectedHint: '在接收端的设备列表里勾选本设备，或让接收端开启「全部接收」。',
@@ -255,6 +258,7 @@ export const ZH: StringsTable = {
   stable: '稳定',
   startReceiver: '启动接收',
   startSending: '开始发送',
+  statusListenerDegraded: '监听异常',
   statusRunning: '运行中',
   statusStopped: '已停止',
   stopReceiver: '停止接收',
@@ -375,6 +379,7 @@ export const EN: StringsTable = {
   presetHint: 'Auto adapts elastically within 12–150 ms; Wired 15 / Wi-Fi 40 / Stable 85 are fixed tiers, locked while running',
   receiverAcceptAll: 'Accept all',
   receiverDevicesTitle: 'Devices',
+  receiverListenerDegradedHint: 'Control listener is unavailable or rebuilding; senders cannot connect until it recovers.',
   receiverNoSenders: 'No sendable devices found',
   receiverNotSelected: 'The receiver did not accept this device',
   receiverNotSelectedHint: 'Tick this device in the receiver device list, or enable Accept all there.',
@@ -391,6 +396,7 @@ export const EN: StringsTable = {
   stable: 'Stable',
   startReceiver: 'Start receiving',
   startSending: 'Start sending',
+  statusListenerDegraded: 'Listener issue',
   statusRunning: 'Running',
   statusStopped: 'Stopped',
   stopReceiver: 'Stop receiving',

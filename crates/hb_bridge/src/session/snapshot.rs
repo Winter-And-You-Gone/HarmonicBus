@@ -6,11 +6,27 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use hb_core::types::SourceStats;
 
+/// 静音/未初始化默认电平（dBFS）。
+/// `AtomicU32::default()` 的 0 bits 对应 `0.0 dBFS`（满格），未发包前会把电平条
+/// 误画成满格红黄绿；因此 `TxShared` 必须显式以此值初始化并在断连时复位。
+pub(crate) const SILENCE_DBFS: f32 = -120.0;
+
 /// Receiver-side published state: latest per-source stats + liveness.
 #[derive(Default)]
 pub(crate) struct RxShared {
     /// False until `start` finishes, false again after stop / owner exit.
     pub running: AtomicBool,
+    /// True while TCP control listener is bound and accepting connections.
+    /// Drops to false while rebuilding after a fatal accept error or on stop.
+    pub listener_ready: AtomicBool,
+    /// Number of times TCP control listener was rebuilt during this session.
+    pub listener_rebinds: AtomicU32,
+    /// Current listener failure / rebuild reason (`None` when healthy).
+    pub listener_error: Mutex<Option<String>>,
+    /// Bound TCP control address (for diagnostics & logs).
+    pub ctrl_addr: Mutex<String>,
+    /// Bound UDP audio address (for diagnostics & logs).
+    pub audio_addr: Mutex<String>,
     /// 每个源的 TCP 对端 IP（2026-11-01）：用于识别 A↔B 互推的回环链路。
     /// 由 `SourceJoined` 写入，源离开后保留（grace 期间还能对上）。
     pub source_peers:
@@ -51,7 +67,6 @@ pub(crate) struct RxShared {
 
 /// Sender-side published state. Atomic mirrors of the sender thread's 1 Hz
 /// `SenderEngine::stats()` and the monitor thread's connection view.
-#[derive(Default)]
 pub(crate) struct TxShared {
     pub running: AtomicBool,
     /// welcome.session_id; 0 = not in a session (yet).
@@ -67,7 +82,8 @@ pub(crate) struct TxShared {
     /// Frames discarded as stale backlog after a sender-thread stall (live
     /// audio must not be replayed seconds late as a burst).
     pub stale_drops: AtomicU64,
-    /// f32 bits: capture level EWMA (dBFS).
+    /// f32 bits: capture level EWMA (dBFS). Initialized to [`SILENCE_DBFS`]
+    /// (`-120.0`) instead of `0` (`0.0 dBFS`).
     pub level_dbfs_bits: AtomicU32,
     /// Last connection problem (user-facing): connect failure, disconnect
     /// reason or busy rejection. Cleared on a successful connect. Read by the
@@ -84,6 +100,25 @@ pub(crate) struct TxShared {
     pub pcm_idle_ms: AtomicU32,
     /// 发送端是否处于静音省电态（DTX 1Hz 保活）。
     pub dtx_silent: AtomicBool,
+}
+
+impl Default for TxShared {
+    fn default() -> Self {
+        Self {
+            running: AtomicBool::new(false),
+            session_id: AtomicU32::new(0),
+            connected: AtomicBool::new(false),
+            rtt_bits: AtomicU32::new(0),
+            sent_packets: AtomicU64::new(0),
+            pcm_drops: AtomicU64::new(0),
+            stale_drops: AtomicU64::new(0),
+            level_dbfs_bits: AtomicU32::new(SILENCE_DBFS.to_bits()),
+            last_error: Mutex::new(None),
+            capture_stalled: AtomicBool::new(false),
+            pcm_idle_ms: AtomicU32::new(0),
+            dtx_silent: AtomicBool::new(false),
+        }
+    }
 }
 
 impl TxShared {
@@ -107,6 +142,14 @@ impl TxShared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tx_shared_default_level_is_silence_not_zero_dbfs() {
+        let shared = TxShared::default();
+        let dbfs = f32::from_bits(shared.level_dbfs_bits.load(Ordering::Relaxed));
+        assert_eq!(dbfs, SILENCE_DBFS);
+        assert!(dbfs <= -90.0, "default level must be silence, got {dbfs}");
+    }
 
     #[test]
     fn effective_error_prefers_capture_stall_over_connection_state() {

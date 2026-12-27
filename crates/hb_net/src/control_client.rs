@@ -41,6 +41,16 @@ pub enum ClientLossReason {
     Error,
 }
 
+/// Why a TCP connect / handshake attempt failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectFailReason {
+    /// Peer host is online, but nothing is listening on the control port
+    /// (TCP RST: Windows `WSAECONNREFUSED` 10061 / Unix `ECONNREFUSED`).
+    Refused,
+    /// Connect timed out, host/network unreachable, or handshake failed.
+    Unreachable,
+}
+
 /// Events delivered to the host (drain via [`ControlClient::poll_events`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientEvent {
@@ -57,8 +67,11 @@ pub enum ClientEvent {
         /// Why the session ended.
         reason: ClientLossReason,
     },
-    /// A connect attempt failed (server unreachable). Reconnect continues.
-    ConnectFailed,
+    /// A connect attempt failed (server refused or unreachable). Reconnect continues.
+    ConnectFailed {
+        /// Whether the target actively refused the port or did not respond.
+        reason: ConnectFailReason,
+    },
     /// The server answered `busy`; reconnect continues with backoff.
     Rejected {
         /// Busy reason text from the server.
@@ -148,7 +161,9 @@ impl Default for ClientConfig {
             idle_timeout: Duration::from_secs(crate::TIMEOUT_SECS),
             backoff_initial: Duration::from_millis(crate::BACKOFF_INITIAL_MS),
             backoff_max: Duration::from_secs(crate::BACKOFF_MAX_SECS),
-            connect_timeout: Duration::from_secs(2),
+            // 3s：Windows TCP 栈对关闭端口（WSAECONNREFUSED 10061）会重试 SYN
+            // 约 2.0s 后才上报 ConnectionRefused；2s 超时会与之竞态误报超时。
+            connect_timeout: Duration::from_secs(3),
             tick: Duration::from_millis(50),
             clock: Arc::new(SystemClock),
         }
@@ -189,7 +204,7 @@ struct ClientShared {
 enum ConnectOutcome {
     Joined,
     Busy(String),
-    Failed,
+    Failed(ConnectFailReason),
 }
 
 impl ClientShared {
@@ -227,7 +242,10 @@ impl ClientShared {
         let cfg = &self.cfg;
         let stream = match TcpStream::connect_timeout(&self.peer, cfg.connect_timeout) {
             Ok(s) => s,
-            Err(_) => return ConnectOutcome::Failed,
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
+                return ConnectOutcome::Failed(ConnectFailReason::Refused);
+            }
+            Err(_) => return ConnectOutcome::Failed(ConnectFailReason::Unreachable),
         };
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
@@ -239,17 +257,17 @@ impl ClientShared {
             group: cfg.group_name().map(str::to_owned),
         }) {
             Ok(b) => b,
-            Err(_) => return ConnectOutcome::Failed,
+            Err(_) => return ConnectOutcome::Failed(ConnectFailReason::Unreachable),
         };
         if stream.as_ref().write_all(&hello).is_err() {
-            return ConnectOutcome::Failed;
+            return ConnectOutcome::Failed(ConnectFailReason::Unreachable);
         }
 
         let mut fr = FrameReader::new();
         let deadline = cfg.clock.now_ns() + cfg.connect_timeout.as_nanos() as u64;
         loop {
             if self.stop.load(Ordering::SeqCst) {
-                return ConnectOutcome::Failed;
+                return ConnectOutcome::Failed(ConnectFailReason::Unreachable);
             }
             match fr.read_frame(&stream, cfg.tick) {
                 Ok(Some(ControlMsg::Welcome {
@@ -266,7 +284,7 @@ impl ClientShared {
                     // 口令群组：用配置的密码（或空）计算应答。配置了密码才可能
                     // 通过；未配置时也照常应答，由服务端拒绝并给出 busy 理由。
                     let Some(nonce_bytes) = crate::auth::hex_decode(&nonce) else {
-                        return ConnectOutcome::Failed;
+                        return ConnectOutcome::Failed(ConnectFailReason::Unreachable);
                     };
                     let key = cfg.auth_key().unwrap_or([0u8; 32]);
                     let proof = crate::auth::proof(&key, &nonce_bytes);
@@ -274,26 +292,26 @@ impl ClientShared {
                         proof: crate::auth::hex_encode(&proof),
                     }) {
                         Ok(b) => b,
-                        Err(_) => return ConnectOutcome::Failed,
+                        Err(_) => return ConnectOutcome::Failed(ConnectFailReason::Unreachable),
                     };
                     if stream.as_ref().write_all(&auth).is_err() {
-                        return ConnectOutcome::Failed;
+                        return ConnectOutcome::Failed(ConnectFailReason::Unreachable);
                     }
                 }
                 // 其他消息（含质询后的中间帧）：忽略，但 deadline 不可被
                 // 持续供给的合法消息绕过。
                 Ok(Some(_)) => {
                     if cfg.clock.now_ns() >= deadline {
-                        return ConnectOutcome::Failed;
+                        return ConnectOutcome::Failed(ConnectFailReason::Unreachable);
                     }
                     continue;
                 }
                 Ok(None) => {
                     if cfg.clock.now_ns() >= deadline {
-                        return ConnectOutcome::Failed;
+                        return ConnectOutcome::Failed(ConnectFailReason::Unreachable);
                     }
                 }
-                Err(_) => return ConnectOutcome::Failed,
+                Err(_) => return ConnectOutcome::Failed(ConnectFailReason::Unreachable),
             }
         }
     }
@@ -409,8 +427,8 @@ impl ClientShared {
                     self.emit(ClientEvent::Rejected { reason });
                     backoff = Self::next_backoff(backoff, cfg);
                 }
-                ConnectOutcome::Failed => {
-                    self.emit(ClientEvent::ConnectFailed);
+                ConnectOutcome::Failed(reason) => {
+                    self.emit(ClientEvent::ConnectFailed { reason });
                     backoff = Self::next_backoff(backoff, cfg);
                 }
             }

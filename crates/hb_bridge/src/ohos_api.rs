@@ -148,16 +148,25 @@ pub unsafe extern "C" fn hb_receiver_stop(handle: *mut c_char) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hb_receiver_snapshot(handle: *mut c_char) -> *mut c_char {
     let Some(core) = (unsafe { core_ref(handle) }) else {
-        return into_c_string("{\"running\":false,\"sources\":[]}".to_owned());
+        return into_c_string(
+            "{\"running\":false,\"listenerReady\":false,\"listenerError\":null,\"sources\":[]}"
+                .to_owned(),
+        );
     };
     let shared = core.shared();
     let running = shared.running.load(std::sync::atomic::Ordering::SeqCst);
+    let listener_ready = shared
+        .listener_ready
+        .load(std::sync::atomic::Ordering::SeqCst);
+    let listener_error = shared.listener_error.lock().unwrap().clone();
     let sources = shared.sources.lock().unwrap();
     let items: Vec<String> = sources.iter().map(source_json).collect();
     drop(sources);
     let json = format!(
-        "{{\"running\":{},\"sources\":[{}],\"maxArrivalGapMs\":{:.3},\"avgArrivalGapMs\":{:.3},\"maxIngressMs\":{:.3}}}",
+        "{{\"running\":{},\"listenerReady\":{},\"listenerError\":{},\"sources\":[{}],\"maxArrivalGapMs\":{:.3},\"avgArrivalGapMs\":{:.3},\"maxIngressMs\":{:.3}}}",
         running,
+        listener_ready,
+        serde_json::to_string(&listener_error).unwrap_or_else(|_| "null".to_owned()),
         items.join(","),
         shared
             .max_arrival_gap_us

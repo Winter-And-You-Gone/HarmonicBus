@@ -102,6 +102,8 @@ class RealBridge implements HarmonicBusBridge {
   /// 最近错误写进 `app-YYYY-MM-DD.log`（零 FRB 签名改动，仅在状态变化时落盘）。
   int _rxDiagTicks = 0;
   String? _lastPlaybackHealth;
+  bool? _lastListenerReady;
+  String? _lastListenerError;
 
   /// 发现/接收/发送会话的代际号：stop/dispose 递增，使仍在 await 中的 start
   /// 放弃后续副作用（避免页面快速离开再进入时，旧 start 覆盖新会话）。
@@ -274,6 +276,11 @@ class RealBridge implements HarmonicBusBridge {
       _receiver = session;
       _rxDiagTicks = 0;
       _lastPlaybackHealth = null;
+      _lastListenerReady = null;
+      _lastListenerError = null;
+      // 启动即记录绑定地址（TCP/UDP）到 app-*.log，便于事后排查换 IP / 监听问题。
+      final bindSummary = extractReceiverBindSummary(gen.diagnostics());
+      AppLogs.add(bindSummary == null ? 'rx start' : 'rx start $bindSummary');
       // 1 Hz 指标 CSV（Windows）；失败自动 no-op，不影响音频。
       _metrics = MetricsRecorder.start();
       // 每个会话只订阅一次：gen 的 snapshotStream 每次调用都会在 Rust 侧
@@ -285,6 +292,16 @@ class RealBridge implements HarmonicBusBridge {
             snapshot,
             jitterTargetMs: _jitterTargetMs,
           );
+          if (_lastListenerReady != mapped.listenerReady ||
+              _lastListenerError != mapped.listenerError) {
+            _lastListenerReady = mapped.listenerReady;
+            _lastListenerError = mapped.listenerError;
+            AppLogs.add(
+              'rx listener ready=${mapped.listenerReady} '
+              'running=${mapped.running} '
+              'err=${mapped.listenerError ?? 'none'}',
+            );
+          }
           _receiverCtrl.add(mapped);
           _metrics?.record(mapped);
           _rxDiagTicks++;
@@ -638,6 +655,11 @@ class RealBridge implements HarmonicBusBridge {
     _receiver = null;
     final sub = _receiverSub;
     _receiverSub = null;
+    _lastListenerReady = null;
+    _lastListenerError = null;
+    if (session != null) {
+      AppLogs.add('rx stop');
+    }
     // 先释放锁再 await：旧的 teardown 不会在新 start 持锁后才释放。
     await _releaseMulticast(discovery: false);
     await _metrics?.stop();
@@ -813,12 +835,35 @@ class RealBridge implements HarmonicBusBridge {
     required double jitterTargetMs,
   }) => ReceiverSnapshot(
     running: s.running,
+    listenerReady: s.listenerReady,
+    listenerError: s.listenerError,
     jitterTargetMs: jitterTargetMs,
     sources: [for (final source in s.sources) mapSourceSnapshot(source)],
     maxArrivalGapMs: s.maxArrivalGapMs,
     avgArrivalGapMs: s.avgArrivalGapMs,
     maxIngressMs: s.maxIngressMs,
   );
+
+  /// 从 Rust `diagnostics()` 输出中提取接收端绑定地址与监听状态摘要（纯函数，便于单测）。
+  @visibleForTesting
+  static String? extractReceiverBindSummary(String diagnosticsText) {
+    for (final raw in diagnosticsText.split('\n')) {
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('receiver:') && trimmed.contains('ctrl=')) {
+        final tokens = trimmed.split(RegExp(r'\s+'));
+        final kept = <String>[
+          for (final t in tokens)
+            if (t.startsWith('ctrl=') ||
+                t.startsWith('audio=') ||
+                t.startsWith('listener_ready=') ||
+                t.startsWith('listener_rebinds='))
+              t,
+        ];
+        if (kept.isNotEmpty) return kept.join(' ');
+      }
+    }
+    return null;
+  }
 
   /// 链路态判定（hb_bridge session/sender.rs 语义）：
   /// running=false → idle；connected → connected；

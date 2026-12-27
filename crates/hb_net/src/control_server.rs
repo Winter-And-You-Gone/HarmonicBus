@@ -18,7 +18,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -308,6 +308,14 @@ struct ServerShared {
     /// Live connection-writer threads. `shutdown` bounded-waits on this so a
     /// `bye` queued right before shutdown is flushed, not truncated.
     writers_alive: AtomicU64,
+    /// True while the TCP control listener is bound and accepting connections.
+    /// Drops to false while rebuilding after a fatal accept error (e.g. IP
+    /// change / OS socket teardown) or if the accept thread exits unexpectedly.
+    listener_ready: AtomicBool,
+    /// Number of times the TCP control listener was successfully rebound.
+    listener_rebinds: AtomicU32,
+    /// Current listener failure / rebuild reason (`None` when healthy).
+    listener_error: Mutex<Option<String>>,
 }
 
 impl ServerShared {
@@ -821,10 +829,55 @@ impl Drop for ConnectionGuard {
     }
 }
 
+/// RAII guard for the accept thread: if the thread unwinds or exits while
+/// `stop` is still false, mark the listener unhealthy so the host/UI never
+/// stays stuck in a fake "running" state.
+struct AcceptThreadGuard {
+    shared: Arc<ServerShared>,
+}
+
+impl Drop for AcceptThreadGuard {
+    fn drop(&mut self) {
+        if !self.shared.stop.load(Ordering::SeqCst) {
+            self.shared.listener_ready.store(false, Ordering::SeqCst);
+            let mut err = self.shared.listener_error.lock().unwrap();
+            if err.is_none() {
+                *err = Some("控制面监听线程异常退出".to_owned());
+            }
+            eprintln!("hb_net ctrl: accept thread exited unexpectedly");
+        }
+    }
+}
+
+/// Errors from `TcpListener::accept` that are normal / transient and do not
+/// indicate a dead listener socket.
+fn is_transient_accept_error(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::WouldBlock
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+    )
+}
+
+/// Backoff schedule (ms) when rebuilding a dead TCP control listener.
+const LISTENER_REBIND_BACKOFF_MS: [u64; 5] = [200, 500, 1000, 2000, 5000];
+
+/// Sleep up to `dur` in `tick` slices, returning early if `stop` becomes true.
+fn interruptible_sleep(stop: &AtomicBool, dur: Duration, tick: Duration) {
+    let step = tick.max(Duration::from_millis(5));
+    let mut remaining = dur;
+    while remaining > Duration::ZERO && !stop.load(Ordering::SeqCst) {
+        let slice = remaining.min(step);
+        thread::sleep(slice);
+        remaining = remaining.saturating_sub(slice);
+    }
+}
+
 /// TCP control server (receiver role).
 pub struct ControlServer {
     shared: Arc<ServerShared>,
-    listener: Arc<TcpListener>,
     local_addr: SocketAddr,
     joiners: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -861,7 +914,6 @@ impl ControlServer {
         let listener = bind_tcp_listener(addr)?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
-        let listener = Arc::new(listener);
         let (event_tx, events_rx) = mpsc::channel();
         let max_sources = cfg.max_sources.max(1);
         let shared = Arc::new(ServerShared {
@@ -879,39 +931,107 @@ impl ControlServer {
             threads: Mutex::new(Vec::new()),
             auth_failures: Mutex::new(HashMap::new()),
             writers_alive: AtomicU64::new(0),
+            listener_ready: AtomicBool::new(true),
+            listener_rebinds: AtomicU32::new(0),
+            listener_error: Mutex::new(None),
         });
 
         let accept_handle = {
             let shared = Arc::clone(&shared);
-            let listener = Arc::clone(&listener);
+            let bind_addr = local_addr;
             thread::spawn(move || {
+                let _exit_guard = AcceptThreadGuard {
+                    shared: Arc::clone(&shared),
+                };
                 let tick = shared.cfg.tick;
                 // 并发连接上限（含握手中的未认证连接）：超限静默关闭——对方
                 // 尚未证明自己值得一个帧，不给 busy，也不给它消耗写预算。
                 let max_conns = shared.cfg.max_sources.max(1) * 4;
+                let mut listener = Some(listener);
+                let mut rebind_attempt: usize = 0;
+
                 while !shared.stop.load(Ordering::SeqCst) {
-                    match listener.accept() {
-                        Ok((stream, peer)) => {
-                            let _ = stream.set_nodelay(true);
-                            let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-                            enable_tcp_keepalive(&stream);
-                            if shared.streams.lock().unwrap().len() >= max_conns {
-                                drop(stream);
-                                continue;
+                    if let Some(ref cur) = listener {
+                        match cur.accept() {
+                            Ok((stream, peer)) => {
+                                let _ = stream.set_nodelay(true);
+                                let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                                enable_tcp_keepalive(&stream);
+                                if shared.streams.lock().unwrap().len() >= max_conns {
+                                    drop(stream);
+                                    continue;
+                                }
+                                let stream = Arc::new(stream);
+                                shared.streams.lock().unwrap().push(Arc::clone(&stream));
+                                let shared2 = Arc::clone(&shared);
+                                let handle = thread::spawn(move || {
+                                    let _guard = ConnectionGuard {
+                                        shared: Arc::clone(&shared2),
+                                        stream: Arc::clone(&stream),
+                                    };
+                                    shared2.run_connection(stream, peer);
+                                });
+                                shared.threads.lock().unwrap().push(handle);
                             }
-                            let stream = Arc::new(stream);
-                            shared.streams.lock().unwrap().push(Arc::clone(&stream));
-                            let shared2 = Arc::clone(&shared);
-                            let handle = thread::spawn(move || {
-                                let _guard = ConnectionGuard {
-                                    shared: Arc::clone(&shared2),
-                                    stream: Arc::clone(&stream),
-                                };
-                                shared2.run_connection(stream, peer);
-                            });
-                            shared.threads.lock().unwrap().push(handle);
+                            Err(e) if is_transient_accept_error(e.kind()) => {
+                                thread::sleep(tick);
+                            }
+                            Err(e) => {
+                                // 非瞬时错误（如 Android netd SOCK_DESTROY / 网卡切换
+                                // 导致 listener 失效）：显式打日志、降级状态并重建监听，
+                                // 绝不静默吞错空转。
+                                eprintln!(
+                                    "hb_net ctrl: listener accept failed on {bind_addr}: {e} (kind={:?}); rebuilding",
+                                    e.kind()
+                                );
+                                shared.listener_ready.store(false, Ordering::SeqCst);
+                                *shared.listener_error.lock().unwrap() =
+                                    Some(format!("控制端口监听异常（{e}），正在自动恢复"));
+                                listener = None;
+                                rebind_attempt = 0;
+                            }
                         }
-                        Err(_) => thread::sleep(tick), // WouldBlock 或瞬时错误：下个 tick 重试
+                    } else {
+                        let delay_ms = LISTENER_REBIND_BACKOFF_MS
+                            [rebind_attempt.min(LISTENER_REBIND_BACKOFF_MS.len() - 1)];
+                        interruptible_sleep(&shared.stop, Duration::from_millis(delay_ms), tick);
+                        if shared.stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        // 若原绑定地址是具体 IP 且已失效，自动回退到 0.0.0.0:port。
+                        let rebuilt = bind_tcp_listener(bind_addr).or_else(|e| {
+                            if !bind_addr.ip().is_unspecified() {
+                                let wildcard = SocketAddr::from(([0, 0, 0, 0], bind_addr.port()));
+                                bind_tcp_listener(wildcard)
+                            } else {
+                                Err(e)
+                            }
+                        });
+                        match rebuilt.and_then(|l| {
+                            l.set_nonblocking(true)?;
+                            Ok(l)
+                        }) {
+                            Ok(new_listener) => {
+                                let new_addr = new_listener.local_addr().unwrap_or(bind_addr);
+                                let rebinds =
+                                    shared.listener_rebinds.fetch_add(1, Ordering::SeqCst) + 1;
+                                shared.listener_ready.store(true, Ordering::SeqCst);
+                                *shared.listener_error.lock().unwrap() = None;
+                                eprintln!(
+                                    "hb_net ctrl: listener rebuilt on {new_addr} (rebinds={rebinds})"
+                                );
+                                listener = Some(new_listener);
+                                rebind_attempt = 0;
+                            }
+                            Err(e) => {
+                                rebind_attempt = rebind_attempt.saturating_add(1);
+                                eprintln!(
+                                    "hb_net ctrl: listener rebuild failed on {bind_addr} (attempt {rebind_attempt}): {e}"
+                                );
+                                *shared.listener_error.lock().unwrap() =
+                                    Some(format!("控制端口重建失败（{e}），持续重试中"));
+                            }
+                        }
                     }
                 }
             })
@@ -923,7 +1043,6 @@ impl ControlServer {
 
         Ok(Self {
             shared,
-            listener,
             local_addr,
             joiners: Mutex::new(vec![accept_handle, housekeep_handle]),
         })
@@ -932,6 +1051,24 @@ impl ControlServer {
     /// The bound control address (useful when bound with port 0 in tests).
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// Whether the TCP control listener is currently bound and accepting.
+    /// Returns `false` while rebuilding after a fatal accept error or after
+    /// shutdown.
+    pub fn is_listener_healthy(&self) -> bool {
+        !self.shared.stop.load(Ordering::SeqCst)
+            && self.shared.listener_ready.load(Ordering::SeqCst)
+    }
+
+    /// Current listener failure/rebuild reason, if unhealthy (`None` when healthy).
+    pub fn listener_error(&self) -> Option<String> {
+        self.shared.listener_error.lock().unwrap().clone()
+    }
+
+    /// Number of times the TCP control listener has been rebuilt since bind.
+    pub fn listener_rebinds(&self) -> u32 {
+        self.shared.listener_rebinds.load(Ordering::Relaxed)
     }
 
     /// Replace the per-device admission policy (接收端设备列表的勾选状态).
@@ -1034,7 +1171,6 @@ impl ControlServer {
         for s in self.shared.streams.lock().unwrap().drain(..) {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
-        let _ = self.listener.set_nonblocking(true);
         // 先停 accept/housekeeper：之后不会再有新连接线程句柄入列。
         let joiners: Vec<_> = self.joiners.lock().unwrap().drain(..).collect();
         for h in joiners {
@@ -1487,5 +1623,33 @@ mod tests {
         let server = ControlServer::bind(addr, 46001, ServerConfig::default())
             .expect("SO_REUSEADDR listener must rebind immediately over TIME_WAIT");
         server.shutdown();
+    }
+
+    #[test]
+    fn listener_health_reflects_bind_and_shutdown() {
+        let server = ControlServer::bind(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            46001,
+            ServerConfig::default(),
+        )
+        .expect("bind ephemeral control port");
+        assert!(server.is_listener_healthy());
+        assert_eq!(server.listener_error(), None);
+        assert_eq!(server.listener_rebinds(), 0);
+        server.shutdown();
+        assert!(!server.is_listener_healthy());
+    }
+
+    #[test]
+    fn accept_error_classification_distinguishes_transient_and_fatal() {
+        assert!(is_transient_accept_error(io::ErrorKind::WouldBlock));
+        assert!(is_transient_accept_error(io::ErrorKind::Interrupted));
+        assert!(is_transient_accept_error(io::ErrorKind::ConnectionAborted));
+        assert!(is_transient_accept_error(io::ErrorKind::ConnectionReset));
+
+        assert!(!is_transient_accept_error(io::ErrorKind::InvalidInput));
+        assert!(!is_transient_accept_error(io::ErrorKind::NotConnected));
+        assert!(!is_transient_accept_error(io::ErrorKind::BrokenPipe));
+        assert!(!is_transient_accept_error(io::ErrorKind::Other));
     }
 }

@@ -21,6 +21,10 @@ import 'types.dart';
 /// [`ReceiverSession::start`]. This lets the settings page change the tier
 /// without restarting the application. Values are clamped to 2..=250 ms;
 /// non-finite input is rejected.
+///
+/// 负数是 auto 档哨兵（`JitterTier.auto.targetMs = -1`）：语义为"清除固定
+/// 目标覆盖、回到档位/自适应解析"。曾被 clamp 成 2ms 存进 override，把下一次
+/// auto 会话的起步水位毒化成 2ms——override 的 0 bits 即"未设置"。
 void setJitterTargetNow({required double jitterMs}) =>
     RustLib.instance.api.crateApiReceiverSetJitterTargetNow(jitterMs: jitterMs);
 

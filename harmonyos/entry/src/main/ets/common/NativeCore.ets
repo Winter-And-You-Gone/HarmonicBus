@@ -32,6 +32,8 @@ export interface SourceStats {
 
 export interface ReceiverState {
   running: boolean;
+  listenerReady?: boolean;
+  listenerError?: string | null;
   sources: SourceStats[];
   maxArrivalGapMs: number;
   avgArrivalGapMs: number;
@@ -73,6 +75,8 @@ export interface DiscoveredReceiver {
 
 const EMPTY_RECEIVER: ReceiverState = {
   running: false,
+  listenerReady: false,
+  listenerError: null,
   sources: [],
   maxArrivalGapMs: 0,
   avgArrivalGapMs: 0,

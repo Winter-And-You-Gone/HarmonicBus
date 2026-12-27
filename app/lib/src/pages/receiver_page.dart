@@ -441,6 +441,7 @@ class _ReceiverPageState extends State<ReceiverPage> {
       builder: (context, snap) {
         final rs = snap.data!;
         final running = rs.running;
+        final listenerDegraded = running && !rs.listenerReady;
 
         // 运行态切换时自动折叠/展开运行设置，并启停设备轮询。
         if (running != _lastRunning) {
@@ -508,14 +509,18 @@ class _ReceiverPageState extends State<ReceiverPage> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 StatusBadge(
-                                  label: running
-                                      ? s.statusRunning
-                                      : s.statusStopped,
-                                  tone: running
-                                      ? BadgeTone.ok
-                                      : BadgeTone.neutral,
+                                  label: !running
+                                      ? s.statusStopped
+                                      : (listenerDegraded
+                                            ? s.statusListenerDegraded
+                                            : s.statusRunning),
+                                  tone: !running
+                                      ? BadgeTone.neutral
+                                      : (listenerDegraded
+                                            ? BadgeTone.bad
+                                            : BadgeTone.ok),
                                 ),
-                                if (running)
+                                if (running && !listenerDegraded)
                                   StatusBadge(
                                     label: score == null
                                         ? s.linkScoreWaiting
@@ -580,6 +585,19 @@ class _ReceiverPageState extends State<ReceiverPage> {
                           ),
                         ],
                       ),
+                      if (listenerDegraded ||
+                          (!running && rs.listenerError != null))
+                        Padding(
+                          key: const Key('receiver.listenerNotice'),
+                          padding: const EdgeInsets.only(top: Dimens.sm),
+                          child: HbNotice(
+                            tone: c.destructive,
+                            icon: Icons.warning_amber_rounded,
+                            message:
+                                rs.listenerError ??
+                                s.receiverListenerDegradedHint,
+                          ),
+                        ),
                     ],
                   ),
                 ),

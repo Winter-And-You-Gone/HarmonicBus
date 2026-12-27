@@ -23,10 +23,10 @@ use anyhow::Context;
 use hb_audio_win::CaptureHandle;
 use hb_core::engine::SenderEngine;
 use hb_core::types::{EngineConfig, WIFI_TARGET_MS};
-use hb_net::{AudioSocket, ClientConfig, ClientEvent, ControlClient};
+use hb_net::{AudioSocket, ClientConfig, ClientEvent, ConnectFailReason, ControlClient};
 
 use super::pcm_ring::{PcmRingTx, pcm_ring};
-use super::snapshot::TxShared;
+use super::snapshot::{SILENCE_DBFS, TxShared};
 
 /// 音频管线停顿判定阈值：运行中超过这个时长没有 PCM 就报警。
 ///
@@ -282,6 +282,9 @@ impl SenderCore {
                         if s != cur_session {
                             cur_session = s;
                             engine = if s == 0 {
+                                shared
+                                    .level_dbfs_bits
+                                    .store(SILENCE_DBFS.to_bits(), Ordering::Relaxed);
                                 None
                             } else {
                                 Some(SenderEngine::new(cfg.clone(), s))
@@ -384,15 +387,28 @@ impl SenderCore {
                                 // grace window (protocol §1).
                                 ClientEvent::Disconnected { reason } => {
                                     shared.connected.store(false, Ordering::SeqCst);
+                                    shared
+                                        .level_dbfs_bits
+                                        .store(SILENCE_DBFS.to_bits(), Ordering::Relaxed);
                                     *shared.last_error.lock().unwrap() =
                                         Some(format!("连接断开：{reason:?}"));
                                 }
                                 ClientEvent::RttSample { rtt_ms } => {
                                     shared.rtt_bits.store(rtt_ms.to_bits(), Ordering::Relaxed);
                                 }
-                                ClientEvent::ConnectFailed => {
+                                ClientEvent::ConnectFailed {
+                                    reason: ConnectFailReason::Refused,
+                                } => {
                                     *shared.last_error.lock().unwrap() = Some(
-                                        "连接失败：目标未响应（检查 IP、防火墙、是否同一网段）"
+                                        "连接被拒绝：目标设备在线，但接收端未启动或端口未监听"
+                                            .to_owned(),
+                                    );
+                                }
+                                ClientEvent::ConnectFailed {
+                                    reason: ConnectFailReason::Unreachable,
+                                } => {
+                                    *shared.last_error.lock().unwrap() = Some(
+                                        "连接失败：目标未响应或超时（检查 IP、防火墙、是否同一网段）"
                                             .to_owned(),
                                     );
                                 }

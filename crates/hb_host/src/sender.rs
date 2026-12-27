@@ -225,10 +225,21 @@ pub fn run(
                         "[ctrl] disconnected: {reason:?} (reconnecting; audio continues into the grace window)"
                     );
                 }
-                ClientEvent::ConnectFailed => {
+                ClientEvent::ConnectFailed { reason } => {
                     if last_fail_print.elapsed() >= Duration::from_secs(1) {
                         last_fail_print = Instant::now();
-                        eprintln!("[ctrl] connect failed (retrying with backoff)");
+                        match reason {
+                            hb_net::ConnectFailReason::Refused => {
+                                eprintln!(
+                                    "[ctrl] connect refused (target online, receiver not listening; retrying)"
+                                );
+                            }
+                            hb_net::ConnectFailReason::Unreachable => {
+                                eprintln!(
+                                    "[ctrl] connect failed: target unreachable/timeout (retrying with backoff)"
+                                );
+                            }
+                        }
                     }
                 }
                 ClientEvent::Rejected { reason } => {

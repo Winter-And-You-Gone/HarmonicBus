@@ -13,6 +13,8 @@ class Strings {
     required this.stopReceiver,
     required this.statusRunning,
     required this.statusStopped,
+    required this.statusListenerDegraded,
+    required this.receiverListenerDegradedHint,
     required this.waitingSources,
     required this.waitingSourcesHint,
     required this.bufferTargetFmt,
@@ -149,6 +151,8 @@ class Strings {
   final String stopReceiver;
   final String statusRunning;
   final String statusStopped;
+  final String statusListenerDegraded;
+  final String receiverListenerDegradedHint;
 
   /// 运行中但尚无源时的空态标题 / 提示。
   final String waitingSources;
@@ -405,6 +409,8 @@ class Strings {
     stopReceiver: '停止接收',
     statusRunning: '运行中',
     statusStopped: '已停止',
+    statusListenerDegraded: '监听异常',
+    receiverListenerDegradedHint: '控制面监听已失效或正在自动重建，发送端暂时无法连接。',
     waitingSources: '等待采集端接入…',
     waitingSourcesHint:
         '本机已通过 mDNS + UDP 广播（_harmonicbus._tcp / UDP 46002）广播，采集端可自动发现',
@@ -544,6 +550,8 @@ class Strings {
     stopReceiver: 'Stop receiving',
     statusRunning: 'Running',
     statusStopped: 'Stopped',
+    statusListenerDegraded: 'Listener issue',
+    receiverListenerDegradedHint: 'Control listener is unavailable or rebuilding; senders cannot connect until it recovers.',
     waitingSources: 'Waiting for capture devices…',
     waitingSourcesHint: 'Advertising via mDNS + UDP broadcast (_harmonicbus._tcp / UDP 46002); capture devices can find this machine automatically',
     bufferTargetFmt: 'Target buffer {ms} ms',

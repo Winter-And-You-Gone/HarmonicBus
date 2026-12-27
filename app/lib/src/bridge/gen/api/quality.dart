@@ -7,11 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `jitter_score`, `lerp_score`, `loss_score`, `rtt_score`
-
-/// 链路质量分（0–100，越高越好）：抖动 55%、丢包 30%、RTT 15%。
-///
-/// 非有限值（传感器未就绪 / NaN）返回 0 分，不 panic。
+/// 链路质量分（0–100，越高越好）。语义见 [`crate::quality`] 模块文档。
 int linkScore({
   required double rttMs,
   required double jitterMs,

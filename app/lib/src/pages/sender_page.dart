@@ -477,11 +477,15 @@ class _SenderPageState extends State<SenderPage> {
           _settingsExpanded = !running;
         }
 
-        final isDtxSilent =
+        // 仅在已连接且已发出有效音频包后才渲染电平：未连接/刚启动 sent=0 时
+        // 不得把未初始化或残留电平画成满格 0 dBFS，也不累计静音告警。
+        final hasActiveLevel =
             running &&
             ss.link == SenderLinkState.connected &&
-            ss.levelDbfs <= _silentDbfs;
-        _silentTicks = running && ss.levelDbfs <= _silentDbfs
+            ss.sentPackets > 0;
+        final displayLevelDbfs = hasActiveLevel ? ss.levelDbfs : -120.0;
+        final isDtxSilent = hasActiveLevel && ss.levelDbfs <= _silentDbfs;
+        _silentTicks = hasActiveLevel && ss.levelDbfs <= _silentDbfs
             ? _silentTicks + 1
             : 0;
         final showSilentHint = _silentTicks >= _silentTicksToHint;
@@ -601,7 +605,7 @@ class _SenderPageState extends State<SenderPage> {
                       Text(
                         isDtxSilent
                             ? s.dtxKeepaliveHint
-                            : (running
+                            : (hasActiveLevel
                                   ? '${ss.levelDbfs.toStringAsFixed(0)} dBFS'
                                   : '—'),
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -612,7 +616,7 @@ class _SenderPageState extends State<SenderPage> {
                     ],
                   ),
                   const SizedBox(height: Dimens.sm),
-                  LevelBar(dbfs: ss.levelDbfs),
+                  LevelBar(dbfs: displayLevelDbfs),
                   const SizedBox(height: Dimens.md),
                   if (Platform.isWindows)
                     Row(

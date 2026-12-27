@@ -13,6 +13,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// `running == false` is the final item a stream delivers after stop.
 class ReceiverSnapshot {
   final bool running;
+
+  /// TCP 控制面监听是否就绪；false 表示监听已失效或正在重建，UI 不得假装
+  /// 绿色「运行中」。
+  final bool listenerReady;
+
+  /// 监听失效/重建中的原因（正常时为 None）。
+  final String? listenerError;
   final List<SourceSnapshot> sources;
 
   /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：max 量化链路断档，
@@ -29,6 +36,8 @@ class ReceiverSnapshot {
 
   const ReceiverSnapshot({
     required this.running,
+    required this.listenerReady,
+    this.listenerError,
     required this.sources,
     required this.maxArrivalGapMs,
     required this.avgArrivalGapMs,
@@ -41,6 +50,8 @@ class ReceiverSnapshot {
   @override
   int get hashCode =>
       running.hashCode ^
+      listenerReady.hashCode ^
+      listenerError.hashCode ^
       sources.hashCode ^
       maxArrivalGapMs.hashCode ^
       avgArrivalGapMs.hashCode ^
@@ -52,6 +63,8 @@ class ReceiverSnapshot {
       other is ReceiverSnapshot &&
           runtimeType == other.runtimeType &&
           running == other.running &&
+          listenerReady == other.listenerReady &&
+          listenerError == other.listenerError &&
           sources == other.sources &&
           maxArrivalGapMs == other.maxArrivalGapMs &&
           avgArrivalGapMs == other.avgArrivalGapMs &&

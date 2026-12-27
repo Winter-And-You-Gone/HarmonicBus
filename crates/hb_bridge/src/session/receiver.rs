@@ -165,21 +165,18 @@ impl ReceiverOptions {
         password: String,
         output_device: Option<String>,
     ) -> Self {
-        // 绑定主链路地址而不是 0.0.0.0。
-        //
-        // 双 Wi-Fi 手机在同一网段有两个地址（5G 与 2.4G），实测 P50 4ms vs 85ms、
-        // 最大差到 254ms。绑通配地址时内核按路由表挑出口，同一会话可能漂移，
-        // 表现就是延迟忽高忽低 + 周期性卡顿后成串到达（2026-11-08 现场）。
-        // 取不到主链路地址就退回 0.0.0.0（行为与旧版一致）。
-        let bind_ip = hb_net::primary_local_ipv4().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED);
+        // 统一绑定通配地址 0.0.0.0：接收端只被动接受 TCP 连接与 UDP 音频包。
+        // 绑死启动时的具体 IP 在 DHCP 换租约或 Wi-Fi 漫游/重连后会彻底失效
+        // （Android netd 会销毁绑在旧 IP 上的 TCP 监听，UDP 也会死绑旧 IP 收不到
+        // 新地址的包，导致发现信标已切到新 IP 而控制面/音频面全部失联）。
         Self {
             name,
             jitter_target_ms,
             auto_target: false,
             group,
             password,
-            ctrl_bind: SocketAddr::from((bind_ip, CTRL_PORT)),
-            audio_bind: SocketAddr::from((bind_ip, AUDIO_PORT)),
+            ctrl_bind: SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, CTRL_PORT)),
+            audio_bind: SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, AUDIO_PORT)),
             advertise: true,
             output_device,
             playback: PlaybackMode::Device,
@@ -286,7 +283,8 @@ impl ReceiverCore {
             }
             Err(e) => return Err(e).with_context(|| format!("bind audio UDP {}", opts.audio_bind)),
         });
-        let audio_port = audio.local_addr().context("resolve audio UDP port")?.port();
+        let audio_addr = audio.local_addr().context("resolve audio UDP port")?;
+        let audio_port = audio_addr.port();
         // 群组策略：空群组名 = 默认群组；空密码 = 不设口令（docs/protocol.md §1）。
         let group_cfg = hb_net::GroupConfig {
             name: (!opts.group.is_empty()).then(|| opts.group.clone()),
@@ -317,6 +315,12 @@ impl ReceiverCore {
             .with_context(|| format!("bind control TCP {}", opts.ctrl_bind))?,
         );
         let ctrl_addr = server.local_addr();
+        *shared.ctrl_addr.lock().unwrap() = ctrl_addr.to_string();
+        *shared.audio_addr.lock().unwrap() = audio_addr.to_string();
+        shared
+            .listener_ready
+            .store(server.is_listener_healthy(), Ordering::SeqCst);
+        eprintln!("hb_bridge rx: listening tcp={ctrl_addr} udp={audio_addr}");
 
         let group = (!opts.group.is_empty()).then_some(opts.group.as_str());
 
@@ -521,6 +525,26 @@ impl ReceiverCore {
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         }
 
+                        // 同步控制面监听健康度：若底层监听线程因网络切换/socket 失效
+                        // 进入重建或失败态，快照立即可见，UI 不再假装绿色「运行中」。
+                        let healthy = server.is_listener_healthy();
+                        let prev_healthy = shared.listener_ready.swap(healthy, Ordering::SeqCst);
+                        let rebinds = server.listener_rebinds();
+                        shared.listener_rebinds.store(rebinds, Ordering::Relaxed);
+                        let cur_err = server.listener_error();
+                        {
+                            let mut slot = shared.listener_error.lock().unwrap();
+                            if *slot != cur_err {
+                                *slot = cur_err.clone();
+                            }
+                        }
+                        if prev_healthy != healthy {
+                            eprintln!(
+                                "hb_bridge rx: ctrl listener healthy={healthy} rebinds={rebinds} err={}",
+                                cur_err.as_deref().unwrap_or("none")
+                            );
+                        }
+
                         for ev in server.poll_events() {
                             match ev {
                                 ServerEvent::SourceJoined {
@@ -619,8 +643,12 @@ impl ReceiverCore {
                     // server 继续 accept 新 hello、发指向死端口的 welcome。
                     // stop() 路径里 facade 会再调一次（幂等）。
                     if shared.udp_dead.load(Ordering::SeqCst) {
+                        shared.listener_ready.store(false, Ordering::SeqCst);
+                        *shared.listener_error.lock().unwrap() =
+                            Some("音频收包端口异常退出，接收会话已停止".to_owned());
                         server.shutdown();
                     }
+                    shared.listener_ready.store(false, Ordering::SeqCst);
                     shared.running.store(false, Ordering::SeqCst);
                 })
                 .context("spawn receiver engine-owner thread")?
@@ -893,10 +921,30 @@ impl ReceiverCore {
             .ok()
             .and_then(|g| g.clone())
             .unwrap_or_else(|| "none".to_owned());
+        let audio_addr = self
+            .shared
+            .audio_addr
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_else(|| "unknown".to_owned());
+        let listener_ready = self.shared.listener_ready.load(Ordering::SeqCst);
+        let listener_rebinds = self.shared.listener_rebinds.load(Ordering::Relaxed);
+        let listener_err = self
+            .shared
+            .listener_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| "none".to_owned());
         let mut out = format!(
-            "receiver: running={} ctrl={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms cb_over_target={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n  playback: restarts={} rebuilding={} last_error={}\n",
+            "receiver: running={} ctrl={} audio={} listener_ready={} listener_rebinds={} listener_error={} jitter_target={}ms gap_last1s={:.1}ms avg={:.1}ms worst={:.1}ms burst_pkts={} ingress_max={:.2}ms cb_over_target={}\n  cb n={} last={}f max={}f res_err={} fill_iters={}\n  playback: restarts={} rebuilding={} last_error={}\n",
             self.shared.running.load(Ordering::SeqCst),
             self.ctrl_addr,
+            audio_addr,
+            listener_ready,
+            listener_rebinds,
+            listener_err,
             self.jitter_target_ms,
             max_gap as f32 / 1000.0,
             avg_gap as f32 / 1000.0,
@@ -1128,6 +1176,24 @@ mod tests {
     /// 现场语义：`api/receiver.rs` 用 `jitter_ms < 0` 表达自适应，非负是固定档
     /// （15/40/85）。这一层曾经硬编码 `auto_target: true`，于是三档全部走自适应，
     /// 且控制器起点固定 20ms —— 用户选 85ms 实际得到 ~20ms，三档形同虚设。
+    #[test]
+    fn production_options_bind_wildcard_for_ip_roam_resilience() {
+        let opts =
+            ReceiverOptions::production("rx".into(), 40.0, String::new(), String::new(), None);
+        assert!(
+            opts.ctrl_bind.ip().is_unspecified(),
+            "ctrl_bind must be 0.0.0.0 so IP changes never orphan TCP 46000, got {}",
+            opts.ctrl_bind
+        );
+        assert_eq!(opts.ctrl_bind.port(), CTRL_PORT);
+        assert!(
+            opts.audio_bind.ip().is_unspecified(),
+            "audio_bind must be 0.0.0.0 so IP changes never orphan UDP 46001, got {}",
+            opts.audio_bind
+        );
+        assert_eq!(opts.audio_bind.port(), AUDIO_PORT);
+    }
+
     #[test]
     fn engine_config_follows_the_requested_jitter_mode() {
         let fixed =

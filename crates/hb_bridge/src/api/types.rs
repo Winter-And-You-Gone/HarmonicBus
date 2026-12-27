@@ -52,6 +52,11 @@ impl From<&SourceStats> for SourceSnapshot {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReceiverSnapshot {
     pub running: bool,
+    /// TCP 控制面监听是否就绪；false 表示监听已失效或正在重建，UI 不得假装
+    /// 绿色「运行中」。
+    pub listener_ready: bool,
+    /// 监听失效/重建中的原因（正常时为 None）。
+    pub listener_error: Option<String>,
     pub sources: Vec<SourceSnapshot>,
     /// 会话级逐包到达间隔（AudioRelay 式“延迟”指标）：max 量化链路断档，
     /// avg 反映常态抖动；单位毫秒。0 = 尚无数据。
@@ -69,7 +74,7 @@ pub struct ReceiverSnapshot {
 /// `session_id == 0` means not in a session (connecting / reconnecting);
 /// `connected` drops to false on a lost TCP session while the id is kept
 /// for the grace-window resume (docs/protocol.md §1).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SenderSnapshot {
     pub running: bool,
     pub session_id: u32,
@@ -80,4 +85,18 @@ pub struct SenderSnapshot {
     /// Last connection problem (user-facing), cleared on a successful
     /// connect. `None` while healthy / idle.
     pub last_error: Option<String>,
+}
+
+impl Default for SenderSnapshot {
+    fn default() -> Self {
+        Self {
+            running: false,
+            session_id: 0,
+            connected: false,
+            rtt_ms: 0.0,
+            sent_packets: 0,
+            level_dbfs: crate::session::snapshot::SILENCE_DBFS,
+            last_error: None,
+        }
+    }
 }

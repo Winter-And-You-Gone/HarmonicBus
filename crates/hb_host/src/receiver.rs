@@ -36,28 +36,14 @@ pub fn run(
     let group = group.trim();
     let group_opt = (!group.is_empty()).then_some(group);
 
-    // 与 GUI 端（hb_bridge ReceiverOptions::production）同口径：绑主链路 IP
-    // 避免 Wi-Fi/以太网双链路间漂移；绑定失败回退 0.0.0.0（绝不让接收端起不来）。
-    let bind_ip = hb_net::primary_local_ipv4().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED);
+    // 统一绑定通配地址 0.0.0.0（与 hb_bridge ReceiverOptions::production 同口径）：
+    // 换 IP / Wi-Fi 漫游重连后无需重启仍可继续收包与接受连接。
+    let bind_ip = std::net::Ipv4Addr::UNSPECIFIED;
     let audio = Arc::new(
-        match AudioSocket::bind_addr(SocketAddr::from((bind_ip, AUDIO_PORT))) {
-            Ok(a) => a,
-            Err(e) if bind_ip.is_unspecified() => {
-                return Err(format!("bind UDP {AUDIO_PORT}: {e}"));
-            }
-            Err(e) => {
-                eprintln!(
-                    "warning: bind UDP {AUDIO_PORT} on {bind_ip} failed ({e}); falling back to 0.0.0.0"
-                );
-                AudioSocket::bind_addr(SocketAddr::from((
-                    std::net::Ipv4Addr::UNSPECIFIED,
-                    AUDIO_PORT,
-                )))
-                .map_err(|e| format!("bind UDP {AUDIO_PORT}: {e}"))?
-            }
-        },
+        AudioSocket::bind_addr(SocketAddr::from((bind_ip, AUDIO_PORT)))
+            .map_err(|e| format!("bind UDP {AUDIO_PORT}: {e}"))?,
     );
-    let server = match ControlServer::bind(
+    let server = ControlServer::bind(
         SocketAddr::from((bind_ip, CTRL_PORT)),
         AUDIO_PORT,
         ServerConfig {
@@ -67,27 +53,8 @@ pub fn run(
             },
             ..ServerConfig::default()
         },
-    ) {
-        Ok(s) => s,
-        Err(e) if bind_ip.is_unspecified() => return Err(format!("bind TCP {CTRL_PORT}: {e}")),
-        Err(e) => {
-            eprintln!(
-                "warning: bind TCP {CTRL_PORT} on {bind_ip} failed ({e}); falling back to 0.0.0.0"
-            );
-            ControlServer::bind(
-                SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, CTRL_PORT)),
-                AUDIO_PORT,
-                ServerConfig {
-                    group: GroupConfig {
-                        name: group_opt.map(str::to_owned),
-                        password: (!group_password.is_empty()).then(|| group_password.to_owned()),
-                    },
-                    ..ServerConfig::default()
-                },
-            )
-            .map_err(|e| format!("bind TCP {CTRL_PORT}: {e}"))?
-        }
-    };
+    )
+    .map_err(|e| format!("bind TCP {CTRL_PORT}: {e}"))?;
     println!(
         "group: {}",
         match group_opt {

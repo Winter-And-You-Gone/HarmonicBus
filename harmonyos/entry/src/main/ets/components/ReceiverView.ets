@@ -11,6 +11,7 @@ import {
   HbField,
   HbGainSlider,
   HbMuteButton,
+  HbNotice,
   HbSegmented,
   HbSettingsGroup,
   HbSettingsRow,
@@ -29,6 +30,8 @@ import { LegendDot, LevelBarView } from './MeterViews';
 export struct ReceiverPanel {
   @Prop strings: StringsTable = ZH;
   @Prop rxRunning: boolean = false;
+  @Prop rxListenerReady: boolean = true;
+  @Prop rxListenerError: string = '';
   @Prop rxSources: SourceStats[] = [];
   @Prop rxMaxGap: number = 0;
   @Prop rxAvgGap: number = 0;
@@ -191,10 +194,16 @@ export struct ReceiverPanel {
             Column({ space: Gap.sm }) {
               Row({ space: Gap.sm }) {
                 HbBadge({
-                  label: this.rxRunning ? this.strings.statusRunning : this.strings.statusStopped,
-                  tone: this.rxRunning ? Tone.Ok : Tone.Neutral,
+                  label: !this.rxRunning
+                    ? this.strings.statusStopped
+                    : (this.rxListenerReady
+                      ? this.strings.statusRunning
+                      : this.strings.statusListenerDegraded),
+                  tone: !this.rxRunning
+                    ? Tone.Neutral
+                    : (this.rxListenerReady ? Tone.Ok : Tone.Bad),
                 });
-                if (this.rxRunning) {
+                if (this.rxRunning && this.rxListenerReady) {
                   HbBadge({
                     label: this.rxLinkScore < 0
                       ? this.strings.linkScoreWaiting
@@ -221,6 +230,16 @@ export struct ReceiverPanel {
                 });
               }
               .width('100%');
+
+              if (this.rxRunning && !this.rxListenerReady) {
+                HbNotice({
+                  message: this.rxListenerError.length > 0
+                    ? this.rxListenerError
+                    : this.strings.receiverListenerDegradedHint,
+                  tone: Tone.Bad,
+                  icon: $rawfile('ic_warning.svg'),
+                });
+              }
 
               Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
                 Row({ space: 5 }) {

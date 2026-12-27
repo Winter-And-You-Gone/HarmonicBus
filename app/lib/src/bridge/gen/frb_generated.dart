@@ -1491,14 +1491,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReceiverSnapshot dco_decode_receiver_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ReceiverSnapshot(
       running: dco_decode_bool(arr[0]),
-      sources: dco_decode_list_source_snapshot(arr[1]),
-      maxArrivalGapMs: dco_decode_f_32(arr[2]),
-      avgArrivalGapMs: dco_decode_f_32(arr[3]),
-      maxIngressMs: dco_decode_f_32(arr[4]),
+      listenerReady: dco_decode_bool(arr[1]),
+      listenerError: dco_decode_opt_String(arr[2]),
+      sources: dco_decode_list_source_snapshot(arr[3]),
+      maxArrivalGapMs: dco_decode_f_32(arr[4]),
+      avgArrivalGapMs: dco_decode_f_32(arr[5]),
+      maxIngressMs: dco_decode_f_32(arr[6]),
     );
   }
 
@@ -1946,12 +1948,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReceiverSnapshot sse_decode_receiver_snapshot(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_running = sse_decode_bool(deserializer);
+    var var_listenerReady = sse_decode_bool(deserializer);
+    var var_listenerError = sse_decode_opt_String(deserializer);
     var var_sources = sse_decode_list_source_snapshot(deserializer);
     var var_maxArrivalGapMs = sse_decode_f_32(deserializer);
     var var_avgArrivalGapMs = sse_decode_f_32(deserializer);
     var var_maxIngressMs = sse_decode_f_32(deserializer);
     return ReceiverSnapshot(
       running: var_running,
+      listenerReady: var_listenerReady,
+      listenerError: var_listenerError,
       sources: var_sources,
       maxArrivalGapMs: var_maxArrivalGapMs,
       avgArrivalGapMs: var_avgArrivalGapMs,
@@ -2444,6 +2450,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.running, serializer);
+    sse_encode_bool(self.listenerReady, serializer);
+    sse_encode_opt_String(self.listenerError, serializer);
     sse_encode_list_source_snapshot(self.sources, serializer);
     sse_encode_f_32(self.maxArrivalGapMs, serializer);
     sse_encode_f_32(self.avgArrivalGapMs, serializer);

@@ -125,6 +125,8 @@ struct Index {
 
   // Receiver
   @State rxRunning: boolean = false;
+  @State rxListenerReady: boolean = true;
+  @State rxListenerError: string = '';
   @State rxSources: SourceStats[] = [];
   @State rxMaxGap: number = 0;
   @State rxAvgGap: number = 0;
@@ -487,6 +489,15 @@ struct Index {
     // 设备列表与源 IP 跟着 1 Hz 快照走，不另开定时器。
     this.pollSenders();
     this.rxRunning = state.running;
+    const listenerReady = state.listenerReady !== undefined ? state.listenerReady : state.running;
+    const listenerError = state.listenerError ?? '';
+    if (listenerReady !== this.rxListenerReady || listenerError !== this.rxListenerError) {
+      DiagnosticsLog.add(
+        `rx listener ready=${listenerReady} running=${state.running} err=${listenerError.length > 0 ? listenerError : 'none'}`,
+      );
+    }
+    this.rxListenerReady = listenerReady;
+    this.rxListenerError = listenerError;
     this.rxSources = state.sources;
     this.rxMaxGap = state.maxArrivalGapMs;
     this.rxAvgGap = state.avgArrivalGapMs;
@@ -581,6 +592,8 @@ struct Index {
       this.rxKeepAlive = false;
     }
     this.rxRunning = false;
+    this.rxListenerReady = false;
+    this.rxListenerError = '';
     this.rxSources = [];
     this.rxLevels = [];
     this.rxLinkScore = -1;
@@ -751,10 +764,11 @@ struct Index {
     this.txConnected = state.connected;
     this.txRtt = state.rttMs;
     this.txSent = state.sentPackets;
-    this.txMeter.update(state.levelDbfs);
+    const hasActiveLevel = state.running && state.connected && state.sentPackets > 0;
+    this.txMeter.update(hasActiveLevel ? state.levelDbfs : -120);
     // 连续静音计数（与 Flutter 同口径）：≤-90 dBFS 连续 5 秒才提示，
-    // 用户只是暂停播放不该弹警告。
-    if (state.running && state.levelDbfs <= -90) {
+    // 用户只是暂停播放不该弹警告；未连接/未发包期间不计静音。
+    if (hasActiveLevel && state.levelDbfs <= -90) {
       this.txSilentTicks = this.txSilentTicks + 1;
     } else {
       this.txSilentTicks = 0;
@@ -985,6 +999,8 @@ struct Index {
         ReceiverPanel({
           strings: this.S(),
           rxRunning: this.rxRunning,
+          rxListenerReady: this.rxListenerReady,
+          rxListenerError: this.rxListenerError,
           rxSources: this.rxSources,
           rxMaxGap: this.rxMaxGap,
           rxAvgGap: this.rxAvgGap,
