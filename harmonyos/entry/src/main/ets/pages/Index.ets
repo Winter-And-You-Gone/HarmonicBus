@@ -70,11 +70,17 @@ import libCapture from 'libhb.so';
 type Role = 'receiver' | 'sender' | 'settings';
 
 /**
- * 采集授权被用户拒绝后的提示（待门禁同步：生成文案表暂无对应键，
- * 先用中文常量；上生成机制时迁到 ui-contract/strings.*.json）。
+ * 采集授权被用户拒绝或被系统中断后的提示（待门禁同步：生成文案表暂无对应键，
+ * 先用鸿蒙端局部中英文常量；上生成机制时迁到 ui-contract/strings.*.json）。
  */
 const CAPTURE_DENIED_HINT =
-  '系统未授权采集本机播放声音：请重新开始发送，并在系统弹窗中允许，否则接收端收不到声音';
+  '系统未授权采集本机播放声音：请停止后重新开始发送，并在系统弹窗中允许，否则接收端收不到声音';
+const CAPTURE_DENIED_HINT_EN =
+  'System audio capture permission denied: stop and start sending again, then allow in the system prompt.';
+const CAPTURE_INTERRUPTED_HINT =
+  '系统音频采集已中断（可能被系统或通话中止）：请停止后重新开始发送';
+const CAPTURE_INTERRUPTED_HINT_EN =
+  'System audio capture was interrupted: stop and start sending again.';
 
 interface CaptureStats {
   running: boolean;
@@ -87,8 +93,10 @@ interface CaptureStats {
   cbs: number;
   /** 诊断：被提前 return 掉的回调数。 */
   skipped: number;
-  /** 诊断：采集初始化停在哪一步（10x=Init 20x=SetCallback 30x=Start 100=成功）。 */
+  /** 诊断：采集初始化停在哪一步（10x=Init 20x=SetCallback 30x=Start 40=拒权 41=中断 90/95=待就绪 100=成功）。 */
   stage: number;
+  /** 诊断：最后一次 OH_AVScreenCaptureStateCode（-1 = 未收到）。 */
+  stateCode?: number;
 }
 
 /**
@@ -160,6 +168,8 @@ struct Index {
   @State txSilentTicks: number = 0;
   /** 系统内录授权被用户拒绝（stage 40）：不可重试，提示后不再每秒弹授权框。 */
   @State captureDenied: boolean = false;
+  /** 系统内录在运行中被系统/用户/通话中断（stage 41）。 */
+  @State captureInterrupted: boolean = false;
   /** 采集是否已启动（防止 pollSender 重复调 hbCaptureStart）。 */
   private captureStarted: boolean = false;
   /** 本页是否为该会话申请了长时任务（停止时按配对释放，防止重复计数）。 */
@@ -184,6 +194,8 @@ struct Index {
   private logTimer: number = -1;
   /** setRole 推到下一帧的 setTimeout 句柄：离开页面必须清掉（竞态防护）。 */
   private roleTimer: number = -1;
+  /** 改设备名后防抖重启 presence 信标的定时器句柄。 */
+  private presenceTimer: number = -1;
   /** 页面已销毁：迟到的 roleTimer 不允许再启任何会话/定时器。 */
   private destroyed: boolean = false;
 
@@ -274,10 +286,7 @@ struct Index {
     this.refreshBluetoothWarn();
     if (this.role === 'sender') {
       this.startDiscovery();
-      presenceStart(
-        this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
-        this.groupName,
-      );
+      presenceStart(this.effectiveDeviceName(), this.groupName);
       // 采集页的 1 Hz 节奏：发送会话在 → 拉快照；不在 → 轮询邀请。
       this.ensureTxTimer();
     }
@@ -296,7 +305,12 @@ struct Index {
       clearTimeout(this.roleTimer);
       this.roleTimer = -1;
     }
+    if (this.presenceTimer >= 0) {
+      clearTimeout(this.presenceTimer);
+      this.presenceTimer = -1;
+    }
     presenceStop();
+    this.stopDiscovery();
     this.stopReceiver();
     this.stopTxTimer();
     this.stopSender();
@@ -346,15 +360,16 @@ struct Index {
       // 让接收端的设备列表能看到本机。
       // Flutter 是页面级广播（不是开始推流才广播），这里对齐。
       try {
-        presenceStart(
-          this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
-          this.groupName,
-        );
-        this.presenceState = `started name=${this.deviceName} group=${this.groupName}`;
+        presenceStart(this.effectiveDeviceName(), this.groupName);
+        this.presenceState = `started name=${this.effectiveDeviceName()} group=${this.groupName}`;
       } catch (error) {
         this.presenceState = `start failed: ${error.message}`;
       }
     } else {
+      if (this.presenceTimer >= 0) {
+        clearTimeout(this.presenceTimer);
+        this.presenceTimer = -1;
+      }
       this.stopDiscovery();
       this.stopTxTimer();
       try {
@@ -383,7 +398,7 @@ struct Index {
     }
     try {
       this.rx = ReceiverSession.start(
-        this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
+        this.effectiveDeviceName(),
         this.jitterMs,
         this.groupName,
         this.groupPassword,
@@ -689,15 +704,25 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: this.S().loopbackBlocked });
       return;
     }
+    if (this.tx !== null) {
+      this.stopSender();
+    }
     try {
+      // 清掉上一次采集可能残留的 native stage/stateCode，确保新会话不被旧状态阻断。
+      libCapture.hbCaptureStop();
       this.tx = SenderSession.start(
         peer,
-        this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
+        this.effectiveDeviceName(),
         this.groupName,
         this.groupPassword,
       );
       this.txRunning = true;
+      this.txConnected = false;
+      this.txRtt = 0;
+      this.txSent = 0;
       this.txError = '';
+      this.txSilentTicks = 0;
+      this.txMeter.reset();
       // 采集端长时任务（AUDIO_RECORDING 覆盖后台录屏/系统声采集）。
       if (!this.txKeepAlive) {
         this.keepAliveStart('audioRecording');
@@ -712,8 +737,14 @@ struct Index {
       // `SenderSession.start()` 刚返回时 TCP 握手可能还没完成，
       // 立即调会抛 "no active sender session"，采集永远不启动、
       // 采集状态永远 0。改成由 pollSender 在看到 running 后补启动。
+      this.captureChunks = 0;
+      this.captureError = 0;
       this.captureStarted = false;
       this.captureDenied = false;
+      this.captureInterrupted = false;
+      if (this.captureTimer >= 0) {
+        clearInterval(this.captureTimer);
+      }
       this.captureTimer = setInterval(() => this.pollCapture(), 1000);
       this.startLogTimer();
       DiagnosticsLog.add(
@@ -738,27 +769,27 @@ struct Index {
     const state: SenderState = this.tx.snapshot();
     this.txRunning = state.running;
     // 等 Rust 侧真正 running 后再启动采集（见 startSenderTo 里的说明）。
-    // 可重试失败（握手未完成、feed 未就绪等）每秒重试直到 stage 到 100；
-    // 用户拒绝授权（stage 40）是不可重试失败——继续重试等于每秒弹一次
-    // 授权框，标记已启动并提示用户重开发送。
+    // 可重试失败（握手未完成、feed 未就绪等）每秒重试；一旦本会话调用过
+    // hbCaptureStart 返回 true 即置 captureStarted=true，后续授权结果
+    // （stage 40 拒权 / stage 41 中断）由 pollCapture 持续监测并在 UI 提示。
     if (state.running && !this.captureStarted) {
-      if (this.captureStage() === 40) {
+      let capOk = false;
+      let capDetail = '';
+      try {
+        capOk = libCapture.hbCaptureStart();
+        capDetail = `ret=${capOk}`;
+      } catch (e) {
+        capDetail = `throw=${e.message}`;
+      }
+      if (!capOk) {
+        const stats = this.readCaptureStats();
+        if (stats !== null) {
+          capDetail = `${capDetail} stage=${stats.stage} stateCode=${stats.stateCode ?? -1}`;
+        }
+      }
+      DiagnosticsLog.add(`capture start ${capDetail}`);
+      if (capOk) {
         this.captureStarted = true;
-        this.captureDenied = true;
-        DiagnosticsLog.add('capture start denied by user (stage 40): stop retrying');
-      } else {
-        let capOk = false;
-        let capDetail = '';
-        try {
-          capOk = libCapture.hbCaptureStart();
-          capDetail = `ret=${capOk}`;
-        } catch (e) {
-          capDetail = `throw=${e.message}`;
-        }
-        DiagnosticsLog.add(`capture start ${capDetail}`);
-        if (capOk) {
-          this.captureStarted = true;
-        }
       }
     }
     this.txConnected = state.connected;
@@ -773,7 +804,7 @@ struct Index {
     } else {
       this.txSilentTicks = 0;
     }
-    if (state.lastError !== null) {
+    if (state.lastError !== null && state.lastError.length > 0) {
       // 协议 §1：not-selected 是线上一等 token，发送端要精确匹配后显示
       // 可操作文案，不能把调试 token 原样挂在错误横幅里。
       const err = state.lastError;
@@ -782,16 +813,18 @@ struct Index {
       } else {
         this.txError = err;
       }
+    } else {
+      // 重连恢复后 Rust 侧 lastError 已清为 null，UI 必须同步清空旧错误。
+      this.txError = '';
     }
   }
 
-  /** 采集初始化 stage（读不到 stats 按 0 处理：走可重试路径）。 */
-  private captureStage(): number {
+  /** 读取当前采集统计（失败返回 null）。 */
+  private readCaptureStats(): CaptureStats | null {
     try {
-      const stats = JSON.parse(libCapture.hbCaptureStats()) as CaptureStats;
-      return stats.stage;
+      return JSON.parse(libCapture.hbCaptureStats()) as CaptureStats;
     } catch (error) {
-      return 0;
+      return null;
     }
   }
 
@@ -826,13 +859,75 @@ struct Index {
   }
 
   private pollCapture(): void {
-    try {
-      const stats = JSON.parse(libCapture.hbCaptureStats()) as CaptureStats;
-      this.captureChunks = stats.chunks;
-      this.captureError = stats.error;
-    } catch (error) {
+    const stats = this.readCaptureStats();
+    if (stats === null) {
       this.captureError = -1;
+      return;
     }
+    this.captureChunks = stats.chunks;
+    this.captureError = stats.error;
+    if (stats.stage === 40) {
+      if (!this.captureDenied) {
+        this.captureDenied = true;
+        DiagnosticsLog.add(
+          `capture denied by user (stage 40, stateCode=${stats.stateCode ?? -1})`,
+        );
+      }
+    } else if (stats.stage === 41) {
+      if (!this.captureInterrupted) {
+        this.captureInterrupted = true;
+        DiagnosticsLog.add(
+          `capture interrupted (stage 41, stateCode=${stats.stateCode ?? -1})`,
+        );
+      }
+    } else if (stats.stage === 100 || stats.chunks > 0) {
+      this.captureDenied = false;
+      this.captureInterrupted = false;
+    }
+  }
+
+  /** 采集端授权拒绝/中断/错误提示（空串表示正常）。 */
+  private captureNotice(): string {
+    const en = this.locale === AppLocale.En;
+    if (this.captureDenied) {
+      return en ? CAPTURE_DENIED_HINT_EN : CAPTURE_DENIED_HINT;
+    }
+    if (this.captureInterrupted) {
+      return en ? CAPTURE_INTERRUPTED_HINT_EN : CAPTURE_INTERRUPTED_HINT;
+    }
+    if (this.captureError !== 0) {
+      return en
+        ? `System audio capture error (code ${this.captureError}): stop and start sending again.`
+        : `系统音频采集出错（错误码 ${this.captureError}）：请停止后重新开始发送`;
+    }
+    return '';
+  }
+
+  private effectiveDeviceName(): string {
+    const trimmed = this.deviceName.trim();
+    return trimmed.length > 0 ? trimmed : 'HarmonyOS';
+  }
+
+  /** 改设备名后防抖刷新 presence 信标，让接收端设备列表同步看到新名字。 */
+  private schedulePresenceRefresh(): void {
+    if (this.role !== 'sender' || this.destroyed) {
+      return;
+    }
+    if (this.presenceTimer >= 0) {
+      clearTimeout(this.presenceTimer);
+    }
+    this.presenceTimer = setTimeout(() => {
+      this.presenceTimer = -1;
+      if (this.destroyed || this.role !== 'sender') {
+        return;
+      }
+      try {
+        presenceStart(this.effectiveDeviceName(), this.groupName);
+        this.presenceState = `started name=${this.effectiveDeviceName()} group=${this.groupName}`;
+      } catch (error) {
+        this.presenceState = `start failed: ${error.message}`;
+      }
+    }, 400);
   }
 
   /** One diagnostics line per second, mirroring the Flutter sender page. */
@@ -843,9 +938,15 @@ struct Index {
         `link=${this.linkName()}`,
         `rtt=${this.txRtt.toFixed(1)}`,
         `sent=${this.txSent}`,
+        // 归一化电平 0..1（LevelMeter.normalise 将 -60..0 dBFS 线性映射），非 dBFS。
         `lvl=${this.txMeter.current.toFixed(2)}`,
         `chunks=${this.captureChunks}`,
       ];
+      if (this.captureDenied) {
+        parts.push('cap=denied(40)');
+      } else if (this.captureInterrupted) {
+        parts.push('cap=interrupted(41)');
+      }
       if (this.captureError !== 0) {
         parts.push(`cap_err=${this.captureError}`);
       }
@@ -884,12 +985,19 @@ struct Index {
       this.keepAliveStop();
       this.txKeepAlive = false;
     }
-    this.stopDiscovery();
+    // 发现是采集页级生命期（进页启、切页/离页停），停止发送不得杀掉发现会话，
+    // 否则停止后列表立即清空并永久卡在「正在搜索接收端… 未发现接收端」。
     this.txRunning = false;
     this.txConnected = false;
+    this.txRtt = 0;
     this.txSent = 0;
     this.txError = '';
     this.txSilentTicks = 0;
+    this.txMeter.reset();
+    this.captureChunks = 0;
+    this.captureError = 0;
+    this.captureDenied = false;
+    this.captureInterrupted = false;
   }
 
   private chartFor(streamId: number): MetricsChart {
@@ -1032,10 +1140,7 @@ struct Index {
               } catch (_) {
                 // 未启动过：忽略
               }
-              presenceStart(
-                this.deviceName.length > 0 ? this.deviceName : 'HarmonyOS',
-                this.groupName,
-              );
+              presenceStart(this.effectiveDeviceName(), this.groupName);
             }
           },
           onGroupPasswordChange: (value: string) => {
@@ -1063,6 +1168,7 @@ struct Index {
           txRtt: this.txRtt,
           txSent: this.txSent,
           txError: this.txError,
+          captureNotice: this.captureNotice(),
           txSilentTicks: this.txSilentTicks,
           txMeterCurrent: this.txMeter.current,
           txMeterColour: this.txMeter.colour,
@@ -1075,8 +1181,9 @@ struct Index {
           onStart: () => this.startSender(),
           onStop: () => this.stopSender(),
           onDeviceNameChange: (value: string) => {
-            this.deviceName = value.trim();
-            Prefs.set('deviceName', this.deviceName);
+            this.deviceName = value;
+            Prefs.set('deviceName', value);
+            this.schedulePresenceRefresh();
           },
           onGroupNameChange: (value: string) => {
             this.groupName = value.trim();

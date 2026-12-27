@@ -657,6 +657,13 @@ export class LevelMeter {
     return this.fraction;
   }
 
+  /** Reset smoothed level and peak to zero (called on session start/stop). */
+  reset(): void {
+    this.fraction = 0;
+    this.peak = 0;
+    this.holdTicks = 0;
+  }
+
   get current(): number {
     return this.fraction;
   }

@@ -28,6 +28,7 @@ export struct SenderPanel {
   @Prop txRtt: number = 0;
   @Prop txSent: number = 0;
   @Prop txError: string = '';
+  @Prop captureNotice: string = '';
   @Prop txSilentTicks: number = 0;
   @Prop txMeterCurrent: number = 0;
   @Prop txMeterColour: string = '';
@@ -102,7 +103,15 @@ export struct SenderPanel {
           .alignItems(VerticalAlign.Top);
         }
 
-        if (this.txRunning && this.txSilentTicks >= 5) {
+        if (this.txRunning && this.captureNotice.length > 0) {
+          HbNotice({
+            message: this.captureNotice,
+            tone: Tone.Bad,
+            icon: $rawfile('ic_warning.svg'),
+          });
+        }
+
+        if (this.txRunning && this.captureNotice.length === 0 && this.txSilentTicks >= 5) {
           HbNotice({
             message: this.strings.silentCaptureHint,
             tone: Tone.Warn,

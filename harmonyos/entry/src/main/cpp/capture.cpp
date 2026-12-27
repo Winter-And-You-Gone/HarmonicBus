@@ -88,10 +88,15 @@ struct CaptureState {
   std::atomic<int> in_flight{0};
 };
 
-/// 诊断：采集初始化停在哪一步（10x=Init, 20x=SetCallback, 30x=Start, 100=成功）。
+/// 诊断：采集初始化停在哪一步（10x=Init, 20x=SetCallback, 30x=Start,
+/// 40=用户拒权, 41=被系统/用户中断, 90=StartScreenCapture 调用中,
+/// 95=已挂 feed 等待授权/回调, 100=已收到 STARTED）。
 std::atomic<int> g_stage{0};
 /// 最后一次 OH_AVScreenCaptureStateCode（-1 = 还没收到）。
 std::atomic<int> g_state_code{-1};
+/// 采集实例代际号：每次启动/停止递增，并作为 userData 传给 OnStateChange，
+/// 过滤掉已停止旧实例的迟到异步状态回调，防止污染新会话的 g_stage。
+std::atomic<uint64_t> g_generation{0};
 
 std::mutex g_mutex;
 /// 回调线程无锁读、停止路径持锁写：atomic 保证可见性；配合 in_flight 计数
@@ -190,22 +195,38 @@ void OnAudioBuffer(OH_AVScreenCapture *capture, bool is_ready, OH_AudioCaptureSo
 }
 
 void OnError(OH_AVScreenCapture *capture, int32_t error_code) {
-  (void)capture;
   if (CaptureState *state = g_state.load(std::memory_order_acquire)) {
-    state->last_error.store(error_code);
+    if (state->capture == capture) {
+      state->last_error.store(error_code);
+    }
   }
 }
 
-/// 状态回调：知道用户是否授权、采集是否真的起来。
+/// 状态回调：知道用户是否授权、采集是否真的起来、以及运行中是否被系统/用户中断。
 /// 不注册它就只能靠回调计数猜（实测就是“回调来了 129 次但没数据”）。
 void OnStateChange(OH_AVScreenCapture *capture, OH_AVScreenCaptureStateCode state, void *userData) {
   (void)capture;
-  (void)userData;
-  g_state_code.store(static_cast<int>(state));
-  if (state == OH_SCREEN_CAPTURE_STATE_CANCELED) {
-    g_stage.store(40);  // 用户不授权
-  } else if (state == OH_SCREEN_CAPTURE_STATE_STARTED) {
-    g_stage.store(100); // 真正开始
+  const uint64_t cb_gen = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(userData));
+  if (cb_gen != g_generation.load(std::memory_order_acquire)) {
+    // 迟到的旧实例回调：忽略，绝不污染新会话的状态机。
+    return;
+  }
+  g_state_code.store(static_cast<int>(state), std::memory_order_release);
+  switch (state) {
+    case OH_SCREEN_CAPTURE_STATE_CANCELED:
+      g_stage.store(40, std::memory_order_release);  // 用户不授权
+      break;
+    case OH_SCREEN_CAPTURE_STATE_STOPPED_BY_USER:
+    case OH_SCREEN_CAPTURE_STATE_INTERRUPTED_BY_OTHER:
+    case OH_SCREEN_CAPTURE_STATE_STOPPED_BY_CALL:
+    case OH_SCREEN_CAPTURE_STATE_STOPPED_BY_USER_SWITCHES:
+      g_stage.store(41, std::memory_order_release);  // 采集被系统/用户中断
+      break;
+    case OH_SCREEN_CAPTURE_STATE_STARTED:
+      g_stage.store(100, std::memory_order_release); // 真正开始
+      break;
+    default:
+      break;
   }
 }
 
@@ -254,7 +275,8 @@ bool StartCaptureLocked() {
   if (g_state.load(std::memory_order_acquire) != nullptr) {
     StopCaptureLocked();
   }
-  g_state_code.store(-1);
+  const uint64_t gen = g_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+  g_state_code.store(-1, std::memory_order_release);
 
   auto *state = new CaptureState();
   state->convert.resize(static_cast<size_t>(kPreallocFrames) * kChannels);
@@ -266,29 +288,32 @@ bool StartCaptureLocked() {
   OH_AVScreenCaptureConfig config = MakeConfig();
   OH_AVSCREEN_CAPTURE_ErrCode ec = OH_AVScreenCapture_Init(state->capture, config);
   if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
-    g_stage.store(10 + static_cast<int>(ec));
+    g_stage.store(10 + static_cast<int>(ec), std::memory_order_release);
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
   }
   OH_AVScreenCaptureCallback callback = MakeCallback();
-  ec = OH_AVScreenCapture_SetStateCallback(state->capture, OnStateChange, nullptr);
+  ec = OH_AVScreenCapture_SetStateCallback(
+      state->capture, OnStateChange, reinterpret_cast<void *>(static_cast<uintptr_t>(gen)));
   if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
-    g_stage.store(50 + static_cast<int>(ec));
+    g_stage.store(50 + static_cast<int>(ec), std::memory_order_release);
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
   }
   ec = OH_AVScreenCapture_SetCallback(state->capture, callback);
   if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
-    g_stage.store(20 + static_cast<int>(ec));
+    g_stage.store(20 + static_cast<int>(ec), std::memory_order_release);
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
   }
+  // 90 = StartScreenCapture 已发起，等待系统授权/STARTED 回调。
+  g_stage.store(90, std::memory_order_release);
   ec = OH_AVScreenCapture_StartScreenCapture(state->capture);
   if (ec != AV_SCREEN_CAPTURE_ERR_OK) {
-    g_stage.store(30 + static_cast<int>(ec));
+    g_stage.store(30 + static_cast<int>(ec), std::memory_order_release);
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
@@ -297,18 +322,26 @@ bool StartCaptureLocked() {
   if (state->feed == nullptr) {
     // feed 没挂上：回调只会 skipped++、chunks 恒 0，"启动成功"是假象。
     // 拆干净并如实上报失败，让 ArkTS 侧按失败路径处理。
-    g_stage.store(103);
+    g_stage.store(103, std::memory_order_release);
     OH_AVScreenCapture_StopScreenCapture(state->capture);
     OH_AVScreenCapture_Release(state->capture);
     delete state;
     return false;
   }
-  g_stage.store(100);
   g_state.store(state, std::memory_order_release);
+  // 仅当 OnStateChange 尚未写入终态（100/40/41）时推进到 95，避免覆盖
+  // 同步或抢先到达的 CANCELED(40) / STARTED(100)。
+  int expected = 90;
+  g_stage.compare_exchange_strong(expected, 95, std::memory_order_acq_rel);
   return true;
 }
 
 void StopCaptureLocked() {
+  // 先递增代际并清空诊断状态：即使 state 已为 nullptr，也必须清掉上一次会话
+  // 遗留的 g_stage=40，否则下次开始发送会直接读到旧的 40 而永久拒绝启动采集。
+  g_generation.fetch_add(1, std::memory_order_acq_rel);
+  g_stage.store(0, std::memory_order_release);
+  g_state_code.store(-1, std::memory_order_release);
   CaptureState *state = g_state.load(std::memory_order_acquire);
   if (state == nullptr) {
     return;
