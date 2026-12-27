@@ -82,7 +82,7 @@ void main() {
       const SenderSnapshot(
         running: true,
         link: SenderLinkState.connecting,
-        host: '192.168.5.17:46000',
+        host: '192.168.1.17:46000',
         streamId: 0,
         rttMs: 0,
         sentPackets: 0,
@@ -103,7 +103,7 @@ void main() {
       const SenderSnapshot(
         running: true,
         link: SenderLinkState.connected,
-        host: '192.168.5.17:46000',
+        host: '192.168.1.17:46000',
         streamId: 1,
         rttMs: 4.2,
         sentPackets: 200,

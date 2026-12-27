@@ -195,7 +195,7 @@ AppGallery Connect 当前套餐）；且每加一台都要重签。人多就不�
 
 本项目当前用：**`xyz.haoea.harmonicbus`**
 
-结构是标准的**反写域名**（作者个人域名 `haoea.xyz`）：
+结构是标准的**反写域名**格式：
 
 ```
 xyz . haoea . harmonicbus
@@ -319,7 +319,7 @@ AppGallery Connect → 应用信息 → 版本管理 → 上传 `.app` → 填�
 
 ## 2.4 真机实测才暴露的两个坑（2026-11-02）
 
-模拟器上一切正常，装到真机（MatePad 11.5"S，HarmonyOS 6.1.0）后界面能出来但
+模拟器上一切正常，装到真机（Tablet-A，HarmonyOS 6.1.0）后界面能出来但
 **接收模块全面失效**：状态永远「已停止」，点「启动接收」无任何反应，端口不监听。
 
 ### 坑 1：`libhb_bridge.so` 引用了 Dart VM 符号

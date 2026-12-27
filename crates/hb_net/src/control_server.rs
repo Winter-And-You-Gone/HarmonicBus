@@ -1520,8 +1520,8 @@ mod tests {
         let s2 = Arc::new(TcpStream::connect(addr).unwrap());
         let (tx1, _rx1) = mpsc::channel();
         let (tx2, _rx2) = mpsc::channel();
-        let peer1 = SocketAddr::from(([192, 168, 5, 10], 50001));
-        let peer2 = SocketAddr::from(([192, 168, 5, 20], 50002));
+        let peer1 = SocketAddr::from(([192, 168, 1, 10], 50001));
+        let peer2 = SocketAddr::from(([192, 168, 1, 20], 50002));
 
         let a1 = server
             .shared

@@ -439,8 +439,8 @@ mod tests {
     #[test]
     fn lists_receivers_sorted_by_name() {
         let m = map(&[
-            ([192, 168, 5, 21], "客厅接收端", Duration::ZERO),
-            ([192, 168, 5, 20], "书房接收端", Duration::ZERO),
+            ([192, 168, 1, 21], "客厅接收端", Duration::ZERO),
+            ([192, 168, 1, 20], "书房接收端", Duration::ZERO),
         ]);
         let out = snap(&m, &HashSet::new(), None);
         // 按 Unicode 码点排序：书(U+4E66) < 客(U+5BA2)。
@@ -449,16 +449,16 @@ mod tests {
             ["书房接收端", "客厅接收端"]
         );
         assert!(out.iter().all(|e| !e.stale));
-        assert_eq!(out[0].ep.instance, "bcast-192.168.5.20");
+        assert_eq!(out[0].ep.instance, "bcast-192.168.1.20");
     }
 
     #[test]
     fn local_receiver_is_filtered_out() {
         let m = map(&[
-            ([192, 168, 5, 14], "本机", Duration::ZERO),
-            ([192, 168, 5, 30], "另一台", Duration::ZERO),
+            ([192, 168, 1, 14], "本机", Duration::ZERO),
+            ([192, 168, 1, 30], "另一台", Duration::ZERO),
         ]);
-        let local: HashSet<IpAddr> = [IpAddr::from([192, 168, 5, 14])].into_iter().collect();
+        let local: HashSet<IpAddr> = [IpAddr::from([192, 168, 1, 14])].into_iter().collect();
         let out = snap(&m, &local, None);
         assert_eq!(
             out.iter().map(|e| e.ep.name.as_str()).collect::<Vec<_>>(),
@@ -472,15 +472,15 @@ mod tests {
     /// 持续到 BCAST_TTL 才真正移除。这样布局不跳、状态诚实。
     #[test]
     fn lost_replies_grey_the_entry_instead_of_removing_it() {
-        let fresh = map(&[([192, 168, 5, 16], "X200Pro", Duration::ZERO)]);
+        let fresh = map(&[([192, 168, 1, 16], "Phone-A", Duration::ZERO)]);
         let out = snap(&fresh, &HashSet::new(), None);
         assert_eq!(out.len(), 1);
         assert!(!out[0].stale, "刚应答过的不该是 stale");
 
         // 丢了几轮：仍在列表里，但标记为 stale。
         let missing = map(&[(
-            [192, 168, 5, 16],
-            "X200Pro",
+            [192, 168, 1, 16],
+            "Phone-A",
             STALE_AFTER + Duration::from_millis(1),
         )]);
         let out = snap(&missing, &HashSet::new(), None);
@@ -489,8 +489,8 @@ mod tests {
 
         // 真的走了：超过 TTL 才移除。
         let gone = map(&[(
-            [192, 168, 5, 16],
-            "X200Pro",
+            [192, 168, 1, 16],
+            "Phone-A",
             BCAST_TTL + Duration::from_millis(1),
         )]);
         assert!(

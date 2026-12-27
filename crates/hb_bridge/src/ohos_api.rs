@@ -186,7 +186,7 @@ pub unsafe extern "C" fn hb_receiver_snapshot(handle: *mut c_char) -> *mut c_cha
 
 /// 设备列表（接收端可发送的设备）。
 ///
-/// JSON：`[{"name":"X200Pro","host":"192.168.5.16","stale":false}, ...]`
+/// JSON：`[{"name":"Phone-A","host":"192.168.1.16","stale":false}, ...]`
 /// 已排除本机自己的播报（多网卡也不会重复出现）。
 /// 与 Dart 侧 `ReceiverSession::senders` 同一实现，归属 TTL 也一致。
 #[unsafe(no_mangle)]

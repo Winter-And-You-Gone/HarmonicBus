@@ -1127,8 +1127,8 @@ mod tests {
     #[test]
     fn subnet_hosts_dedups_dual_interfaces_in_the_same_slash24() {
         let ifaces = [
-            IpAddr::from([192, 168, 5, 16]),
-            IpAddr::from([192, 168, 5, 18]),
+            IpAddr::from([192, 168, 1, 16]),
+            IpAddr::from([192, 168, 1, 18]),
         ];
         let hosts = subnet_hosts_for(BROADCAST_PORT, &ifaces);
         // 1..=254 去掉两个本机地址。
@@ -1141,15 +1141,15 @@ mod tests {
                 "本机地址 {own} 不得被扫"
             );
         }
-        assert!(hosts.contains(&SocketAddr::from(([192, 168, 5, 1], BROADCAST_PORT))));
-        assert!(!hosts.contains(&SocketAddr::from(([192, 168, 5, 0], BROADCAST_PORT))));
-        assert!(!hosts.contains(&SocketAddr::from(([192, 168, 5, 255], BROADCAST_PORT))));
+        assert!(hosts.contains(&SocketAddr::from(([192, 168, 1, 1], BROADCAST_PORT))));
+        assert!(!hosts.contains(&SocketAddr::from(([192, 168, 1, 0], BROADCAST_PORT))));
+        assert!(!hosts.contains(&SocketAddr::from(([192, 168, 1, 255], BROADCAST_PORT))));
     }
 
     /// 跨网段：两个接口各出一轮扫描，每轮都排除**所有**本机地址。
     #[test]
     fn subnet_hosts_exclude_every_local_ip_across_subnets() {
-        let ifaces = [IpAddr::from([10, 0, 0, 5]), IpAddr::from([192, 168, 5, 16])];
+        let ifaces = [IpAddr::from([10, 0, 0, 5]), IpAddr::from([192, 168, 1, 16])];
         let hosts = subnet_hosts_for(BROADCAST_PORT, &ifaces);
         assert_eq!(hosts.len(), 253 + 253);
         assert!(hosts.contains(&SocketAddr::from(([10, 0, 0, 6], BROADCAST_PORT))));
@@ -1157,7 +1157,7 @@ mod tests {
         assert!(
             !hosts
                 .iter()
-                .any(|h| h.ip() == IpAddr::from([192, 168, 5, 16]))
+                .any(|h| h.ip() == IpAddr::from([192, 168, 1, 16]))
         );
     }
 
@@ -1212,7 +1212,7 @@ mod tests {
     #[test]
     fn unicast_refresh_keeps_a_known_receiver_alive_when_broadcast_is_lost() {
         let (mut responder, addr) =
-            BroadcastResponder::bind_for_test("X200Pro", 46000, None).unwrap();
+            BroadcastResponder::bind_for_test("Phone-A", 46000, None).unwrap();
         // 广播目标指向不可达地址：模拟广播帧被 AP 丢弃。
         let dead_target: SocketAddr = "127.0.0.1:1".parse().unwrap();
         let known = [addr];
@@ -1223,7 +1223,7 @@ mod tests {
             1,
             "广播不可达时，已知识别设备的单播续命必须仍收到应答"
         );
-        assert_eq!(got[0].name, "X200Pro");
+        assert_eq!(got[0].name, "Phone-A");
     }
 
     #[test]
@@ -1269,7 +1269,7 @@ mod tests {
         let sender = UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
 
         // 同群组播报：应被收集。
-        let mine = encode_sender_beacon("X200Pro", optional_gid("客厅"));
+        let mine = encode_sender_beacon("Phone-A", optional_gid("客厅"));
         sender.send_to(&mine, addr).unwrap();
         // 别的群组播报：不应出现在本接收端的列表里。
         let other = encode_sender_beacon("别人家", optional_gid("书房"));
@@ -1290,7 +1290,7 @@ mod tests {
         responder.stop();
 
         assert_eq!(got.len(), 1, "只应收集同群组的播报，实际 {got:?}");
-        assert_eq!(got[0].name, "X200Pro");
+        assert_eq!(got[0].name, "Phone-A");
         assert!(!got[0].stale, "刚收到的播报不该是 stale");
     }
 
@@ -1323,7 +1323,7 @@ mod tests {
     /// 这条链路是"点一下设备就开始收它音频"的关键，方向仍是发送端连接收端。
     #[test]
     fn sender_receives_unicast_invitation_on_its_beacon_socket() {
-        let presence = SenderPresence::start("X200Pro", None).unwrap();
+        let presence = SenderPresence::start("Phone-A", None).unwrap();
         let receiver = UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
 
         // 接收端单播邀请到"发送端播报的源地址"。
@@ -1421,7 +1421,7 @@ mod tests {
 
     #[test]
     fn short_name_is_not_truncated() {
-        assert_eq!(truncate_name("X200Pro"), b"X200Pro");
+        assert_eq!(truncate_name("Phone-A"), b"Phone-A");
         assert_eq!(truncate_name("客厅"), "客厅".as_bytes());
     }
 

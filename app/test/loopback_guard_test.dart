@@ -31,7 +31,7 @@ void main() {
     // 接收端在跑，并且已经在收 peerHost 的音频 —— 这就是回环的一半。
     bridge.mockReceiverSources = [(1, '对端设备', peerHost)];
     await bridge.startReceiver(
-      deviceName: 'X200Pro',
+      deviceName: 'Phone-A',
       jitterTier: JitterTier.wired,
     );
 
@@ -68,10 +68,10 @@ void main() {
   }
 
   testWidgets('本机正在收某 IP 时，向该 IP 发送被拒绝且不建立连接', (tester) async {
-    final bridge = await pumpWithLoop(tester, peerHost: '192.168.5.16');
+    final bridge = await pumpWithLoop(tester, peerHost: '192.168.1.16');
 
     // 手填这个 IP 并尝试发送。
-    await enterTarget(tester, '192.168.5.16:46000');
+    await enterTarget(tester, '192.168.1.16:46000');
     await tester.tap(find.text('开始发送'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -86,16 +86,16 @@ void main() {
   });
 
   testWidgets('目标 IP 不在本机接收源里时，发送照常放行', (tester) async {
-    final bridge = await pumpWithLoop(tester, peerHost: '192.168.5.16');
+    final bridge = await pumpWithLoop(tester, peerHost: '192.168.1.16');
 
     // 换一台没在给本机推流的设备：不该被拦。
-    await enterTarget(tester, '192.168.5.99:46000');
+    await enterTarget(tester, '192.168.1.99:46000');
     await tester.tap(find.text('开始发送'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(bridge.lastSenderStart, isNotNull, reason: '不同设备不受回环限制');
-    expect(bridge.lastSenderStart!.host, '192.168.5.99:46000');
+    expect(bridge.lastSenderStart!.host, '192.168.1.99:46000');
 
     await teardownSessions(tester, bridge);
   });
@@ -103,9 +103,9 @@ void main() {
   testWidgets('源 IP 带端口形式时也能识别回环（防止格式差异漏拦）', (tester) async {
     // 本机接收源的 host 是纯 IP，而目标地址是 IP:port。
     // 守卫必须先剥掉端口再比，否则 "看得到却拦不住"。
-    final bridge = await pumpWithLoop(tester, peerHost: '192.168.5.16');
+    final bridge = await pumpWithLoop(tester, peerHost: '192.168.1.16');
 
-    await enterTarget(tester, '192.168.5.16:46000');
+    await enterTarget(tester, '192.168.1.16:46000');
     await tester.tap(find.text('开始发送'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -127,7 +127,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    await enterTarget(tester, '192.168.5.16:46000');
+    await enterTarget(tester, '192.168.1.16:46000');
     await tester.tap(find.text('开始发送'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));

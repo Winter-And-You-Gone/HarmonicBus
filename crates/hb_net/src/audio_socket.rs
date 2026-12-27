@@ -432,8 +432,8 @@ mod tests {
     fn stream_filter_pins_and_clears_expected_peer() {
         let f = StreamFilter::new();
         assert_eq!(f.peer_of(5), None);
-        let peer_a = IpAddr::from([192, 168, 5, 16]);
-        let peer_b = IpAddr::from([192, 168, 5, 22]);
+        let peer_a = IpAddr::from([192, 168, 1, 16]);
+        let peer_b = IpAddr::from([192, 168, 1, 22]);
         f.insert(5);
         f.note_peer(5, peer_a);
         assert_eq!(f.peer_of(5), Some(peer_a));

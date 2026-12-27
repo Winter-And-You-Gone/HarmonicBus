@@ -56,7 +56,7 @@ void main() {
         sources: [
           SourceSnapshot(
             streamId: 1,
-            name: 'Winter Desktop',
+            name: 'Desktop-A',
             gainDb: 0,
             muted: false,
             levelDbfs: -18,
@@ -68,7 +68,7 @@ void main() {
             underruns: 2,
             overruns: 0,
             driftPpm: 5,
-            host: '192.168.5.10',
+            host: '192.168.1.10',
           ),
         ],
       ),
@@ -77,24 +77,21 @@ void main() {
     await tester.pump();
 
     // Single merged card: device name appears once, plain-language stutter badge shown.
-    expect(find.text('Winter Desktop'), findsOneWidget);
+    expect(find.text('Desktop-A'), findsOneWidget);
     expect(find.text('卡顿 2 次'), findsOneWidget);
-    expect(
-      find.byKey(const Key('receiver.sender.Winter Desktop')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('receiver.sender.Desktop-A')), findsOneWidget);
 
     // Turn off "全部接收" so individual checkbox becomes enabled, then uncheck.
     await tester.tap(find.byKey(const Key('receiver.acceptAll')));
     await tester.pump();
     final cb = tester.widget<HbCheckbox>(
-      find.byKey(const Key('receiver.sender.Winter Desktop')),
+      find.byKey(const Key('receiver.sender.Desktop-A')),
     );
     expect(cb.onChanged, isNotNull);
-    await tester.tap(find.byKey(const Key('receiver.sender.Winter Desktop')));
+    await tester.tap(find.byKey(const Key('receiver.sender.Desktop-A')));
     await tester.pump();
     expect(bridge.lastSelection?.acceptAll, isFalse);
-    expect(bridge.lastSelection?.names, contains('Winter Desktop'));
+    expect(bridge.lastSelection?.names, contains('Desktop-A'));
 
     // Mute and gain controls work on the merged card.
     await tester.tap(find.byType(MuteButton));
@@ -137,7 +134,7 @@ void main() {
             underruns: 0,
             overruns: 0,
             driftPpm: 0,
-            host: '192.168.5.11',
+            host: '192.168.1.11',
             dtxSilent: true,
           ),
         ],
@@ -155,7 +152,7 @@ void main() {
       const SenderSnapshot(
         running: true,
         link: SenderLinkState.connected,
-        host: '192.168.5.22:46000',
+        host: '192.168.1.22:46000',
         streamId: 9,
         rttMs: 4.5,
         sentPackets: 1200,
@@ -255,7 +252,7 @@ void main() {
         sources: [
           SourceSnapshot(
             streamId: 1,
-            name: 'Winter Desktop',
+            name: 'Desktop-A',
             gainDb: 0,
             muted: false,
             levelDbfs: -18,
@@ -267,7 +264,7 @@ void main() {
             underruns: 2,
             overruns: 2003,
             driftPpm: 5,
-            host: '192.168.5.14',
+            host: '192.168.1.14',
           ),
         ],
       ),
@@ -276,8 +273,8 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    final nameFinder = find.text('Winter Desktop');
-    final hostFinder = find.text('192.168.5.14');
+    final nameFinder = find.text('Desktop-A');
+    final hostFinder = find.text('192.168.1.14');
     final stutterFinder = find.text('卡顿 2 次');
     final overrunFinder = find.text('溢出 2003');
 

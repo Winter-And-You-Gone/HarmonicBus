@@ -2,7 +2,7 @@
 name = "hb_bridge"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [lib]
 # rlib: tests / future JNI host; cdylib: Windows Flutter dynamic library;

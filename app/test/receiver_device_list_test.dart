@@ -17,23 +17,23 @@ void main() {
   test('持久化：勾选按设备名保存，读回一致', () async {
     final store = SenderSelectionStore();
     await store.saveAcceptAll(false);
-    await store.saveSelected({'X200Pro', '旧手机'});
-    await store.saveInvite({'X200Pro'});
+    await store.saveSelected({'Phone-A', '旧手机'});
+    await store.saveInvite({'Phone-A'});
 
     final loaded = await store.load();
     expect(loaded.acceptAll, isFalse);
-    expect(loaded.selected, {'X200Pro', '旧手机'});
-    expect(loaded.invite, {'X200Pro'});
+    expect(loaded.selected, {'Phone-A', '旧手机'});
+    expect(loaded.invite, {'Phone-A'});
   });
 
   test('改名即失效：旧名字在集合里，新名字自然不命中', () async {
     final store = SenderSelectionStore();
-    await store.saveSelected({'X200Pro'});
+    await store.saveSelected({'Phone-A'});
 
     final loaded = await store.load();
-    expect(loaded.selected.contains('X200Pro'), isTrue);
+    expect(loaded.selected.contains('Phone-A'), isTrue);
     // 设备改名后是另一个键 —— 不需要额外清理逻辑，旧的勾选自动不生效。
-    expect(loaded.selected.contains('X200Pro-2'), isFalse);
+    expect(loaded.selected.contains('Phone-A-2'), isFalse);
   });
 
   test('未保存过时默认「全部接收」，名单为空', () async {

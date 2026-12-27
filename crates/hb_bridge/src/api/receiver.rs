@@ -301,9 +301,9 @@ mod tests {
     #[test]
     fn peer_ip_is_carried_into_the_snapshot() {
         let peers =
-            std::collections::HashMap::from([(3u32, std::net::IpAddr::from([192, 168, 5, 16]))]);
+            std::collections::HashMap::from([(3u32, std::net::IpAddr::from([192, 168, 1, 16]))]);
         let snap = source_snapshot_with_host(&stats(3), &peers);
-        assert_eq!(snap.host, "192.168.5.16");
+        assert_eq!(snap.host, "192.168.1.16");
     }
 
     /// 没有记录时保持空串：守卫对空 host 不拦截，不会误伤。

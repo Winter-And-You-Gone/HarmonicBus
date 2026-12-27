@@ -2,7 +2,7 @@
 name = "hb_audio_win"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 hb_core = { path = "../hb_core" }

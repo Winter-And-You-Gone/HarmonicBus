@@ -140,7 +140,7 @@ pub use keepalive::{KeepaliveTracker, TickAction};
 /// 做法：候选[0] 用不发包的 UDP `connect` 8.8.8.8 让内核按路由表选出的出口
 /// 地址（**不会真的发包**，UDP connect 只设对端），其余候选来自网卡枚举；
 /// 选择规则见 [`pick_primary`]。现场动机：多网卡/双 Wi-Fi 的手机在同一网段
-/// 上有多个地址（wlan0 5G `192.168.5.16` 与 wlan1 2.4G `192.168.5.18`），
+/// 上有多个地址（wlan0 5G `192.168.1.16` 与 wlan1 2.4G `192.168.1.18`），
 /// 实测两条链路差 20 倍（P50 4ms vs 85ms，最大 254ms）。默认路由被 VPN/
 /// 虚拟网卡抢走时出口是公网地址，私网候选才是对端可达的链路。
 ///
@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn pick_primary_prefers_a_private_candidate_over_a_public_route() {
         let public = IpAddr::from([203, 0, 113, 7]);
-        let private = IpAddr::from([192, 168, 5, 16]);
+        let private = IpAddr::from([192, 168, 1, 16]);
         // [公网默认路由, 私网] → 私网。
         assert_eq!(pick_primary(&[public, private]), Some(private));
         // [私网] → 私网。

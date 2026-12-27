@@ -1249,23 +1249,23 @@ mod tests {
     #[test]
     fn local_beacons_are_dropped_from_the_sender_list() {
         let local: std::collections::HashSet<_> = [
-            std::net::IpAddr::from([192, 168, 5, 14]),
-            std::net::IpAddr::from([192, 168, 56, 1]),
+            std::net::IpAddr::from([192, 168, 1, 14]),
+            std::net::IpAddr::from([192, 168, 2, 1]),
         ]
         .into_iter()
         .collect();
 
         let out = drop_local_senders(
             vec![
-                beacon("Winter Desktop", [192, 168, 5, 14]), // 自己（真实网卡）
-                beacon("Winter Desktop", [192, 168, 56, 1]), // 自己（VirtualBox）
-                beacon("X200Pro", [192, 168, 5, 16]),        // 手机
+                beacon("Desktop-A", [192, 168, 1, 14]), // 自己（真实网卡）
+                beacon("Desktop-A", [192, 168, 2, 1]),  // 自己（VirtualBox）
+                beacon("Phone-A", [192, 168, 1, 16]),   // 手机
             ],
             &local,
         );
 
         assert_eq!(out.len(), 1, "只应留下别的设备，实际 {out:?}");
-        assert_eq!(out[0].name, "X200Pro");
+        assert_eq!(out[0].name, "Phone-A");
     }
 
     #[test]

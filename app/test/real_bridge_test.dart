@@ -23,7 +23,7 @@ void main() {
         underruns: 7,
         overruns: 2,
         driftPpm: -12.5,
-        host: '192.168.5.16',
+        host: '192.168.1.16',
       );
       final ui = RealBridge.mapSourceSnapshot(genSnapshot);
       expect(ui.streamId, 3);
@@ -103,7 +103,7 @@ void main() {
     test('extractPlaybackHealthLine：提取接收端播放健康度行', () {
       const diag =
           'HarmonicBus v1.36.2\n'
-          'receiver: running=true ctrl=192.168.5.22:46000\n'
+          'receiver: running=true ctrl=192.168.1.22:46000\n'
           '  cb n=100 last=240f max=240f res_err=0 fill_iters=0\n'
           '  playback: restarts=2 rebuilding=false last_error=output stream error: Disconnected\n'
           'sender: idle\n';
