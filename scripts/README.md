@@ -132,7 +132,7 @@ storeFile=X:/keys/harmonicbus-release.jks
 | `dist\HarmonicBus-Setup.exe` | Windows 安装包（中文向导、快捷方式、卸载；安装时自动写入防火墙入站规则） |
 | `dist\HarmonicBus-Android.apk` | Android fat APK（arm64-v8a / armeabi-v7a / x86_64） |
 
-两者都由本目录脚本生成，可随时删除后重建。Windows 安装器在 `installer.iss` 的 `[Code]` 里用 `netsh` 自动添加 TCP 46000 / UDP 46001 / UDP 46002 / UDP 5353 入站规则（`profile=any`），升级时先删后加避免重复，卸载时删除；非管理员安装失败会被忽略，届时可用 `diagnose.ps1 -Fix` 补齐。
+两者都由本目录脚本生成，可随时删除后重建。Windows 安装器在 `installer.iss` 的 `[Code]` 里用 `netsh` 自动添加 TCP 46000 / UDP 46001 / UDP 46002 入站规则（`profile=any`），升级时先删后加避免重复并清理旧版残留的 `HarmonicBus mDNS 5353` 规则，卸载时删除；非管理员安装失败会被忽略，届时可用 `diagnose.ps1 -Fix` 补齐。
 
 ## 连接诊断（真机联调先用它）
 
@@ -142,13 +142,13 @@ storeFile=X:/keys/harmonicbus-release.jks
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose.ps1
 ```
 
-会打印网络位置、全部 IPv4（用于挑选与手机同网段的那个地址）、默认路由、46000/46001/46002/5353 监听状态、HarmonicBus 相关防火墙规则，以及手机侧逐条核对清单。确认要放行时用管理员终端执行：
+会打印网络位置、全部 IPv4（用于挑选与手机同网段的那个地址）、默认路由、46000/46001/46002 监听状态、HarmonicBus 相关防火墙规则，以及手机侧逐条核对清单。确认要放行时用管理员终端执行：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose.ps1 -Fix
 ```
 
-`-Fix` 会添加入站放行规则（TCP 46000、UDP 46001/46002/5353，全部网络位置——音频链路无加密，只应在可信局域网使用）。
+`-Fix` 会添加入站放行规则（TCP 46000、UDP 46001/46002，全部网络位置——音频链路无加密，只应在可信局域网使用）。
 
 手机一直显示「连接中」时，按脚本第 3 节的 IP 列表核对：手机 Wi-Fi 详情里的 IP 前三段必须与 PC 的某个 IPv4 相同；不要使用 Hyper-V/VirtualBox 网卡的地址，也不要跨访客网络/AP 隔离。
 

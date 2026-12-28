@@ -154,17 +154,16 @@ Windows 和 Android 都可以做接收端。Android 接收端输出到手机扬�
 | 46000 | TCP | 入站（接收端） | 控制通道：握手、保活、统计 |
 | 46001 | UDP | 入站（接收端） | 音频数据 |
 | 46002 | UDP | 入站（接收端） | 广播发现应答 + 接收端设备列表（收集采集端的播报） |
-| 5353 | UDP | 局域网组播 | mDNS 自动发现（可选；被路由器/AP 过滤时走 46002 广播兜底） |
 
 > 采集端的**播报**与接收端的**邀请**走**临时端口**（不占用 46002）：接收端把邀请单播到采集端那个临时端口，所以采集端所在机器需允许这条入站单播。被防火墙挡住时的典型表现是"设备列表里看得到它、勾了却没连上来"——此时在采集端点 **开始发送** 仍能连上（那是采集端主动出站）。
 
 ### 4.2 Windows 防火墙放行
 
-**安装包会自动添加所需入站规则**（TCP 46000、UDP 46001/46002/5353，安装时那一次 UAC 之后无需任何操作）。只有以下情况才需要手动处理：使用便携版/解压运行、安装时选择了"仅为我安装"（无管理员权限）、或企业组策略阻止了规则写入。手动放行方式：
+**安装包会自动添加所需入站规则**（TCP 46000、UDP 46001/46002，安装时那一次 UAC 之后无需任何操作；从旧版升级时也会顺带清理已弃用的 `HarmonicBus mDNS 5353` 规则）。只有以下情况才需要手动处理：使用便携版/解压运行、安装时选择了"仅为我安装"（无管理员权限）、或企业组策略阻止了规则写入。手动放行方式：
 
 第一次开始接收/发送时若弹窗询问，勾选**专用网络**并允许即可。若当时点了"取消"或仍连不上，可手动放行：
 
-图形界面：控制面板 → 系统和安全 → Windows Defender 防火墙 → 高级设置 → 入站规则 → 新建规则 → 端口 → TCP，填入 `46000` → 允许连接 → 勾选专用/域 → 命名"HarmonicBus TCP 46000"。对 UDP `46001`、UDP `46002` 和 UDP `5353` 重复一次。
+图形界面：控制面板 → 系统和安全 → Windows Defender 防火墙 → 高级设置 → 入站规则 → 新建规则 → 端口 → TCP，填入 `46000` → 允许连接 → 勾选专用/域 → 命名"HarmonicBus TCP 46000"。对 UDP `46001` 和 UDP `46002` 重复一次。
 
 管理员 PowerShell / CMD（一条命令添加一条规则）：
 
@@ -172,7 +171,6 @@ Windows 和 Android 都可以做接收端。Android 接收端输出到手机扬�
 netsh advfirewall firewall add rule name="HarmonicBus TCP 46000" dir=in action=allow protocol=TCP localport=46000
 netsh advfirewall firewall add rule name="HarmonicBus UDP 46001" dir=in action=allow protocol=UDP localport=46001
 netsh advfirewall firewall add rule name="HarmonicBus UDP 46002" dir=in action=allow protocol=UDP localport=46002
-netsh advfirewall firewall add rule name="HarmonicBus mDNS 5353" dir=in action=allow protocol=UDP localport=5353
 ```
 
 或者直接以管理员运行仓库里的 `scripts\diagnose.ps1 -Fix`，它会补规则并打印当前网络状态。
@@ -182,7 +180,7 @@ netsh advfirewall firewall add rule name="HarmonicBus mDNS 5353" dir=in action=a
 ```bat
 netsh advfirewall firewall delete rule name="HarmonicBus TCP 46000"
 netsh advfirewall firewall delete rule name="HarmonicBus UDP 46001"
-netsh advfirewall firewall delete rule name="HarmonicBus mDNS 5353"
+netsh advfirewall firewall delete rule name="HarmonicBus UDP 46002"
 ```
 
 > 只建议在**专用网络**（家庭/可信局域网）放行。HarmonicBus 的音频与控制流量**没有加密和身份认证**，不要在公共 Wi-Fi、酒店网络或公司访客网络使用。
@@ -193,7 +191,7 @@ netsh advfirewall firewall delete rule name="HarmonicBus mDNS 5353"
 - **关闭 AP 隔离 / 客户端隔离**（AP Isolation / Client Isolation）：否则设备之间无法互访。
 - **不要用访客网络**：访客网络通常默认隔离设备。
 - 接收端尽量**接网线**；必须用 Wi-Fi 时，让接收端靠近路由器、减少隔墙。
-- 自动发现同时走 mDNS 组播和 UDP 广播兜底，路由器的 IGMP Snooping / 组播开关**无需调整**；关闭组播只影响 mDNS，广播兜底仍可用。
+- 自动发现走 UDP 广播（UDP 46002），路由器的 IGMP Snooping / 组播开关**无需调整**。
 - 2.4 GHz 延迟和抖动明显更大，不作为验收网络。
 
 ---
@@ -337,7 +335,7 @@ Android 的 Doze 和各家 ROM 的省电策略会在锁屏后限制网络、冻�
 
 ### 7.7 其他已知限制
 
-- 自动发现同时使用 mDNS（UDP 5353 组播）和 UDP 广播（UDP 46002）兜底，常见路由器/IGMP 侦听无需任何配置；两路都被过滤时（严格 AP 隔离等）请手动输入 IP。
+- 自动发现使用 UDP 广播（UDP 46002），常见路由器/IGMP 侦听无需任何配置；被 AP 隔离等过滤时请手动输入 IP。
 - 双开：第二个实例启动接收端会因端口占用失败，界面只会回到停止态，不会弹错误框。
 - 接收端异常退出后，采集端会在数秒内显示"重连中"，接收端重新启动后自动恢复。
 - 设备名重复时，接收端可能把两个来源显示为同名；请给设备起不同名字。
@@ -366,7 +364,7 @@ Android 的 Doze 和各家 ROM 的省电策略会在锁屏后限制网络、冻�
 - 音频格式固定 48 kHz / 立体声 / f32，不协商、不压缩；不支持 44.1 kHz 原生采集设备以外的特殊格式（会自动重采样）。
 - 单台接收端最多 8 路来源。
 - 发送端没有逐包 ACK，"水位/丢包"以接收端统计为准。
-- 自动发现同时走 mDNS（UDP 5353）与 UDP 广播（UDP 46002）双通道；AP 隔离/访客网络会同时挡住两者，此时请手动输入 IP。
+- 自动发现走 UDP 广播（UDP 46002）；AP 隔离/访客网络会挡住广播，此时请手动输入 IP。
 - Android 接收端锁屏保活已加前台服务 + WifiLock/唤醒锁，但厂商 ROM 的深度省电仍可能中断；Android 13+ 若拒绝通知权限，前台服务仍运行但通知不可见。
 - 不支持开机自启；Windows 关闭窗口后驻留系统托盘。
 - 接收端的设备勾选按**设备名**保存：设备改名后需要重新勾选；两台设备用同一个名字时，勾选会同时作用于二者。

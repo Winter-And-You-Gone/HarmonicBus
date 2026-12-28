@@ -3,7 +3,7 @@
     HarmonicBus connection diagnostic: prints this PC's network profiles,
     IPv4 addresses, default route, listening ports and firewall rules.
     With -Fix (administrator) adds the inbound firewall rules the receiver
-    needs: TCP 46000, UDP 46001/46002/5353.
+    needs: TCP 46000, UDP 46001/46002.
 
 .DESCRIPTION
     Read-only by default. Run this on the RECEIVER PC when a sender stays in
@@ -16,7 +16,7 @@
     Hyper-V / VirtualBox adapter address.
 
 .PARAMETER Fix
-    Add (or keep) the four inbound allow rules. Requires an elevated shell.
+    Add (or keep) the three inbound allow rules. Requires an elevated shell.
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\diagnose.ps1
@@ -74,7 +74,7 @@ if ($tcp) {
 } else {
     Write-Host 'TCP 46000 未监听：接收端没有启动，或启动在另一台电脑上。' -ForegroundColor Yellow
 }
-foreach ($port in 46001, 46002, 5353) {
+foreach ($port in 46001, 46002) {
     $u = Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue
     if ($u) {
         Write-Host ("UDP {0} 已绑定（{1}）" -f $port, (($u | Select-Object -ExpandProperty LocalAddress) -join ','))
@@ -98,7 +98,7 @@ if ($rules) {
 Write-Section '内置发现诊断'
 $hb = Join-Path (Split-Path -Parent $PSScriptRoot) 'target\release\hb_host.exe'
 if (Test-Path -LiteralPath $hb) {
-    Write-Host "可运行：`"$hb`" browse --seconds 30   （看本机能通过 mDNS / 广播发现哪些接收端）"
+    Write-Host "可运行：`"$hb`" browse --seconds 30   （看本机能通过广播发现哪些接收端）"
 } else {
     Write-Host '未找到 target\release\hb_host.exe（cargo build --release -p hb_host 后生成）'
 }
@@ -119,8 +119,7 @@ if ($Fix) {
     $rulesToAdd = @(
         @{ Name = 'HarmonicBus TCP 46000'; Proto = 'TCP'; Port = 46000 },
         @{ Name = 'HarmonicBus UDP 46001'; Proto = 'UDP'; Port = 46001 },
-        @{ Name = 'HarmonicBus UDP 46002'; Proto = 'UDP'; Port = 46002 },
-        @{ Name = 'HarmonicBus mDNS 5353'; Proto = 'UDP'; Port = 5353 }
+        @{ Name = 'HarmonicBus UDP 46002'; Proto = 'UDP'; Port = 46002 }
     )
     foreach ($r in $rulesToAdd) {
         if (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue) {
