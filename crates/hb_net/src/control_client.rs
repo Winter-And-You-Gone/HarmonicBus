@@ -189,7 +189,8 @@ impl ClientConfig {
 }
 
 struct ClientShared {
-    peer: SocketAddr,
+    peer: Mutex<SocketAddr>,
+    peer_changed: AtomicBool,
     cfg: ClientConfig,
     event_tx: Sender<ClientEvent>,
     events_rx: Mutex<mpsc::Receiver<ClientEvent>>,
@@ -210,6 +211,10 @@ enum ConnectOutcome {
 impl ClientShared {
     fn emit(&self, ev: ClientEvent) {
         let _ = self.event_tx.send(ev);
+    }
+
+    fn peer(&self) -> SocketAddr {
+        *self.peer.lock().unwrap()
     }
 
     fn on_connected(
@@ -240,7 +245,8 @@ impl ClientShared {
     /// shared connection state are up before this returns.
     fn connect_once(&self) -> ConnectOutcome {
         let cfg = &self.cfg;
-        let stream = match TcpStream::connect_timeout(&self.peer, cfg.connect_timeout) {
+        let peer = self.peer();
+        let stream = match TcpStream::connect_timeout(&peer, cfg.connect_timeout) {
             Ok(s) => s,
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
                 return ConnectOutcome::Failed(ConnectFailReason::Refused);
@@ -412,6 +418,7 @@ impl ClientShared {
         let cfg = &self.cfg;
         let mut backoff = cfg.backoff_initial;
         while !self.stop.load(Ordering::SeqCst) {
+            self.peer_changed.store(false, Ordering::SeqCst);
             match self.connect_once() {
                 ConnectOutcome::Joined => {
                     let reason = self.io_loop();
@@ -432,9 +439,13 @@ impl ClientShared {
                     backoff = Self::next_backoff(backoff, cfg);
                 }
             }
-            // 退避等待：分片休眠以便及时响应 stop。
+            // 退避等待：分片休眠以便及时响应 stop 或目标地址更新。
             let mut remaining = backoff;
             while remaining > Duration::ZERO && !self.stop.load(Ordering::SeqCst) {
+                if self.peer_changed.swap(false, Ordering::SeqCst) {
+                    backoff = cfg.backoff_initial;
+                    break;
+                }
                 let step = remaining.min(cfg.tick);
                 thread::sleep(step);
                 remaining -= step;
@@ -455,7 +466,8 @@ impl ControlClient {
     pub fn start(peer: SocketAddr, cfg: ClientConfig) -> Self {
         let (event_tx, events_rx) = mpsc::channel();
         let shared = Arc::new(ClientShared {
-            peer,
+            peer: Mutex::new(peer),
+            peer_changed: AtomicBool::new(false),
             cfg,
             event_tx,
             events_rx: Mutex::new(events_rx),
@@ -473,6 +485,26 @@ impl ControlClient {
             shared,
             handle: Mutex::new(Some(handle)),
         }
+    }
+
+    /// Current target control endpoint.
+    pub fn peer(&self) -> SocketAddr {
+        self.shared.peer()
+    }
+
+    /// Update the target receiver control address for subsequent reconnect
+    /// attempts. If the address changed while backing off, the reconnect sleep
+    /// wakes early and backoff resets to `backoff_initial`. Returns `true` if
+    /// the target actually changed.
+    pub fn update_peer(&self, new_peer: SocketAddr) -> bool {
+        let mut peer = self.shared.peer.lock().unwrap();
+        if *peer == new_peer {
+            return false;
+        }
+        *peer = new_peer;
+        drop(peer);
+        self.shared.peer_changed.store(true, Ordering::SeqCst);
+        true
     }
 
     /// Drain events accumulated since the last call. Non-blocking; one

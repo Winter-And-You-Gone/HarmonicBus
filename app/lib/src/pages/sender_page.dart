@@ -62,6 +62,13 @@ class _SenderPageState extends State<SenderPage> {
 
   String? _autoConnectedTo;
   bool _sending = false;
+  SenderLinkState _lastLink = SenderLinkState.idle;
+  String? _activeHost;
+  String? _lastConnectedInstance;
+  String? _lastConnectedName;
+  bool _activeIsManual = false;
+  DateTime? _lastAutoSwitchAt;
+  static const _autoSwitchCooldown = Duration(seconds: 2);
 
   final _manualCtrl = TextEditingController();
   final _groupCtrl = TextEditingController();
@@ -224,7 +231,14 @@ class _SenderPageState extends State<SenderPage> {
     final target = wanted.last.address;
     if (_autoConnectedTo == target) return;
     _autoConnectedTo = target;
-    await _startSendingTo(target);
+    DiscoveredHost? matched;
+    for (final host in _hosts) {
+      if (host.address == target) {
+        matched = host;
+        break;
+      }
+    }
+    await _startSendingTo(target, matchedHost: matched, manual: false);
   }
 
   Future<bool> _loopbackBlocked(String address) async {
@@ -260,7 +274,11 @@ class _SenderPageState extends State<SenderPage> {
     );
   }
 
-  Future<void> _startSendingTo(String address) async {
+  Future<void> _startSendingTo(
+    String address, {
+    DiscoveredHost? matchedHost,
+    bool manual = false,
+  }) async {
     final s = _settings.strings;
     setState(() => _busy = true);
     try {
@@ -276,9 +294,92 @@ class _SenderPageState extends State<SenderPage> {
         password: _passwordCtrl.text,
         captureDevice: _settings.captureDevice,
       );
+      _sending = true;
+      _activeHost = address;
+      _activeIsManual = manual;
+      _lastConnectedInstance = matchedHost?.instance;
+      _lastConnectedName = matchedHost?.name;
     } on Object catch (error) {
       if (!mounted) return;
       _autoConnectedTo = null;
+      _sending = false;
+      showBridgeError(context, s, error, receiver: false, stopping: false);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  DiscoveredHost? _findReconnectTarget(List<DiscoveredHost> hosts) {
+    if (!_sending || !_senderRunning || _busy) return null;
+    if (_manualSelected || _activeIsManual) return null;
+    if (_lastLink != SenderLinkState.reconnecting) return null;
+    final now = DateTime.now();
+    final lastSwitch = _lastAutoSwitchAt;
+    if (lastSwitch != null &&
+        now.difference(lastSwitch) < _autoSwitchCooldown) {
+      return null;
+    }
+    final activeHost = _activeHost;
+    final lastName = _lastConnectedName;
+    final lastInstance = _lastConnectedInstance;
+    final fresh = hosts.where((h) => !h.stale).toList();
+    if (lastName != null && lastName.isNotEmpty) {
+      for (final h in fresh) {
+        if (h.name == lastName && h.address != activeHost) return h;
+      }
+      for (final h in fresh) {
+        if (lastInstance != null &&
+            h.instance == lastInstance &&
+            h.address != activeHost) {
+          return h;
+        }
+      }
+      return null;
+    }
+    if (fresh.length == 1 && fresh.single.address != activeHost) {
+      return fresh.single;
+    }
+    return null;
+  }
+
+  Future<void> _switchTargetOnReconnect(DiscoveredHost target) async {
+    if (!mounted || _busy || !_sending || !_senderRunning) return;
+    if (_manualSelected || _activeIsManual) return;
+    if (_lastLink != SenderLinkState.reconnecting) return;
+    final s = _settings.strings;
+    _lastAutoSwitchAt = DateTime.now();
+    setState(() => _busy = true);
+    try {
+      if (await _loopbackBlocked(target.address)) {
+        _showLoopbackBlocked(target.address);
+        return;
+      }
+      AppLogs.add(
+        'auto-reconnect switch: ${_activeHost ?? '<none>'} -> '
+        '${target.address} (${target.name})',
+      );
+      await _bridge.stopSender();
+      await _bridge.startSender(
+        host: target.address,
+        deviceName: _settings.effectiveDeviceName,
+        group: _settings.effectiveGroupName,
+        password: _passwordCtrl.text,
+        captureDevice: _settings.captureDevice,
+      );
+      _sending = true;
+      _activeHost = target.address;
+      _activeIsManual = false;
+      _lastConnectedInstance = target.instance;
+      _lastConnectedName = target.name;
+      if (mounted) {
+        setState(() {
+          _selectedInstance = target.instance;
+          _manualSelected = false;
+          _selectionMissingSince = null;
+        });
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
       showBridgeError(context, s, error, receiver: false, stopping: false);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -310,9 +411,8 @@ class _SenderPageState extends State<SenderPage> {
       if (mounted) {
         setState(() {
           _discoveryError = true;
-          if (_hosts.isEmpty) {
+          if (_hosts.isEmpty && !_manualSelected) {
             _selectedInstance = null;
-            _manualSelected = true;
           }
         });
       }
@@ -347,7 +447,6 @@ class _SenderPageState extends State<SenderPage> {
           if (DateTime.now().difference(since) >= _selectionLossGrace &&
               hosts.isNotEmpty) {
             _selectedInstance = null;
-            _manualSelected = true;
             _selectionMissingSince = null;
           }
         }
@@ -360,6 +459,10 @@ class _SenderPageState extends State<SenderPage> {
         _selectionMissingSince = null;
       }
     });
+    final reconnectTarget = _findReconnectTarget(hosts);
+    if (reconnectTarget != null) {
+      unawaited(_switchTargetOnReconnect(reconnectTarget));
+    }
   }
 
   void _selectHost(String instance) {
@@ -401,6 +504,16 @@ class _SenderPageState extends State<SenderPage> {
           _showLoopbackBlocked(host);
           return;
         }
+        DiscoveredHost? matched;
+        final instance = _selectedInstance;
+        if (instance != null) {
+          for (final h in _hosts) {
+            if (h.instance == instance) {
+              matched = h;
+              break;
+            }
+          }
+        }
         await _bridge.startSender(
           host: host,
           deviceName: settings.effectiveDeviceName,
@@ -410,9 +523,17 @@ class _SenderPageState extends State<SenderPage> {
         );
         _sending = true;
         _autoConnectedTo = null;
+        _activeHost = host;
+        _activeIsManual = _manualSelected || instance == null;
+        _lastConnectedInstance = matched?.instance;
+        _lastConnectedName = matched?.name;
       } else {
         await _bridge.stopSender();
         _sending = false;
+        _activeHost = null;
+        _activeIsManual = false;
+        _lastConnectedInstance = null;
+        _lastConnectedName = null;
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -440,7 +561,21 @@ class _SenderPageState extends State<SenderPage> {
     try {
       await _bridge.stopSender();
       _sending = false;
+      _activeHost = null;
+      _activeIsManual = false;
+      _lastConnectedInstance = null;
+      _lastConnectedName = null;
       if (host != null && !(await _loopbackBlocked(host))) {
+        DiscoveredHost? matched;
+        final instance = _selectedInstance;
+        if (instance != null) {
+          for (final h in _hosts) {
+            if (h.instance == instance) {
+              matched = h;
+              break;
+            }
+          }
+        }
         await _bridge.startSender(
           host: host,
           deviceName: _settings.effectiveDeviceName,
@@ -449,6 +584,10 @@ class _SenderPageState extends State<SenderPage> {
           captureDevice: _settings.captureDevice,
         );
         _sending = true;
+        _activeHost = host;
+        _activeIsManual = _manualSelected || instance == null;
+        _lastConnectedInstance = matched?.instance;
+        _lastConnectedName = matched?.name;
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -471,6 +610,7 @@ class _SenderPageState extends State<SenderPage> {
         final ss = snap.data!;
         final running = ss.running;
         _senderRunning = running;
+        _lastLink = ss.link;
 
         if (running != _lastRunning) {
           _lastRunning = running;
@@ -766,10 +906,10 @@ class _SenderPageState extends State<SenderPage> {
                       ),
                   _HostTile(
                     title: s.hostManual,
-                    selected: _selectedInstance == null,
+                    selected: _manualSelected,
                     enabled: !running,
                     onTap: _selectManual,
-                    trailing: _selectedInstance == null
+                    trailing: _manualSelected
                         ? HbTextField(
                             fieldKey: manualHostFieldKey,
                             controller: _manualCtrl,

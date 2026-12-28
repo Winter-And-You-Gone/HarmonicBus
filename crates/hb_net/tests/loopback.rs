@@ -1366,6 +1366,62 @@ fn client_reports_refused_when_port_is_not_listening() {
     client.shutdown();
 }
 
+/// P0: `ControlClient::update_peer` switches a reconnecting client away from a
+/// dead address, wakes the backoff sleep early, and completes handshake on the
+/// new live endpoint.
+#[test]
+fn client_update_peer_switches_target_and_wakes_backoff() {
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let live = TcpListener::bind("127.0.0.1:0").unwrap();
+    let live_addr = live.local_addr().unwrap();
+    live.set_nonblocking(true).unwrap();
+
+    let cfg = ClientConfig {
+        backoff_initial: Duration::from_secs(30),
+        backoff_max: Duration::from_secs(30),
+        connect_timeout: Duration::from_secs(3),
+        tick: TICK,
+        ..tiny_client_cfg("roaming-client")
+    };
+    let client = ControlClient::start(closed_addr, cfg);
+    assert_eq!(client.peer(), closed_addr);
+    assert!(!client.update_peer(closed_addr));
+
+    // Wait for the initial failure against the closed port so the client is
+    // parked inside the long 30s backoff sleep.
+    wait_until(5000, "initial ConnectFailed", || {
+        client
+            .poll_events()
+            .into_iter()
+            .any(|e| matches!(e, ClientEvent::ConnectFailed { .. }))
+    });
+
+    assert!(client.update_peer(live_addr));
+    assert_eq!(client.peer(), live_addr);
+
+    let server_stream = wait_for(2000, "accept on new peer", || match live.accept() {
+        Ok((s, _)) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+        Err(e) => panic!("accept failed: {e}"),
+    });
+    let _ = expect_hello(&server_stream);
+    write_frame(
+        &server_stream,
+        &ControlMsg::Welcome {
+            session_id: 7,
+            udp_port: 47000,
+        },
+    );
+
+    wait_until(2000, "Connected on new peer", || {
+        client.session_id() == Some(7) && client.server_udp_port() == Some(47000)
+    });
+    client.shutdown();
+}
+
 // ---------------------------------------------------------------------------
 // fake-server 辅助（与 ControlClient 对打）
 // ---------------------------------------------------------------------------

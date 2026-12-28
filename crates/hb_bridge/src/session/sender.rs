@@ -11,7 +11,7 @@
 //! platform; in production the Android Kotlin capture host through the JNI
 //! seam, `super::android_feed`).
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -41,6 +41,10 @@ const RING_FRAMES: usize = 48_000;
 const SCRATCH_SAMPLES: usize = 16_384;
 /// Monitor poll tick (control events → connection view).
 const MONITOR_TICK: Duration = Duration::from_millis(100);
+/// After disconnect, keep streaming into the grace window so brief network
+/// blips resume with uninterrupted sequence space. Beyond this duration, pause
+/// UDP sends until the control link reconnects instead of blasting a dead IP.
+const DISCONNECT_SEND_GRACE: Duration = Duration::from_secs(hb_net::TIMEOUT_SECS);
 /// Maximum packets emitted from one `push_pcm` call without inter-batch pacing
 /// (4 × 2.5 ms = 10 ms, matching Windows WASAPI cadence — zero change on Windows).
 const PACING_BURST_THRESHOLD: usize = 4;
@@ -147,7 +151,10 @@ pub(crate) struct SenderCore {
     shared: Arc<TxShared>,
     client: Arc<ControlClient>,
     /// Receiver control endpoint; surfaced by the diagnostics panel.
-    peer: SocketAddr,
+    peer: Mutex<SocketAddr>,
+    /// Receiver IP read by the sender thread for UDP audio packets; updated
+    /// atomically alongside `peer` / `client.update_peer`.
+    peer_ip: Arc<Mutex<IpAddr>>,
     /// `Some` only in [`CaptureMode::None`]: the feed-side ring producer.
     /// Arc-shared so non-RT injectors (tests / future JNI host) can hold a
     /// handle of their own.
@@ -185,10 +192,21 @@ impl SenderCore {
         let shared = Arc::new(TxShared::default());
         let session_cur = Arc::new(AtomicU32::new(0));
         let port_cur = Arc::new(AtomicU16::new(0));
+        let peer_ip = Arc::new(Mutex::new(opts.peer_ctrl.ip()));
+        let send_paused = Arc::new(AtomicBool::new(false));
 
         // Binds and spawns in dependency order; every fallible step here has
         // only the already-spawned client to clean up on failure.
-        let built = Self::spawn_workers(&opts, &stop, &shared, &client, &session_cur, &port_cur);
+        let built = Self::spawn_workers(
+            &opts,
+            &stop,
+            &shared,
+            &client,
+            &session_cur,
+            &port_cur,
+            &peer_ip,
+            &send_paused,
+        );
         let (feed, running) = match built {
             Ok(v) => v,
             Err(e) => {
@@ -203,7 +221,8 @@ impl SenderCore {
             stop,
             shared,
             client,
-            peer: opts.peer_ctrl,
+            peer: Mutex::new(opts.peer_ctrl),
+            peer_ip,
             feed: Arc::new(Mutex::new(feed)),
             inner: Mutex::new(Some(running)),
             switch_lock: Mutex::new(()),
@@ -216,6 +235,7 @@ impl SenderCore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_workers(
         opts: &SenderOptions,
         stop: &Arc<AtomicBool>,
@@ -223,6 +243,8 @@ impl SenderCore {
         client: &Arc<ControlClient>,
         session_cur: &Arc<AtomicU32>,
         port_cur: &Arc<AtomicU16>,
+        peer_ip: &Arc<Mutex<IpAddr>>,
+        send_paused: &Arc<AtomicBool>,
     ) -> anyhow::Result<(Option<PcmRingTx>, TxRunning)> {
         let audio =
             Arc::new(AudioSocket::bind_addr("0.0.0.0:0").context("bind sender audio socket")?);
@@ -262,7 +284,8 @@ impl SenderCore {
             let audio = Arc::clone(&audio);
             let client = Arc::clone(client);
             let name = opts.name.clone();
-            let peer_ip = opts.peer_ctrl.ip();
+            let peer_ip = Arc::clone(peer_ip);
+            let send_paused = Arc::clone(send_paused);
             std::thread::Builder::new()
                 .name("hb-bridge-tx-send".into())
                 .spawn(move || {
@@ -318,9 +341,12 @@ impl SenderCore {
                         }
                         if let Some((ts, _frames)) = ring_rx.pop(&mut scratch) {
                             last_pcm = Instant::now();
-                            if let Some(e) = &mut engine {
+                            if !send_paused.load(Ordering::Relaxed)
+                                && let Some(e) = &mut engine
+                            {
+                                let cur_ip = *peer_ip.lock().unwrap();
                                 let target =
-                                    SocketAddr::new(peer_ip, port_cur.load(Ordering::SeqCst));
+                                    SocketAddr::new(cur_ip, port_cur.load(Ordering::SeqCst));
                                 let pkts = e.push_pcm(&scratch, ts);
                                 send_packets_paced(
                                     &pkts,
@@ -352,17 +378,25 @@ impl SenderCore {
                                 shared
                                     .sent_packets
                                     .store(st.sent_packets, Ordering::Relaxed);
-                                shared
-                                    .level_dbfs_bits
-                                    .store(st.level_dbfs.to_bits(), Ordering::Relaxed);
-                                shared
-                                    .dtx_silent
-                                    .store(e.is_dtx_silent(), Ordering::Relaxed);
-                                // 第 2 期裁定: sender-side jitter/loss/buffered
-                                // are unobservable without ACKs — reported as 0;
-                                // RTT is our own pong measurement.
-                                let rtt = f32::from_bits(shared.rtt_bits.load(Ordering::Relaxed));
-                                let _ = client.send_stats(rtt, 0.0, 0.0, 0.0);
+                                if send_paused.load(Ordering::Relaxed) {
+                                    shared
+                                        .level_dbfs_bits
+                                        .store(SILENCE_DBFS.to_bits(), Ordering::Relaxed);
+                                    shared.dtx_silent.store(false, Ordering::Relaxed);
+                                } else {
+                                    shared
+                                        .level_dbfs_bits
+                                        .store(st.level_dbfs.to_bits(), Ordering::Relaxed);
+                                    shared
+                                        .dtx_silent
+                                        .store(e.is_dtx_silent(), Ordering::Relaxed);
+                                    // 第 2 期裁定: sender-side jitter/loss/buffered
+                                    // are unobservable without ACKs — reported as 0;
+                                    // RTT is our own pong measurement.
+                                    let rtt =
+                                        f32::from_bits(shared.rtt_bits.load(Ordering::Relaxed));
+                                    let _ = client.send_stats(rtt, 0.0, 0.0, 0.0);
+                                }
                             }
                         }
                     }
@@ -378,9 +412,11 @@ impl SenderCore {
             let client = Arc::clone(client);
             let session_cur = Arc::clone(session_cur);
             let port_cur = Arc::clone(port_cur);
+            let send_paused = Arc::clone(send_paused);
             std::thread::Builder::new()
                 .name("hb-bridge-tx-monitor".into())
                 .spawn(move || {
+                    let mut disconnected_since: Option<Instant> = None;
                     loop {
                         if stop.load(Ordering::SeqCst) {
                             break;
@@ -391,6 +427,8 @@ impl SenderCore {
                                     session_id,
                                     udp_port,
                                 } => {
+                                    disconnected_since = None;
+                                    send_paused.store(false, Ordering::SeqCst);
                                     session_cur.store(session_id, Ordering::SeqCst);
                                     port_cur.store(udp_port, Ordering::SeqCst);
                                     shared.session_id.store(session_id, Ordering::SeqCst);
@@ -401,7 +439,13 @@ impl SenderCore {
                                 // engine (and seq space) survive into the
                                 // grace window (protocol §1).
                                 ClientEvent::Disconnected { reason } => {
+                                    if disconnected_since.is_none() {
+                                        disconnected_since = Some(Instant::now());
+                                    }
                                     shared.connected.store(false, Ordering::SeqCst);
+                                    shared
+                                        .rtt_bits
+                                        .store(0.0f32.to_bits(), Ordering::Relaxed);
                                     shared
                                         .level_dbfs_bits
                                         .store(SILENCE_DBFS.to_bits(), Ordering::Relaxed);
@@ -433,6 +477,17 @@ impl SenderCore {
                                 }
                                 ClientEvent::MetaUpd { .. } | ClientEvent::Stats { .. } => {}
                             }
+                        }
+                        if should_pause_send(
+                            disconnected_since,
+                            Instant::now(),
+                            DISCONNECT_SEND_GRACE,
+                        ) && !send_paused.swap(true, Ordering::SeqCst)
+                        {
+                            shared
+                                .level_dbfs_bits
+                                .store(SILENCE_DBFS.to_bits(), Ordering::Relaxed);
+                            shared.dtx_silent.store(false, Ordering::Relaxed);
                         }
                         std::thread::sleep(MONITOR_TICK);
                     }
@@ -527,6 +582,21 @@ impl SenderCore {
             }
         }
     }
+    /// Update the target receiver address for reconnects and subsequent UDP
+    /// audio packets. Returns `true` if the target changed.
+    #[allow(dead_code)]
+    pub(crate) fn update_peer(&self, new_peer: SocketAddr) -> bool {
+        let mut peer = self.peer.lock().unwrap();
+        if *peer == new_peer {
+            return false;
+        }
+        *peer = new_peer;
+        drop(peer);
+        *self.peer_ip.lock().unwrap() = new_peer.ip();
+        self.client.update_peer(new_peer);
+        true
+    }
+
     /// Snapshot state handle for FRB stream pushers.
     pub(crate) fn shared(&self) -> Arc<TxShared> {
         Arc::clone(&self.shared)
@@ -627,7 +697,7 @@ pub(crate) fn diagnostics_line() -> String {
         .unwrap_or_else(|| "none".to_owned());
     format!(
         "sender: target={} running={} connected={} session={} sent={} dtx_silent={} rtt={:.1}ms pcm_drops={} stale_drops={} last_error={}",
-        core.peer,
+        *core.peer.lock().unwrap(),
         s.running.load(Ordering::SeqCst),
         s.connected.load(Ordering::SeqCst),
         s.session_id.load(Ordering::SeqCst),
@@ -638,6 +708,11 @@ pub(crate) fn diagnostics_line() -> String {
         s.stale_drops.load(Ordering::Relaxed),
         err
     )
+}
+
+/// Whether UDP audio sends should pause after a disconnect exceeds `grace`.
+fn should_pause_send(disconnected_since: Option<Instant>, now: Instant, grace: Duration) -> bool {
+    disconnected_since.is_some_and(|since| now.saturating_duration_since(since) >= grace)
 }
 
 /// Send a `push_pcm` packet batch, splitting oversized chunks (`> 4` packets,
@@ -822,5 +897,27 @@ mod tests {
         );
         assert_eq!(sent, vec![0, 1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(sleeps.get(), 1);
+    }
+
+    #[test]
+    fn should_pause_send_respects_grace_window() {
+        let now = Instant::now();
+        let grace = Duration::from_secs(30);
+        assert!(!should_pause_send(None, now, grace));
+        assert!(!should_pause_send(
+            Some(now - Duration::from_secs(29)),
+            now,
+            grace
+        ));
+        assert!(should_pause_send(
+            Some(now - Duration::from_secs(30)),
+            now,
+            grace
+        ));
+        assert!(should_pause_send(
+            Some(now - Duration::from_secs(120)),
+            now,
+            grace
+        ));
     }
 }

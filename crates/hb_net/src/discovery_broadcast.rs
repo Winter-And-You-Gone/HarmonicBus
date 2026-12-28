@@ -914,9 +914,48 @@ pub fn probe_sweep(
 pub fn subnet_hosts(port: u16) -> Vec<SocketAddr> {
     let ips: Vec<IpAddr> = local_ipv4_interfaces()
         .into_iter()
+        .filter(|(ip, name)| !should_skip_sweep_interface(*ip, name))
         .map(|(ip, _)| ip)
         .collect();
     subnet_hosts_for(port, &ips)
+}
+
+/// Whether an interface should be skipped when blind-sweeping `/24` subnets in
+/// [`probe_sweep`]. Keeps physical LAN discovery intact while avoiding Fake-IP
+/// TUN ranges (`198.18.0.0/15`), APIPA (`169.254.0.0/16`), and common virtual
+/// adapters (e.g. `vEthernet (WSL)`, Hyper-V, VirtualBox, Docker, TUN/TAP).
+fn should_skip_sweep_interface(ip: IpAddr, iface_name: &str) -> bool {
+    let IpAddr::V4(v4) = ip else {
+        return true;
+    };
+    let o = v4.octets();
+    // RFC 2544 / Fake-IP TUN (e.g. proxy TUN virtual interfaces): 198.18.0.0/15
+    if o[0] == 198 && (o[1] == 18 || o[1] == 19) {
+        return true;
+    }
+    // Link-local APIPA 169.254.0.0/16
+    if o[0] == 169 && o[1] == 254 {
+        return true;
+    }
+    let lower = iface_name.to_ascii_lowercase();
+    const VIRTUAL_MARKERS: &[&str] = &[
+        "vethernet",
+        "wsl",
+        "hyper-v",
+        "virtualbox",
+        "vboxnet",
+        "vmware",
+        "docker",
+        "podman",
+        "tailscale",
+        "wireguard",
+        "mihomo",
+        "clash",
+        "sing-box",
+        "tun",
+        "tap",
+    ];
+    VIRTUAL_MARKERS.iter().any(|m| lower.contains(m))
 }
 
 /// [`subnet_hosts`] 的纯逻辑核（候选可注入，供单测构造双网卡场景）。
@@ -1159,6 +1198,58 @@ mod tests {
                 .iter()
                 .any(|h| h.ip() == IpAddr::from([192, 168, 1, 16]))
         );
+    }
+
+    #[test]
+    fn should_skip_sweep_interface_filters_fake_ip_and_virtual_adapters() {
+        // Fake-IP TUN (RFC 2544 benchmark range 198.18.0.0/15) & APIPA
+        assert!(should_skip_sweep_interface(
+            IpAddr::from([198, 18, 0, 1]),
+            "Adapter"
+        ));
+        assert!(should_skip_sweep_interface(
+            IpAddr::from([198, 19, 255, 1]),
+            "Adapter"
+        ));
+        assert!(should_skip_sweep_interface(
+            IpAddr::from([169, 254, 10, 2]),
+            "Ethernet"
+        ));
+        // Virtual/TUN adapter names
+        for name in [
+            "vEthernet (WSL)",
+            "vEthernet (Default Switch)",
+            "DockerNAT",
+            "Tailscale",
+            "WireGuard",
+            "Mihomo",
+            "clash-verge",
+            "tun0",
+            "tap-win",
+            "VirtualBox Host-Only Ethernet Adapter",
+        ] {
+            assert!(
+                should_skip_sweep_interface(IpAddr::from([172, 22, 208, 1]), name),
+                "virtual adapter '{name}' should be skipped"
+            );
+        }
+        // Normal physical LAN interfaces stay enabled
+        assert!(!should_skip_sweep_interface(
+            IpAddr::from([192, 168, 1, 10]),
+            "Ethernet"
+        ));
+        assert!(!should_skip_sweep_interface(
+            IpAddr::from([192, 168, 1, 12]),
+            "Wi-Fi"
+        ));
+        assert!(!should_skip_sweep_interface(
+            IpAddr::from([10, 0, 0, 5]),
+            "WLAN"
+        ));
+        assert!(!should_skip_sweep_interface(
+            IpAddr::from([192, 0, 2, 10]),
+            "LAN"
+        ));
     }
 
     #[test]
